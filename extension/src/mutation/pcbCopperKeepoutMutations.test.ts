@@ -146,6 +146,65 @@ describe("pcbCopperKeepoutMutations", () => {
       expect(res.zones[0].primitiveId).toBe("zone-1");
     });
 
+    it("discovers copper pours and fill regions via EasyEDA Pro pcb_PrimitivePour and pcb_PrimitiveFill (#66)", async () => {
+      const api = {
+        pcb_PrimitivePour: {
+          getAll: vi.fn(async () => [
+            {
+              getState_PrimitiveId: () => "pour-gnd-top",
+              getState_PourName: () => "GND_POUR_TOP",
+              getState_Net: () => "GND",
+              getState_Layer: () => 1,
+              getState_PourFillMethod: () => "SOLID",
+              getState_Polygon: () => ({
+                getSource: () => [[0, 0, "L", 1000, 0, "L", 1000, 800, "L", 0, 800]]
+              }),
+              getState_PrimitiveLock: () => false
+            }
+          ])
+        },
+        pcb_PrimitiveFill: {
+          getAll: vi.fn(async () => [
+            {
+              getState_PrimitiveId: () => "fill-vcc-bot",
+              getState_Net: () => "VCC_5V",
+              getState_Layer: () => 2,
+              getState_FillMode: () => "SOLID",
+              getState_ComplexPolygon: () => ({
+                source: [[100, 100, 500, 100, 500, 400, 100, 400]]
+              }),
+              getState_PrimitiveLock: () => true
+            }
+          ])
+        }
+      };
+
+      const res = await fetchPcbCopperZones(api as any);
+      expect(res.total).toBe(2);
+      expect(res.count).toBe(2);
+
+      const pour = res.zones.find((z) => z.primitiveId === "pour-gnd-top");
+      expect(pour).toMatchObject({
+        name: "GND_POUR_TOP",
+        source: "pour",
+        net: "GND",
+        layer: 1,
+        fillType: "SOLID",
+        vertexCount: 4,
+        bounds: { minX: 0, minY: 0, maxX: 1000, maxY: 800, width: 1000, height: 800 }
+      });
+
+      const fill = res.zones.find((z) => z.primitiveId === "fill-vcc-bot");
+      expect(fill).toMatchObject({
+        source: "fill",
+        net: "VCC_5V",
+        layer: 2,
+        locked: true,
+        vertexCount: 4,
+        bounds: { minX: 100, minY: 100, maxX: 500, maxY: 400, width: 400, height: 300 }
+      });
+    });
+
     it("fetches keepouts with layer filter", async () => {
       const api = createMockApi();
       const res = await fetchPcbKeepouts(api as any, { layer: "AllLayers" });
