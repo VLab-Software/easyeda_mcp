@@ -86,7 +86,12 @@ export class EasyEdaBridge implements EditorClient {
     const envHost = process.env.EASYEDA_MCP_WS_HOST?.trim();
     const envPort = process.env.EASYEDA_MCP_WS_PORT?.trim();
     this.host = options.host ?? (envHost || "127.0.0.1");
-    this.port = options.port ?? (envPort ? Number(envPort) : 8765);
+    const parsedEnvPort = envPort ? Number(envPort) : undefined;
+    const validEnvPort =
+      parsedEnvPort !== undefined && Number.isInteger(parsedEnvPort) && parsedEnvPort >= 0 && parsedEnvPort <= 65535
+        ? parsedEnvPort
+        : undefined;
+    this.port = options.port ?? validEnvPort ?? 8765;
     this.retryMs = options.retryMs ?? 5_000;
     this.logger = options.logger ?? console;
   }
@@ -281,14 +286,23 @@ export class EasyEdaBridge implements EditorClient {
     try {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("Relay connection timed out.")), 2_000);
-        relay.once("open", () => {
+        const finish = (err?: Error) => {
           clearTimeout(timer);
-          resolve();
-        });
-        relay.once("error", (error) => {
-          clearTimeout(timer);
-          reject(error);
-        });
+          relay.off("open", onOpen);
+          relay.off("error", onError);
+          relay.off("close", onClose);
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        };
+        const onOpen = () => finish();
+        const onError = (error: Error) => finish(error);
+        const onClose = () => finish(new Error("Relay connection closed before opening."));
+        relay.once("open", onOpen);
+        relay.once("error", onError);
+        relay.once("close", onClose);
       });
     } catch {
       relay.terminate();
@@ -298,6 +312,11 @@ export class EasyEdaBridge implements EditorClient {
     if (this.stopped) {
       relay.close();
       return true;
+    }
+
+    if (relay.readyState !== WebSocket.OPEN) {
+      relay.terminate();
+      return false;
     }
 
     this.relay = relay;
@@ -382,7 +401,11 @@ export class EasyEdaBridge implements EditorClient {
         return;
       }
       const { requestId, method } = message;
-      this.call(method, message.params, message.timeoutMs).then(
+      const peerTimeoutMs =
+        typeof message.timeoutMs === "number" && Number.isFinite(message.timeoutMs) && message.timeoutMs > 0
+          ? Math.min(message.timeoutMs, 300_000)
+          : undefined;
+      this.call(method, message.params, peerTimeoutMs).then(
         (result) => this.sendTo(peer, { kind: "result", requestId, result }),
         (error: unknown) => this.sendTo(peer, { kind: "error", requestId, error: serializeError(error) })
       );
@@ -406,7 +429,16 @@ export class EasyEdaBridge implements EditorClient {
 
   private sendTo(socket: WebSocket, message: unknown): void {
     if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify(message));
+      try {
+        const payload = JSON.stringify(message);
+        socket.send(payload, (error) => {
+          if (error) {
+            this.logger.warn(`[easyeda-mcp] Failed to write WebSocket frame: ${String(error)}`);
+          }
+        });
+      } catch (error) {
+        this.logger.warn(`[easyeda-mcp] Failed to serialize WebSocket message: ${String(error)}`);
+      }
     }
   }
 
@@ -426,7 +458,16 @@ export class EasyEdaBridge implements EditorClient {
       timeoutMs: reportedTimeoutMs
     };
 
-    const response = new Promise<unknown>((resolve, reject) => {
+    let payload: string;
+    try {
+      payload = JSON.stringify(message);
+    } catch (error) {
+      return Promise.reject(
+        new BridgeRpcError(`Failed to serialize parameters for method "${method}": ${String(error)}`, "invalid_params")
+      );
+    }
+
+    return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
         reject(new BridgeTimeoutError(method, reportedTimeoutMs));
@@ -439,10 +480,28 @@ export class EasyEdaBridge implements EditorClient {
         reject,
         timer
       });
-    });
 
-    socket.send(JSON.stringify(message));
-    return response;
+      try {
+        socket.send(payload, (error) => {
+          if (!error) {
+            return;
+          }
+          const entry = this.pending.get(requestId);
+          if (entry) {
+            clearTimeout(entry.timer);
+            this.pending.delete(requestId);
+            entry.reject(new BridgeUnavailableError(`Failed to send request "${method}": ${error.message}`));
+          }
+        });
+      } catch (error) {
+        const entry = this.pending.get(requestId);
+        if (entry) {
+          clearTimeout(entry.timer);
+          this.pending.delete(requestId);
+        }
+        reject(new BridgeUnavailableError(`Failed to send request "${method}": ${String(error)}`));
+      }
+    });
   }
 
   private attachSocket(socket: WebSocket): void {
@@ -466,6 +525,10 @@ export class EasyEdaBridge implements EditorClient {
       } catch (error) {
         this.logger.warn(`[easyeda-mcp] Ignored invalid bridge message: ${String(error)}`);
       }
+    });
+
+    socket.on("error", (error) => {
+      this.logger.error(`[easyeda-mcp] EasyEDA Pro extension socket error: ${String(error)}`);
     });
 
     socket.on("close", () => {

@@ -467,5 +467,48 @@ describe("pcbCopperKeepoutMutations", () => {
       expect(res.readback.primitiveId).toBe("keepout-created-1");
       expect(api.pcb_PrimitiveKeepout.create).toHaveBeenCalled();
     });
+
+    it("decodes EasyEDA Pro ['R', x, y, w, h, ...] rectangle and ['CIRCLE', cx, cy, r] math polygons", () => {
+      const rectZone = normalizeCopperZone(
+        {
+          getState_PrimitiveId: () => "pour-rect-1",
+          getState_Net: () => "GND",
+          getState_Layer: () => 1,
+          getState_Polygon: () => ({ getSource: () => ["R", 2000, 2000, 500, 300, 0, 0] })
+        },
+        false,
+        "pour"
+      );
+      expect(rectZone).not.toBeNull();
+      expect(rectZone?.vertexCount).toBe(4);
+      expect(rectZone?.bounds).toEqual({
+        minX: 2000,
+        minY: 2000,
+        maxX: 2500,
+        maxY: 2300,
+        width: 500,
+        height: 300
+      });
+
+      const circleZone = normalizeCopperZone(
+        {
+          getState_PrimitiveId: () => "pour-circle-1",
+          getState_Net: () => "VCC",
+          getState_Layer: () => 2,
+          getState_Polygon: () => ({ getSource: () => ["CIRCLE", 100, 200, 50] })
+        },
+        false,
+        "fill"
+      );
+      expect(circleZone?.vertexCount).toBe(4);
+      expect(circleZone?.bounds).toEqual({
+        minX: 50,
+        minY: 150,
+        maxX: 150,
+        maxY: 250,
+        width: 100,
+        height: 100
+      });
+    });
   });
 });

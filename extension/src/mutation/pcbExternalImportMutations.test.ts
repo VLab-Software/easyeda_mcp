@@ -4,6 +4,7 @@ import {
   parseEasyEdaRouterJson,
   parseEasyEdaLayoutJson,
   parseDxf,
+  resolveLayerId,
   validateAndParseExternalContent,
   preparePcbExternalImportMutation,
   executePcbExternalImportMutation
@@ -165,10 +166,14 @@ describe("pcbExternalImportMutations", () => {
       });
     });
 
-    it("parses DXF lines and LWPOLYLINE geometries", () => {
-      const parsed = parseDxf(sampleDxf, 10);
+    it("parses DXF lines and LWPOLYLINE geometries and maps BoardOutline to layer 11", () => {
+      expect(resolveLayerId("BoardOutline")).toBe(11);
+      expect(resolveLayerId("Edge.Cuts")).toBe(11);
+      expect(resolveLayerId("Border")).toBe(11);
+      const parsed = parseDxf(sampleDxf);
       expect(parsed.format).toBe("dxf");
       expect(parsed.lines.length).toBeGreaterThanOrEqual(4);
+      expect(parsed.lines[0].layer).toBe(11);
       expect(parsed.boundingBox.maxX).toBe(50.0);
       expect(parsed.boundingBox.maxY).toBe(30.0);
     });
@@ -387,6 +392,31 @@ describe("pcbExternalImportMutations", () => {
       expect(lineCalls[0][0]).toBe("");
       expect(lineCalls[0][6]).toBe(8);
       expect(lineCalls[0][7]).toBe(false);
+    });
+
+    it("calls pcb_PrimitiveComponent.modify with (primitiveId, properties) for layout placement imports", async () => {
+      const modifyCalls: unknown[][] = [];
+      const api = () => ({
+        pcb_PrimitiveComponent: {
+          getAll: async () => [
+            {
+              getState_PrimitiveId: () => "comp-u1",
+              getState_Designator: () => "U1",
+              getState_Rotation: () => 0,
+              getState_Layer: () => 1
+            }
+          ],
+          modify: async (...args: unknown[]) => {
+            modifyCalls.push(args);
+          }
+        }
+      });
+
+      const parsed = parseEasyEdaLayoutJson(sampleLayoutJson);
+      const res = await executePcbExternalImportMutation(api, { action: "import_external", parsedData: parsed });
+      expect(res.executed).toBe(true);
+      expect(res.readback.modifiedComponentsCount).toBe(1);
+      expect(modifyCalls).toEqual([["comp-u1", { x: 25.4, y: 30.0, rotation: 90, layer: 1 }]]);
     });
 
     it("throws api_unavailable if track create method is not available", async () => {

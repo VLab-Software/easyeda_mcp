@@ -74,7 +74,7 @@ export function normalizePcbPad(pad: any, parentComp?: any, includeRaw = false):
   const isThroughHole =
     (holeDiameter !== undefined && holeDiameter > 0) ||
     layerStr.includes("multi") ||
-    layer === 11 ||
+    layer === 12 ||
     layer === "MultiLayer";
 
   let side: "top" | "bottom" | "multi" | "unknown" = "unknown";
@@ -207,22 +207,22 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
     if (compareWithEditor || rawResult === false) {
       try {
         if (typeof drcApi.getDrcErrors === "function") {
-          editorErrorList = toArray(await drcApi.getDrcErrors());
+          editorErrorList = flattenVerboseDrcViolations(toArray(await drcApi.getDrcErrors()));
           editorErrorCount = editorErrorList.length;
           editorApiQueried = true;
         } else if (typeof drcApi.getErrors === "function") {
-          editorErrorList = toArray(await drcApi.getErrors());
+          editorErrorList = flattenVerboseDrcViolations(toArray(await drcApi.getErrors()));
           editorErrorCount = editorErrorList.length;
           editorApiQueried = true;
         } else if (typeof drcApi.getLastResult === "function") {
           const last = await drcApi.getLastResult();
           if (Array.isArray(last)) {
-            editorErrorList = last;
-            editorErrorCount = last.length;
+            editorErrorList = flattenVerboseDrcViolations(last);
+            editorErrorCount = editorErrorList.length;
             editorApiQueried = true;
           } else if (last && typeof last === "object" && Array.isArray((last as any).errors)) {
-            editorErrorList = (last as any).errors;
-            editorErrorCount = (last as any).errors.length;
+            editorErrorList = flattenVerboseDrcViolations((last as any).errors);
+            editorErrorCount = editorErrorList.length;
             editorApiQueried = true;
           }
         }
@@ -254,8 +254,8 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
         nativeReportedWarnings = flatWarnings.length;
       }
       if (Array.isArray(rawObj.violations)) {
-        rawViolations = flattenVerboseDrcViolations(rawObj.violations);
-        nativeReportedErrors = rawViolations.length;
+        const flatViolations = flattenVerboseDrcViolations(rawObj.violations);
+        rawViolations.push(...flatViolations);
       }
       if (typeof rawObj.passed === "boolean") {
         passed = rawObj.passed;

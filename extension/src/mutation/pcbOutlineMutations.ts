@@ -58,6 +58,88 @@ function getProp(obj: any, getterName: string, propNames: string[]): any {
 
 export const EASYEDA_BOARD_OUTLINE_LAYER_ID = 11;
 
+function extractOutlinePolylinePoints(rawPolygon: unknown): Array<{ x: number; y: number }> {
+  if (!rawPolygon) return [];
+  let candidate: unknown = rawPolygon;
+  if (isRecord(candidate)) {
+    const polyObj = candidate as Record<string, unknown>;
+    if (typeof polyObj.getSource === "function") {
+      try {
+        candidate = (polyObj.getSource as () => unknown)();
+      } catch {
+        // ignore
+      }
+    } else if (polyObj.source !== undefined) {
+      candidate = polyObj.source;
+    } else if (polyObj.points !== undefined) {
+      candidate = polyObj.points;
+    } else if (polyObj.polygon !== undefined) {
+      candidate = polyObj.polygon;
+    }
+  }
+
+  const arr = toArray(candidate);
+  if (
+    arr.length > 0 &&
+    Array.isArray(arr[0]) &&
+    (arr[0].length > 2 || (arr[0].length === 2 && typeof arr[0][0] !== "number"))
+  ) {
+    return extractOutlinePolylinePoints(arr[0]);
+  }
+
+  // Rectangle descriptor: ['R', x, y, width, height, rotation?, cornerRadius?]
+  if (arr.length >= 5 && typeof arr[0] === "string" && arr[0].toUpperCase() === "R") {
+    const rx = numeric(arr[1]);
+    const ry = numeric(arr[2]);
+    const rw = numeric(arr[3]);
+    const rh = numeric(arr[4]);
+    if (rx !== undefined && ry !== undefined && rw !== undefined && rh !== undefined) {
+      return [
+        { x: rx, y: ry },
+        { x: rx + rw, y: ry },
+        { x: rx + rw, y: ry + rh },
+        { x: rx, y: ry + rh },
+        { x: rx, y: ry }
+      ];
+    }
+  }
+
+  const points: Array<{ x: number; y: number }> = [];
+  if (arr.length >= 2 && arr.some((item) => typeof item === "number")) {
+    let i = 0;
+    while (i < arr.length) {
+      const token = arr[i];
+      if (typeof token === "string") {
+        const upper = token.toUpperCase();
+        i += upper === "ARC" || upper === "A" ? 2 : 1;
+        continue;
+      }
+      const x = numeric(arr[i]);
+      const y = numeric(arr[i + 1]);
+      if (x !== undefined && y !== undefined) {
+        points.push({ x, y });
+        i += 2;
+      } else {
+        i += 1;
+      }
+    }
+    return points;
+  }
+
+  for (const item of arr) {
+    if (Array.isArray(item) && item.length >= 2) {
+      const x = numeric(item[0]);
+      const y = numeric(item[1]);
+      if (x !== undefined && y !== undefined) points.push({ x, y });
+    } else if (isRecord(item)) {
+      const x = numeric((item as Record<string, unknown>).x ?? (item as Record<string, unknown>).coordX);
+      const y = numeric((item as Record<string, unknown>).y ?? (item as Record<string, unknown>).coordY);
+      if (x !== undefined && y !== undefined) points.push({ x, y });
+    }
+  }
+  return points;
+}
+
 export async function resolveBoardOutlineLayer(eda: EasyEdaApi): Promise<{ id: number | string; name: string }> {
   if (eda.pcb_Layer?.getAllLayers) {
     try {
@@ -245,6 +327,48 @@ export async function getBoardOutlineSummary(
 
         if (options.includeRaw) {
           rawPrimitives.push(sanitize(arc) as Record<string, unknown>);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3. Polyline primitives (official EasyEDA Pro BOARD_OUTLINE primitives)
+  if (eda.pcb_PrimitivePolyline?.getAll) {
+    try {
+      const polylines = toArray(await eda.pcb_PrimitivePolyline.getAll());
+      for (const poly of polylines) {
+        if (!isRecord(poly)) continue;
+        if (!isOutlineLayerMatch(poly)) continue;
+
+        const primitiveId = String(getProp(poly, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ?? "");
+        const lineWidth = numeric(getProp(poly, "getState_LineWidth", ["lineWidth", "width"]));
+        const layer = getProp(poly, "getState_Layer", ["layer", "layerId"]) ?? outlineLayer.id;
+        const locked = Boolean(getProp(poly, "getState_PrimitiveLock", ["locked", "primitiveLock"]));
+        const rawPolygon = getProp(poly, "getState_Polygon", ["polygon", "points", "path", "coordinates"]);
+        const polyPoints = extractOutlinePolylinePoints(rawPolygon);
+
+        for (let i = 0; i < polyPoints.length - 1; i++) {
+          const p1 = polyPoints[i];
+          const p2 = polyPoints[i + 1];
+          if (p1.x === p2.x && p1.y === p2.y) continue;
+          segments.push({
+            primitiveId,
+            type: "polyline",
+            startX: p1.x,
+            startY: p1.y,
+            endX: p2.x,
+            endY: p2.y,
+            lineWidth,
+            layer,
+            locked,
+            ...(options.includeRaw ? { raw: sanitize(poly) as Record<string, unknown> } : {})
+          });
+        }
+
+        if (options.includeRaw) {
+          rawPrimitives.push(sanitize(poly) as Record<string, unknown>);
         }
       }
     } catch {
@@ -593,6 +717,43 @@ export async function prepareBoardOutlineMutation(
   );
 }
 
+async function deleteOutlineSegments(eda: EasyEdaApi, segments: BoardOutlineSegment[]): Promise<void> {
+  const lineIds = Array.from(
+    new Set(
+      segments
+        .filter((s) => s.type === "line")
+        .map((s) => s.primitiveId)
+        .filter(Boolean)
+    )
+  );
+  const arcIds = Array.from(
+    new Set(
+      segments
+        .filter((s) => s.type === "arc")
+        .map((s) => s.primitiveId)
+        .filter(Boolean)
+    )
+  );
+  const polyIds = Array.from(
+    new Set(
+      segments
+        .filter((s) => s.type === "polyline")
+        .map((s) => s.primitiveId)
+        .filter(Boolean)
+    )
+  );
+
+  if (lineIds.length > 0 && eda.pcb_PrimitiveLine?.delete) {
+    await eda.pcb_PrimitiveLine.delete(lineIds);
+  }
+  if (arcIds.length > 0 && eda.pcb_PrimitiveArc?.delete) {
+    await eda.pcb_PrimitiveArc.delete(arcIds);
+  }
+  if (polyIds.length > 0 && eda.pcb_PrimitivePolyline?.delete) {
+    await eda.pcb_PrimitivePolyline.delete(polyIds);
+  }
+}
+
 export async function executeBoardOutlineMutation(
   api: () => EasyEdaApi,
   op: Record<string, any>,
@@ -603,11 +764,8 @@ export async function executeBoardOutlineMutation(
 
   if (op.action === "clear") {
     const existing = await getBoardOutlineSummary(api);
-    if (existing.segments.length > 0 && eda.pcb_PrimitiveLine?.delete) {
-      const ids = existing.segments.map((s) => s.primitiveId).filter(Boolean);
-      if (ids.length > 0) {
-        await eda.pcb_PrimitiveLine.delete(ids);
-      }
+    if (existing.segments.length > 0) {
+      await deleteOutlineSegments(eda, existing.segments);
     }
 
     const readback = await getBoardOutlineSummary(api);
@@ -629,11 +787,8 @@ export async function executeBoardOutlineMutation(
     // 1. Clear existing segments if requested
     if (op.clearExisting) {
       const existing = await getBoardOutlineSummary(api);
-      if (existing.segments.length > 0 && eda.pcb_PrimitiveLine?.delete) {
-        const ids = existing.segments.map((s) => s.primitiveId).filter(Boolean);
-        if (ids.length > 0) {
-          await eda.pcb_PrimitiveLine.delete(ids);
-        }
+      if (existing.segments.length > 0) {
+        await deleteOutlineSegments(eda, existing.segments);
       }
     }
 

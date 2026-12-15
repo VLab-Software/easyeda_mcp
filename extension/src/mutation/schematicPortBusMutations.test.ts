@@ -665,6 +665,49 @@ describe("schematicPortBusMutations", () => {
       });
       expect(extensionMutations.get(String(silentPrep.mutationId)).status).toBe("failed");
     });
+
+    it("rejects non-numeric coordinates on modifyPort and matches createdPrimitiveId first on createPort", async () => {
+      const ports: any[] = [
+        { primitiveId: "np-existing", name: "VCC", portType: "bidirectional", x: 100, y: 200, rotation: 0 }
+      ];
+      const mockApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: "schematic", uuid: "doc-sch-1" }))
+        },
+        sch_PrimitiveNetPort: {
+          getAll: vi.fn(async () => ports),
+          modify: vi.fn(async () => true),
+          create: vi.fn(async (opts: any) => {
+            const created = { primitiveId: "np-new", ...opts };
+            ports.push(created);
+            return created;
+          })
+        }
+      };
+
+      await expect(
+        prepareSchematicPortMutation(() => mockApi, {
+          action: "modifyPort",
+          portId: "np-existing",
+          x: "not-a-number"
+        })
+      ).rejects.toMatchObject({ code: "invalid_parameters" });
+
+      const prepCreate = await prepareSchematicPortMutation(() => mockApi, {
+        action: "createPort",
+        name: "VCC",
+        x: 300,
+        y: 400
+      });
+      const res = (await createActionHandlers(() => mockApi, {} as any, extensionMutations).confirmedAction({
+        action: "mutation",
+        params: { mutationId: prepCreate.mutationId },
+        confirmation: prepCreate.confirmation
+      })) as any;
+      expect(res.status).toBe("applied");
+      expect(res.after.primitiveId).toBe("np-new");
+      expect(res.after.port?.primitiveId).toBe("np-new");
+    });
   });
 
   describe("prepareSchematicBusMutation & execution", () => {

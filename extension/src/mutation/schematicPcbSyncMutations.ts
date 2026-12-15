@@ -446,14 +446,24 @@ export async function compareSchematicPcb(
     );
   }
 
+  const schNetByUpper = new Map<string, string>();
+  for (const name of schNetNames) {
+    const upper = name.toUpperCase();
+    if (!schNetByUpper.has(upper)) {
+      schNetByUpper.set(upper, name);
+    }
+  }
+  const pcbNetByUpper = new Map<string, string>();
+  for (const name of pcbNetNames) {
+    const upper = name.toUpperCase();
+    if (!pcbNetByUpper.has(upper)) {
+      pcbNetByUpper.set(upper, name);
+    }
+  }
+
   const allNetNames = schematicNetsUnavailableOnPcbTab
     ? []
-    : Array.from(
-        new Set([
-          ...Array.from(schNetNames).map((n) => n.toUpperCase()),
-          ...Array.from(pcbNetNames).map((n) => n.toUpperCase())
-        ])
-      ).sort();
+    : Array.from(new Set([...schNetByUpper.keys(), ...pcbNetByUpper.keys()])).sort();
 
   const netResults: NetSyncItem[] = [];
   let matchedNetCount = 0;
@@ -461,8 +471,8 @@ export async function compareSchematicPcb(
   let extraPcbNetCount = 0;
 
   for (const netUpper of allNetNames) {
-    const origSchNet = Array.from(schNetNames).find((n) => n.toUpperCase() === netUpper);
-    const origPcbNet = Array.from(pcbNetNames).find((n) => n.toUpperCase() === netUpper);
+    const origSchNet = schNetByUpper.get(netUpper);
+    const origPcbNet = pcbNetByUpper.get(netUpper);
     const name = origSchNet ?? origPcbNet ?? netUpper;
     const inSchematic = Boolean(origSchNet);
     const inPcb = Boolean(origPcbNet);

@@ -209,12 +209,21 @@ export function applyVersionFiles(repoRoot, { serverVersion, extensionVersion, c
     fs.writeFileSync(serverJsonPath, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
   }
 
-  // 5. extension/extension.json
+  // 5. extension/extension.json (preserve existing formatting so Prettier stays clean)
   const extManifestPath = path.join(repoRoot, "extension", "extension.json");
   if (fs.existsSync(extManifestPath)) {
-    const extManifest = JSON.parse(fs.readFileSync(extManifestPath, "utf8"));
-    extManifest.version = extensionVersion;
-    fs.writeFileSync(extManifestPath, `${JSON.stringify(extManifest, null, 2)}\n`, "utf8");
+    const rawExtManifest = fs.readFileSync(extManifestPath, "utf8");
+    const updatedExtManifest = rawExtManifest.replace(
+      /("version"\s*:\s*)"[^"]*"/,
+      `$1${JSON.stringify(extensionVersion)}`
+    );
+    if (updatedExtManifest !== rawExtManifest) {
+      fs.writeFileSync(extManifestPath, updatedExtManifest, "utf8");
+    } else {
+      const extManifest = JSON.parse(rawExtManifest);
+      extManifest.version = extensionVersion;
+      fs.writeFileSync(extManifestPath, `${JSON.stringify(extManifest, null, 2)}\n`, "utf8");
+    }
   }
 
   // 6. docs/changelog.md

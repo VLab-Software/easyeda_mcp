@@ -103,8 +103,8 @@ export function validateExportDestination(
     if (!trimmedPath) {
       return { valid: false, resolvedFileName: trimmed, error: "destinationPath cannot be whitespace only." };
     }
-    // Prevent malicious path traversal patterns
-    if (trimmedPath.includes("..") && (trimmedPath.includes("../..") || trimmedPath.startsWith(".."))) {
+    // Prevent malicious path traversal patterns across POSIX ('/') and Windows ('\') paths
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(trimmedPath)) {
       return {
         valid: false,
         resolvedFileName: trimmed,

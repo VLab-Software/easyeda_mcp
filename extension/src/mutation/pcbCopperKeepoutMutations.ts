@@ -164,6 +164,49 @@ function parsePoints(rawPoints: unknown): Array<{ x: number; y: number }> {
     return parsePoints(arr[0]);
   }
 
+  // Handle EasyEDA Pro primitive shape descriptors:
+  // Rectangle: ['R', x, y, width, height, rotation?, cornerRadius?]
+  if (arr.length >= 5 && typeof arr[0] === "string" && arr[0].toUpperCase() === "R") {
+    const rx = numeric(arr[1]);
+    const ry = numeric(arr[2]);
+    const rw = numeric(arr[3]);
+    const rh = numeric(arr[4]);
+    const rotDeg = numeric(arr[5]) ?? 0;
+    if (rx !== undefined && ry !== undefined && rw !== undefined && rh !== undefined) {
+      const corners = [
+        { x: 0, y: 0 },
+        { x: rw, y: 0 },
+        { x: rw, y: rh },
+        { x: 0, y: rh }
+      ];
+      if (rotDeg === 0) {
+        return corners.map((c) => ({ x: rx + c.x, y: ry + c.y }));
+      }
+      const rad = (rotDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      return corners.map((c) => ({
+        x: Number((rx + c.x * cos - c.y * sin).toFixed(4)),
+        y: Number((ry + c.x * sin + c.y * cos).toFixed(4))
+      }));
+    }
+  }
+
+  // Circle: ['CIRCLE', cx, cy, radius] or ['C', cx, cy, radius]
+  if (arr.length >= 4 && typeof arr[0] === "string" && ["CIRCLE", "C"].includes(arr[0].toUpperCase())) {
+    const cx = numeric(arr[1]);
+    const cy = numeric(arr[2]);
+    const r = numeric(arr[3]);
+    if (cx !== undefined && cy !== undefined && r !== undefined && r > 0) {
+      return [
+        { x: cx + r, y: cy },
+        { x: cx, y: cy + r },
+        { x: cx - r, y: cy },
+        { x: cx, y: cy - r }
+      ];
+    }
+  }
+
   // Handle flat coordinate arrays: [x1, y1, x2, y2, ...] or [x1, y1, "L", x2, y2, ...]
   if (arr.length >= 2 && arr.some((item) => typeof item === "number")) {
     let i = 0;

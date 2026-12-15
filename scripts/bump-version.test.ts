@@ -179,7 +179,9 @@ describe("bump-version automation script", () => {
       tag: "v1.3.0-beta.0"
     });
     expect(JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).version).toBe("1.3.0-beta.0");
-    expect(fs.readFileSync(path.join(repo, "src", "version.ts"), "utf8")).toContain('MCP_SERVER_VERSION = "1.3.0-beta.0"');
+    expect(fs.readFileSync(path.join(repo, "src", "version.ts"), "utf8")).toContain(
+      'MCP_SERVER_VERSION = "1.3.0-beta.0"'
+    );
   });
 
   it("increments prerelease suffix sequentially when beta tags already exist", () => {
@@ -241,7 +243,9 @@ describe("bump-version automation script", () => {
       tag: "v1.3.0"
     });
     expect(JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).version).toBe("1.3.0");
-    expect(fs.readFileSync(path.join(repo, "docs", "changelog.md"), "utf8")).toContain("## `1.3.0` (Extension `0.2.0`)");
+    expect(fs.readFileSync(path.join(repo, "docs", "changelog.md"), "utf8")).toContain(
+      "## `1.3.0` (Extension `0.2.0`)"
+    );
   });
 
   it("skips version bump when only .github/ files changed since the last tag", () => {
