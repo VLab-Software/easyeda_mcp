@@ -217,6 +217,31 @@ describe("pcbTrackViaMutations", () => {
           holeDiameter: 12
         })
       ).rejects.toMatchObject({ code: "invalid_parameters" });
+
+      await expect(
+        preparePcbTrackViaMutation(() => api, {
+          entity: "via",
+          action: "create",
+          net: "VCC",
+          x: 50,
+          y: 60,
+          diameter: 24,
+          holeDiameter: 0
+        })
+      ).rejects.toMatchObject({ code: "invalid_parameters" });
+
+      await expect(
+        preparePcbTrackViaMutation(() => api, {
+          entity: "track",
+          action: "create",
+          net: "GND",
+          startX: 0,
+          startY: 0,
+          endX: 100,
+          endY: 0,
+          lineWidth: 0
+        })
+      ).rejects.toMatchObject({ code: "invalid_parameters" });
     });
 
     it("uses sensible mil defaults for track and via creation (#58)", async () => {

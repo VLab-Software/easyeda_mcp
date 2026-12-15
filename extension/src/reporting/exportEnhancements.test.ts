@@ -242,6 +242,43 @@ describe("exportEnhancements", () => {
 
       expect(saveFile).not.toHaveBeenCalled();
     });
+
+    it("falls back to sys_FileManager.getProjectFileByProjectUuid using parentProjectUuid, and supports dmt_Project.exportProject / dmt_Document.export (#62)", async () => {
+      const byUuidSpy = vi.fn(async () => new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
+      const saveFile = vi.fn(async (_file, name) => ({ saved: true, fileName: name }));
+
+      const uuidApi = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ parentProjectUuid: "proj-from-doc", projectName: "SensorNode" }))
+        },
+        sys_FileManager: {
+          getProjectFileByProjectUuid: byUuidSpy
+        }
+      });
+
+      const res1 = await exportProjectArchive(uuidApi as any, saveFile, { fileName: "sensor" });
+      expect(byUuidSpy).toHaveBeenCalledWith("proj-from-doc", "sensor.epro");
+      expect(res1.projectId).toBe("proj-from-doc");
+      expect(res1.projectName).toBe("SensorNode");
+      expect(res1.exportSource).toBe("sys_FileManager.getProjectFileByProjectUuid");
+
+      const exportProjectSpy = vi.fn(async () => "PK\x03\x04archive");
+      const res2 = await exportProjectArchive(
+        (() => ({ dmt_Project: { exportProject: exportProjectSpy } })) as any,
+        saveFile,
+        { fileName: "legacy-proj", format: "zip" }
+      );
+      expect(exportProjectSpy).toHaveBeenCalledWith("legacy-proj", "zip");
+      expect(res2.exportSource).toBe("dmt_Project.exportProject");
+
+      const docExportSpy = vi.fn(async () => '{"project":"ok"}');
+      const res3 = await exportProjectArchive((() => ({ dmt_Document: { export: docExportSpy } })) as any, saveFile, {
+        fileName: "doc-exp",
+        format: "json"
+      });
+      expect(docExportSpy).toHaveBeenCalledWith("json");
+      expect(res3.exportSource).toBe("dmt_Document.export");
+    });
   });
 
   describe("exportDxf", () => {

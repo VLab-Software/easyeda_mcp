@@ -294,6 +294,65 @@ describe("schematicPcbSyncMutations", () => {
       expect(report.summary.extraPcbNetCount).toBe(0);
       expect(report.warnings?.[0]).toContain("Schematic net names could not be queried");
     });
+
+    it("reports no_schematic on PCB tab when schematic components are unreadable, and derives nets from pins & sch_Netlist (#63)", async () => {
+      // 1. no_schematic when active tab is PCB and no schematic components returned
+      const pcbOnlyApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 3, uuid: "doc-pcb-1" }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async (): Promise<any[]> => [])
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () => [{ getState_PrimitiveId: () => "p1", getState_Designator: () => "U1" }])
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => ["GND"])
+        }
+      };
+
+      const noSchReport = await compareSchematicPcb(() => pcbOnlyApi);
+      expect(noSchReport.syncStatus).toBe("no_schematic");
+      expect(noSchReport.syncScore).toBe(0);
+      expect(noSchReport.recommendations[0]).toContain("Switch to a schematic tab");
+
+      // 2. pinDerivedSchNets + pad count by designator
+      const pinDerivedApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 3, uuid: "doc-pcb-1" }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async (): Promise<any[]> => [
+            {
+              getState_PrimitiveId: () => "s1",
+              getState_Designator: () => "R1",
+              getState_Pins: () => [{ getState_Net: () => "GND" }, { getState_Net: () => "VIN" }]
+            }
+          ])
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () => [{ getState_PrimitiveId: () => "p1", getState_Designator: () => "R1" }])
+        },
+        pcb_PrimitivePad: {
+          getAll: vi.fn(async () => [
+            { getState_ComponentDesignator: () => "R1", getState_PadNumber: () => "1" },
+            { getState_ComponentDesignator: () => "R1", getState_PadNumber: () => "2" }
+          ])
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => ["GND", "VIN"])
+        }
+      };
+
+      const pinReport = await compareSchematicPcb(() => pinDerivedApi);
+      expect(pinReport.syncStatus).toBe("in_sync");
+      expect(pinReport.summary.matchedNetCount).toBe(2);
+      expect(pinReport.components[0].pcb?.padCount).toBe(2);
+    });
   });
 
   describe("prepareSchematicPcbSyncMutation & confirmed execution", () => {
