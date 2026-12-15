@@ -4,6 +4,10 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.5.0-beta.1` (Extension `0.6.1-beta.0`)
+
+- fix: harden bridge stability, SDK alignment, security, and performance for v1.5.0
+
 ## `1.5.0-beta.0` (Extension `0.6.0-beta.0`)
 
 - test: expand regression and edge-case coverage for issues #56, #58, #62, and #63
