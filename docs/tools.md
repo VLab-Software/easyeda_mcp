@@ -583,7 +583,7 @@ Analyzes the physical routing progress of the active PCB, calculating the comple
 
 **Scope:** PCB RPC (`readOnlyHint: true`, default timeout: `30000` ms)
 
-Lists normalized components placed on the active PCB layout with designator, footprint, placement layer, coordinates (`x`, `y` in mm), rotation angle, lock state, and side (`top` / `bottom`). Supports optional inclusion of pad summaries and custom properties.
+Lists normalized components placed on the active PCB layout with designator, footprint, placement layer, coordinates (`x`, `y` in `mil`; EasyEDA Pro native canvas unit, `1 mm ≈ 39.37 mil`), rotation angle, lock state, and side (`top` / `bottom`). Supports optional inclusion of pad summaries and custom properties.
 
 **Parameters:**
 - **`query`** (`string`, _optional_): Filter by designator, footprint, value, or primitive ID.
@@ -622,7 +622,7 @@ Inspects PCB pads across the board or for specific devices. Inspects pad number,
 **Scope:** PCB Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
 
 Stages a component transformation on the active PCB canvas without applying it directly. Supported actions are:
-- `move`: Relocates a component using absolute `x`/`y` coordinates or relative `dx`/`dy` offsets.
+- `move`: Relocates a component using absolute `x`/`y` coordinates or relative `dx`/`dy` offsets (in `mil`, EasyEDA Pro native canvas units; `1 mm ≈ 39.37 mil`).
 - `rotate`: Rotates a component using absolute `rotation` (degrees) or relative `dRotation` offset.
 - `flip`: Flips a component between top and bottom board layers, or sets an explicit `layer` (`"top"` | `"bottom"`).
 - `delete`: Deletes a footprint component from the PCB layout.
@@ -729,7 +729,7 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:autolayout <mutation
 
 **Scope:** PCB RPC (`readOnlyHint: true`, default timeout: `30000` ms)
 
-Lists and inspects copper tracks and traces on the active PCB layout with net, layer, geometry coordinates (`startX`, `startY`, `endX`, `endY` in mm), line width, lock state, and calculated Euclidean length.
+Lists and inspects copper tracks and traces on the active PCB layout with net, layer, geometry coordinates (`startX`, `startY`, `endX`, `endY` in `mil`; `1 mm ≈ 39.37 mil`), line width (`mil`), lock state, and calculated Euclidean length (`mil`).
 
 **Parameters:**
 - **`net`** (`string`, _optional_): Filter tracks by connected electrical net name (e.g. `"GND"`, `"VCC"`).
@@ -746,7 +746,7 @@ Lists and inspects copper tracks and traces on the active PCB layout with net, l
 
 **Scope:** PCB RPC (`readOnlyHint: true`, default timeout: `30000` ms)
 
-Lists and inspects vias on the active PCB layout with net, center coordinates (`x`, `y` in mm), outer diameter, drill hole diameter, start/end layer connection, and lock state.
+Lists and inspects vias on the active PCB layout with net, center coordinates (`x`, `y` in `mil`; `1 mm ≈ 39.37 mil`), outer diameter (`mil`), drill hole diameter (`mil`), start/end layer connection, and lock state.
 
 **Parameters:**
 - **`net`** (`string`, _optional_): Filter vias by connected electrical net name (e.g. `"GND"`, `"VCC"`).
@@ -773,15 +773,15 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<track|via>:<create|
 - **`viaId`** (`string`, _optional_): Primitive ID of via to modify or delete.
 - **`net`** (`string`, _optional_): Net name for created track or via (e.g. `"GND"`, `"VCC"`).
 - **`layer`** (`string | number`, _optional_, default: `1`): Placement layer for created track.
-- **`startX`** (`number`, _optional_): Start X coordinate in mm (for track creation).
-- **`startY`** (`number`, _optional_): Start Y coordinate in mm (for track creation).
-- **`endX`** (`number`, _optional_): End X coordinate in mm (for track creation).
-- **`endY`** (`number`, _optional_): End Y coordinate in mm (for track creation).
-- **`lineWidth`** (`number`, _optional_, default: `0.254`): Track line width in mm.
-- **`x`** (`number`, _optional_): Center X coordinate in mm (for via creation).
-- **`y`** (`number`, _optional_): Center Y coordinate in mm (for via creation).
-- **`diameter`** (`number`, _optional_, default: `0.6`): Outer diameter in mm (for via creation).
-- **`holeDiameter`** (`number`, _optional_, default: `0.3`): Drill hole diameter in mm (for via creation).
+- **`startX`** (`number`, _optional_): Start X coordinate in `mil` (EasyEDA Pro native canvas unit; `1 mm ≈ 39.37 mil`, for track creation).
+- **`startY`** (`number`, _optional_): Start Y coordinate in `mil` (for track creation).
+- **`endX`** (`number`, _optional_): End X coordinate in `mil` (for track creation).
+- **`endY`** (`number`, _optional_): End Y coordinate in `mil` (for track creation).
+- **`lineWidth`** (`number`, _optional_, default: `10`): Track line width in `mil` (`10 mil ≈ 0.254 mm`).
+- **`x`** (`number`, _optional_): Center X coordinate in `mil` (for via creation).
+- **`y`** (`number`, _optional_): Center Y coordinate in `mil` (for via creation).
+- **`diameter`** (`number`, _optional_, default: `24`): Outer diameter in `mil` (`24 mil ≈ 0.61 mm`; must be greater than `holeDiameter`).
+- **`holeDiameter`** (`number`, _optional_, default: `12`): Drill hole diameter in `mil` (`12 mil ≈ 0.305 mm`).
 - **`properties`** (`object`, _optional_): Dictionary of properties to modify on existing track or via.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
