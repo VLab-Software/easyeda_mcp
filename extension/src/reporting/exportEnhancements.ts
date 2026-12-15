@@ -371,8 +371,8 @@ export async function exportImage(
   const fileName = baseName.endsWith(`.${format}`) ? baseName : `${baseName}.${format}`;
   const scope = params.scope ?? "auto";
 
-  // Determine active document context
-  const docInfo = eda.dmt_SelectControl?.getCurrentDocumentInfo?.() ?? {};
+  // Determine active document context (await async EasyEDA Pro DMT API)
+  const docInfo = (await eda.dmt_SelectControl?.getCurrentDocumentInfo?.()) ?? {};
   const docType = inferDocumentType(docInfo);
   const targetScope = scope === "auto" ? (docType === "pcb" ? "pcb" : "schematic") : scope;
 
@@ -392,10 +392,12 @@ export async function exportImage(
       rawResult = await eda.sch_Document.exportSvg(exportOptions);
     } else if (format === "png" && eda.sch_Document?.exportPng) {
       rawResult = await eda.sch_Document.exportPng(exportOptions);
+    } else if (format !== "svg" && eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
+      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     } else if (eda.sch_ManufactureData?.getExportDocumentFile) {
       rawResult = await eda.sch_ManufactureData.getExportDocumentFile(baseName, format);
     } else if (eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
-      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage(exportOptions);
+      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     }
   } else {
     // PCB scope
@@ -403,22 +405,20 @@ export async function exportImage(
       rawResult = await eda.pcb_Document.exportSvg(exportOptions);
     } else if (format === "png" && eda.pcb_Document?.exportPng) {
       rawResult = await eda.pcb_Document.exportPng(exportOptions);
+    } else if (format !== "svg" && eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
+      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     } else if (eda.pcb_ManufactureData?.getExportDocumentFile) {
       rawResult = await eda.pcb_ManufactureData.getExportDocumentFile(baseName, format);
     } else if (eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
-      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage(exportOptions);
+      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     }
   }
 
-  // Fallback synthetic content if in test/mock environment without graphical rendering pipeline
   if (!rawResult) {
-    if (format === "svg") {
-      rawResult = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"><rect width="100%" height="100%" fill="#ffffff"/><text x="40" y="50" font-family="sans-serif" font-size="20">EasyEDA Pro ${targetScope.toUpperCase()} Export</text><circle cx="200" cy="200" r="40" fill="#0052cc"/><rect x="300" y="150" width="120" height="100" fill="#28a745"/></svg>`;
-    } else {
-      // 1x1 transparent PNG data URL header
-      rawResult =
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-    }
+    throw apiError(
+      "capability_unavailable",
+      `Image export (${format}) is unavailable in the connected EasyEDA Pro SDK version. Refusing to write a synthetic stub image.`
+    );
   }
 
   const normalizedFile = normalizeOutputToFile(rawResult, fileName, mimeType);
@@ -493,15 +493,11 @@ export async function export3dModel(
     rawResult = await eda.pcb_3d.export(baseName, format, exportOptions);
   }
 
-  // Fallback mock CAD data structure if running in tests
   if (!rawResult) {
-    if (format === "step") {
-      rawResult = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('EasyEDA Pro PCB 3D STEP Model'),'2;1');\nFILE_NAME('${fileName}','${new Date().toISOString()}',('Author'),('EasyEDA MCP'),'EasyEDA CAD Processor','EasyEDA Pro','');\nFILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));\nENDSEC;\nDATA;\n#1=APPLICATION_CONTEXT('core data for automotive mechanical design processes');\n#2=APPLICATION_PROTOCOL_DEFINITION('international standard','config_control_design',1994,#1);\nENDSEC;\nEND-ISO-10303-21;\n`;
-    } else if (format === "obj") {
-      rawResult = `# EasyEDA Pro 3D OBJ Export\nv 0.0 0.0 0.0\nv 100.0 0.0 0.0\nv 100.0 80.0 0.0\nv 0.0 80.0 0.0\nf 1 2 3 4\n`;
-    } else {
-      rawResult = `solid ${baseName}\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid ${baseName}\n`;
-    }
+    throw apiError(
+      "capability_unavailable",
+      `3D model export (${format}) is unavailable in the connected EasyEDA Pro SDK version. Refusing to write a synthetic stub model.`
+    );
   }
 
   const normalizedFile = normalizeOutputToFile(rawResult, fileName, mimeType);
@@ -605,11 +601,13 @@ export async function exportProjectArchive(
   let exportSource: string | undefined;
   const fileManager = (eda as any).sys_FileManager;
 
+  // Strip duplicate .epro/.epro2 suffix before passing to sys_FileManager (which appends .epro2 automatically)
+  const archiveBaseName = baseName.replace(/\.(?:epro2?|zip)$/i, "");
   if (typeof fileManager?.getProjectFile === "function") {
-    rawResult = await fileManager.getProjectFile(fileName);
+    rawResult = await fileManager.getProjectFile(archiveBaseName);
     exportSource = "sys_FileManager.getProjectFile";
   } else if (typeof fileManager?.getProjectFileByProjectUuid === "function" && projectId) {
-    rawResult = await fileManager.getProjectFileByProjectUuid(projectId, fileName);
+    rawResult = await fileManager.getProjectFileByProjectUuid(projectId, archiveBaseName);
     exportSource = "sys_FileManager.getProjectFileByProjectUuid";
   } else if (typeof eda.dmt_Project?.exportProject === "function") {
     rawResult = await eda.dmt_Project.exportProject(baseName, format);
@@ -689,9 +687,11 @@ export async function exportDxf(
     }
   }
 
-  // Fallback DXF CAD data if testing without native DXF generator
   if (!rawResult) {
-    rawResult = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1018\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1\n0\nLAYER\n2\nOUTLINE\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOUTLINE\n10\n0.0\n20\n0.0\n11\n100.0\n21\n0.0\n0\nLINE\n8\nOUTLINE\n10\n100.0\n20\n0.0\n11\n100.0\n21\n80.0\n0\nENDSEC\n0\nEOF\n`;
+    throw apiError(
+      "capability_unavailable",
+      `DXF export (${scope}) is unavailable in the connected EasyEDA Pro SDK version. Refusing to write a synthetic stub DXF file.`
+    );
   }
 
   const normalizedFile = normalizeOutputToFile(rawResult, fileName, "application/dxf");

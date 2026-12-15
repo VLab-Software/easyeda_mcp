@@ -1,4 +1,4 @@
-import { apiError, ensureApi, sanitize, timestamp, toArray } from "../helpers.js";
+import { apiError, ensureApi, inferDocumentType, optionalCall, sanitize, timestamp, toArray } from "../helpers.js";
 import {
   fetchDeviceDetails,
   compareDevices as compareDevicesFn,
@@ -26,7 +26,11 @@ export function extractFile(value: unknown): unknown {
   return value;
 }
 
-export function pickManufactureApi(api: () => EasyEdaApi, scope: string | undefined, method: string): any {
+export async function pickManufactureApi(
+  api: () => EasyEdaApi,
+  scope: string | undefined,
+  method: string
+): Promise<any> {
   const eda = api();
   if (scope === "schematic") {
     ensureApi("sch_ManufactureData", method, eda);
@@ -34,6 +38,16 @@ export function pickManufactureApi(api: () => EasyEdaApi, scope: string | undefi
   }
   if (scope === "pcb") {
     ensureApi("pcb_ManufactureData", method, eda);
+    return eda.pcb_ManufactureData;
+  }
+
+  // Auto-detect from active document type so schematic tabs never invoke pcb_ManufactureData
+  const docInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+  const docType = inferDocumentType(docInfo);
+  if (docType === "schematic" && eda.sch_ManufactureData?.[method]) {
+    return eda.sch_ManufactureData;
+  }
+  if (docType === "pcb" && eda.pcb_ManufactureData?.[method]) {
     return eda.pcb_ManufactureData;
   }
   if (eda.pcb_ManufactureData?.[method]) {
@@ -84,14 +98,14 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
   async function exportBom(params: Record<string, any>): Promise<Record<string, unknown>> {
     const fileName = params.fileName ?? `easyeda-bom-${timestamp()}`;
     const format = params.format ?? "csv";
-    const mfgApi = pickManufactureApi(api, params.scope, "getBomFile");
+    const mfgApi = await pickManufactureApi(api, params.scope, "getBomFile");
     const file = await mfgApi.getBomFile(fileName, format);
     return saveApiFile(api, file, `${fileName}.${format}`, true, params.destinationPath, format);
   }
 
   async function exportNetlist(params: Record<string, any>): Promise<Record<string, unknown>> {
     const fileName = params.fileName ?? `easyeda-netlist-${timestamp()}`;
-    const mfgApi = pickManufactureApi(api, params.scope, "getNetlistFile");
+    const mfgApi = await pickManufactureApi(api, params.scope, "getNetlistFile");
     const file = await mfgApi.getNetlistFile(fileName, params.netlistType);
     return saveApiFile(api, file, `${fileName}.net`, true, params.destinationPath, "net");
   }
@@ -107,11 +121,26 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
   async function exportPdf(params: Record<string, any>): Promise<Record<string, unknown>> {
     const eda = api();
     const fileName = params.fileName ?? `easyeda-export-${timestamp()}`;
-    if (
+    const docInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+    const activeDocType = inferDocumentType(docInfo);
+    const useSchematic =
       params.scope === "schematic" ||
-      (!eda.pcb_ManufactureData?.getPdfFile && eda.sch_ManufactureData?.getExportDocumentFile)
-    ) {
-      const file = await eda.sch_ManufactureData.getExportDocumentFile(fileName, "pdf");
+      (params.scope !== "pcb" && activeDocType === "schematic") ||
+      (!eda.pcb_ManufactureData?.getPdfFile &&
+        Boolean(eda.sch_ManufactureData?.getPdfFile || eda.sch_ManufactureData?.getExportDocumentFile));
+
+    if (useSchematic) {
+      let file: unknown;
+      if (eda.sch_ManufactureData?.getPdfFile) {
+        file = await eda.sch_ManufactureData.getPdfFile(fileName);
+      } else if (eda.sch_ManufactureData?.getExportDocumentFile) {
+        file = await eda.sch_ManufactureData.getExportDocumentFile(fileName, "pdf");
+      } else {
+        throw apiError(
+          "capability_unavailable",
+          "Schematic PDF export (sch_ManufactureData.getPdfFile / getExportDocumentFile) is unavailable in the connected EasyEDA Pro version."
+        );
+      }
       return saveApiFile(api, file, `${fileName}.pdf`, true, params.destinationPath, "pdf");
     }
     ensureApi("pcb_ManufactureData", "getPdfFile", eda);

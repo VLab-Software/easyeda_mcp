@@ -1,0 +1,96 @@
+import { describe, expect, it, vi } from "vitest";
+import { createExportHandlers, pickManufactureApi } from "./exportHandlers.js";
+
+describe("exportHandlers", () => {
+  describe("pickManufactureApi", () => {
+    it("selects sch_ManufactureData automatically when active document is a schematic", async () => {
+      const schMfg = { getBomFile: vi.fn() };
+      const pcbMfg = { getBomFile: vi.fn() };
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 1, title: "Main.esch" }))
+        },
+        sch_ManufactureData: schMfg,
+        pcb_ManufactureData: pcbMfg
+      });
+
+      const picked = await pickManufactureApi(api as any, undefined, "getBomFile");
+      expect(picked).toBe(schMfg);
+    });
+
+    it("selects pcb_ManufactureData automatically when active document is a PCB", async () => {
+      const schMfg = { getBomFile: vi.fn() };
+      const pcbMfg = { getBomFile: vi.fn() };
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 3, title: "Main.epcb" }))
+        },
+        sch_ManufactureData: schMfg,
+        pcb_ManufactureData: pcbMfg
+      });
+
+      const picked = await pickManufactureApi(api as any, undefined, "getBomFile");
+      expect(picked).toBe(pcbMfg);
+    });
+
+    it("respects explicit scope override regardless of active document", async () => {
+      const schMfg = { getBomFile: vi.fn() };
+      const pcbMfg = { getBomFile: vi.fn() };
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 1, title: "Main.esch" }))
+        },
+        sch_ManufactureData: schMfg,
+        pcb_ManufactureData: pcbMfg
+      });
+
+      const picked = await pickManufactureApi(api as any, "pcb", "getBomFile");
+      expect(picked).toBe(pcbMfg);
+    });
+  });
+
+  describe("exportPdf", () => {
+    it("prefers sch_ManufactureData.getPdfFile before getExportDocumentFile on schematics", async () => {
+      const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
+      const getPdfFile = vi.fn(async () => pdfBytes);
+      const getExportDocumentFile = vi.fn(async () => pdfBytes);
+      const saveFile = vi.fn(async () => ({ ok: true }));
+
+      const handlers = createExportHandlers(
+        () =>
+          ({
+            dmt_SelectControl: {
+              getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 1, title: "Main.esch" }))
+            },
+            sch_ManufactureData: { getPdfFile, getExportDocumentFile },
+            pcb_ManufactureData: { getPdfFile: vi.fn() },
+            sys_FileSystem: { saveFile }
+          }) as any
+      );
+
+      const res = (await handlers.exportPdf({ fileName: "sheet-out" })) as Record<string, unknown>;
+      expect(res.saved).toBe(true);
+      expect(res.fileName).toBe("sheet-out.pdf");
+      expect(getPdfFile).toHaveBeenCalledWith("sheet-out");
+      expect(getExportDocumentFile).not.toHaveBeenCalled();
+    });
+
+    it("throws capability_unavailable when schematic PDF APIs are absent", async () => {
+      const handlers = createExportHandlers(
+        () =>
+          ({
+            dmt_SelectControl: {
+              getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 1, title: "Main.esch" }))
+            },
+            sch_ManufactureData: {},
+            pcb_ManufactureData: { getPdfFile: vi.fn() },
+            sys_FileSystem: { saveFile: vi.fn() }
+          }) as any
+      );
+
+      await expect(handlers.exportPdf({ scope: "schematic", fileName: "sheet-out" })).rejects.toThrow(
+        /Schematic PDF export/i
+      );
+    });
+  });
+});
