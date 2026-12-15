@@ -4,6 +4,23 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.5.0-beta.0` (Extension `0.6.0-beta.0`)
+
+- test: expand regression and edge-case coverage for issues #56, #58, #62, and #63
+- test(pcb): expand BoardOutline layer resolution and layer-10 exclusion coverage
+- test(drc): expand grouped violation flattening and fallback coverage
+- test(pcb): expand copper zone pour/fill/poured/region edge-case coverage
+- fix(pcb): discover copper pours and fill regions via pcb_PrimitivePour and pcb_PrimitiveFill
+- fix(drc): request verbose violations from pcb_Drc.check and flatten grouped DRC records
+- fix(pcb): resolve BoardOutline layer by name first and fall back to layer 11
+- fix(sync): read SDK state getters and avoid false mismatches in compareSchematicPcb
+- fix(export): use native sys_FileManager for project archive export and reject stub fallback
+- fix(pcb): use positional signatures for pcb_PrimitiveLine.create and pcb_PrimitiveVia.create and align units to mil
+- fix(bridge): handle concurrent MCP clients via peer relay and port-in-use recovery
+- fix(schematic): discover and safely handle component-backed net ports
+- docs: link and recommend HEA (Hardware Engineering Assistant) skills suite
+- feat(ci): support stage and beta pre-releases in release action
+
 ## `1.4.1` (Extension `0.5.1`)
 
 - feat: reconcile single-page snapshots with native Protel2 netlists
