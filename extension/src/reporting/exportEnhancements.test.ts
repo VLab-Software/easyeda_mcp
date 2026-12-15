@@ -114,10 +114,19 @@ describe("exportEnhancements", () => {
       expect(saveFile).toHaveBeenCalledWith(expect.anything(), "sheet-1.svg");
     });
 
-    it("exports PNG PCB image using fallback when native renderer returns data", async () => {
+    it("exports PNG PCB image via dmt_EditorControl.getCurrentRenderedAreaImage without invoking hanging export APIs", async () => {
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+      const getCurrentRenderedAreaImage = vi.fn(async () => pngBytes);
+      const getExportDocumentFile = vi.fn(async () => null);
       const api = () => ({
         dmt_SelectControl: {
-          getCurrentDocumentInfo: () => ({ documentType: 2, title: "MainBoard.PCB" })
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 2, title: "MainBoard.PCB" }))
+        },
+        dmt_EditorControl: {
+          getCurrentRenderedAreaImage
+        },
+        pcb_ManufactureData: {
+          getExportDocumentFile
         }
       });
       const saveFile = vi.fn(async (_file, name) => ({ saved: true, fileName: name }));
@@ -136,6 +145,8 @@ describe("exportEnhancements", () => {
       expect(res.resolutionDpi).toBe(600);
       expect(res.transparentBackground).toBe(true);
       expect(res.validation).toMatchObject({ valid: true });
+      expect(getCurrentRenderedAreaImage).toHaveBeenCalledTimes(1);
+      expect(getExportDocumentFile).not.toHaveBeenCalled();
     });
   });
 
@@ -192,7 +203,7 @@ describe("exportEnhancements", () => {
         includeLibraries: true
       });
 
-      expect(getProjectFile).toHaveBeenCalledWith("power-board.epro");
+      expect(getProjectFile).toHaveBeenCalledWith("power-board");
       expect(res.saved).toBe(true);
       expect(res.fileName).toBe("power-board.epro");
       expect(res.projectName).toBe("Power Board");
@@ -259,7 +270,7 @@ describe("exportEnhancements", () => {
       });
 
       const res1 = await exportProjectArchive(uuidApi as any, saveFile, { fileName: "sensor" });
-      expect(byUuidSpy).toHaveBeenCalledWith("proj-from-doc", "sensor.epro");
+      expect(byUuidSpy).toHaveBeenCalledWith("proj-from-doc", "sensor");
       expect(res1.projectId).toBe("proj-from-doc");
       expect(res1.projectName).toBe("SensorNode");
       expect(res1.exportSource).toBe("sys_FileManager.getProjectFileByProjectUuid");
@@ -307,6 +318,20 @@ describe("exportEnhancements", () => {
       expect(res.dxfVersion).toBe("2004");
       expect(res.layerCount).toBe(2);
       expect(res.validation).toMatchObject({ valid: true });
+    });
+
+    it("rejects with capability_unavailable instead of writing synthetic stub DXF/3D/Image files", async () => {
+      const saveFile = vi.fn();
+      await expect(exportDxf((() => ({})) as any, saveFile, { scope: "schematic" })).rejects.toMatchObject({
+        code: "capability_unavailable"
+      });
+      await expect(export3dModel((() => ({})) as any, saveFile, { format: "step" })).rejects.toMatchObject({
+        code: "capability_unavailable"
+      });
+      await expect(exportImage((() => ({})) as any, saveFile, { format: "png" })).rejects.toMatchObject({
+        code: "capability_unavailable"
+      });
+      expect(saveFile).not.toHaveBeenCalled();
     });
   });
 });
