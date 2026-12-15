@@ -82,7 +82,9 @@ export async function saveApiFile(
   }
 
   ensureApi("sys_FileSystem", "saveFile", eda);
-  const fileName = (normalizedFile as File).name || fallbackFileName;
+  const rawName = (normalizedFile as File).name || fallbackFileName;
+  const hasExtension = /\.[^./\\]+$/.test(rawName);
+  const fileName = !hasExtension && ext ? `${rawName}.${ext}` : rawName;
   const validation = validateExportContent(format, normalizedFile, fileName, destinationPath);
   const saveResult = await eda.sys_FileSystem.saveFile(normalizedFile, fileName);
   return {

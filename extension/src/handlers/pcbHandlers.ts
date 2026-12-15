@@ -315,6 +315,14 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       limit
     });
 
+    const includeRaw = Boolean(params.includeRaw);
+    const outputViolations = includeRaw
+      ? filtered
+      : filtered.map((v) => {
+          const { raw: _raw, ...rest } = v;
+          return rest;
+        });
+
     return {
       executionId,
       executedAt,
@@ -323,9 +331,24 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       violationsCount: normalizedViolations.length,
       errorsCount: totalErrors,
       warningsCount: totalWarnings,
-      violationsReturned: filtered.length,
-      violations: filtered,
-      errors: filtered.filter((v) => v.severity === "error").map((v) => v.raw),
+      violationsReturned: outputViolations.length,
+      violations: outputViolations,
+      errors: filtered
+        .filter((v) => v.severity === "error")
+        .map((v) =>
+          includeRaw
+            ? v.raw
+            : {
+                id: v.id,
+                rule: v.rule,
+                category: v.category,
+                message: v.message,
+                ...(v.layer ? { layer: v.layer } : {}),
+                nets: v.nets,
+                primitiveIds: v.primitiveIds,
+                ...(v.coordinates ? { coordinates: v.coordinates } : {})
+              }
+        ),
       summary,
       editorComparison,
       target: currentTarget,
@@ -333,7 +356,7 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       durationMs,
       strict,
       warnings: filterWarnings,
-      rawResult: sanitize(rawResult)
+      ...(includeRaw ? { rawResult: sanitize(rawResult) } : {})
     };
   }
 
@@ -399,17 +422,22 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
 
     if (allNetsDetails.length > 0) {
       for (const net of allNetsDetails) {
-        const name = String(net.name ?? net.netName ?? "");
+        const name = typeof net === "string" ? net.trim() : String(net?.name ?? net?.netName ?? net?.net ?? "").trim();
         const isRouted = Boolean(
-          net.isRouted === true ||
-          (net.unroutedCount === 0 && (net.trackCount > 0 || net.routedCount > 0)) ||
-          (netLengths && (netLengths[name] ?? 0) > 0)
+          typeof net === "object" &&
+          net !== null &&
+          (net.isRouted === true ||
+            (net.unroutedCount === 0 && (net.trackCount > 0 || net.routedCount > 0)) ||
+            (netLengths && (netLengths[name] ?? 0) > 0))
         );
         if (isRouted) {
           routedCount++;
         } else if (name) {
           unroutedNetNames.push(name);
         }
+      }
+      if (unroutedNetNames.length === 0 && routedCount === 0 && names.length > 0) {
+        unroutedNetNames.push(...names);
       }
     } else if (netLengths) {
       for (const [name, len] of Object.entries(netLengths)) {
