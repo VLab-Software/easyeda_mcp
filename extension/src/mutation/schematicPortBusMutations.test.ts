@@ -535,6 +535,136 @@ describe("schematicPortBusMutations", () => {
       expect((res.after as any).deleted).toBe(true);
       expect(components).toHaveLength(0);
     });
+
+    it("supports createNetPort, sch_PrimitiveGenericPort.modify, partial-setter rejection, delete capability check, and silent-rename readback failure (#56)", async () => {
+      // 1. createPort via sch_PrimitiveComponent.createNetPort
+      const createNetPortSpy = vi.fn(async (..._args: unknown[]) => ({ getState_PrimitiveId: () => "np-created-1" }));
+      const createdList: any[] = [];
+      const createApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: "schematic", uuid: "doc-1" }))
+        },
+        sch_PrimitiveComponent: {
+          createNetPort: vi.fn(async (dir: string, net: string, x: number, y: number, rot: number, mirror: boolean) => {
+            const res = await createNetPortSpy(dir, net, x, y, rot, mirror);
+            createdList.push({
+              primitiveId: "np-created-1",
+              componentType: "netport",
+              net,
+              symbol: { name: `Netport-${dir}` },
+              x,
+              y,
+              rotation: rot
+            });
+            return res;
+          }),
+          getAll: vi.fn(async () => createdList)
+        }
+      };
+
+      const createPrep = await prepareSchematicPortMutation(() => createApi, {
+        action: "createPort",
+        name: "UART_TX",
+        portType: "output",
+        x: 300,
+        y: 400,
+        rotation: 90
+      });
+      const createRes = (await createActionHandlers(() => createApi, {} as any, extensionMutations).confirmedAction({
+        action: "mutation",
+        params: { mutationId: createPrep.mutationId },
+        confirmation: createPrep.confirmation
+      })) as any;
+      expect(createNetPortSpy).toHaveBeenCalledWith("OUT", "UART_TX", 300, 400, 90, false);
+      expect(createRes.status).toBe("applied");
+      expect((createRes.after as any).primitiveId).toBe("np-created-1");
+
+      // 2. modifyPort via sch_PrimitiveGenericPort.modify
+      let genericNet = "OLD_SIG";
+      const genericModifySpy = vi.fn(async (_id: string, props: any) => {
+        if (props.name) genericNet = props.name;
+        return true;
+      });
+      const genericApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: "schematic", uuid: "doc-1" }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            { primitiveId: "gp-1", componentType: "netport", net: genericNet, x: 10, y: 20, rotation: 0 }
+          ])
+        },
+        sch_PrimitiveGenericPort: {
+          modify: genericModifySpy
+        }
+      };
+
+      const genPrep = await prepareSchematicPortMutation(() => genericApi, {
+        action: "modifyPort",
+        portId: "gp-1",
+        name: "NEW_SIG"
+      });
+      const genRes = (await createActionHandlers(() => genericApi, {} as any, extensionMutations).confirmedAction({
+        action: "mutation",
+        params: { mutationId: genPrep.mutationId },
+        confirmation: genPrep.confirmation
+      })) as any;
+      expect(genericModifySpy).toHaveBeenCalledWith("gp-1", { name: "NEW_SIG" });
+      expect(genRes.status).toBe("applied");
+      expect((genRes.after as any).port.name).toBe("NEW_SIG");
+
+      // 3. Reject unsupported property (color) during prepare when component port only has setState_Net
+      const partialSetterApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: "schematic", uuid: "doc-1" }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            {
+              primitiveId: "ps-1",
+              componentType: "netport",
+              net: "A",
+              x: 0,
+              y: 0,
+              rotation: 0,
+              toAsync: () => ({ setState_Net: vi.fn(), done: vi.fn(async () => true) })
+            }
+          ])
+        }
+      };
+      await expect(
+        prepareSchematicPortMutation(() => partialSetterApi, {
+          action: "modifyPort",
+          portId: "ps-1",
+          color: "#FF0000"
+        })
+      ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+      // 4. Reject deletePort during prepare when no delete API exists
+      await expect(
+        prepareSchematicPortMutation(() => partialSetterApi, {
+          action: "deletePort",
+          portId: "ps-1"
+        })
+      ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+      // 5. Fail readback verification if done() resolves without actually updating the net name
+      const silentPrep = await prepareSchematicPortMutation(() => partialSetterApi, {
+        action: "modifyPort",
+        portId: "ps-1",
+        name: "B"
+      });
+      await expect(
+        createActionHandlers(() => partialSetterApi, {} as any, extensionMutations).confirmedAction({
+          action: "mutation",
+          params: { mutationId: silentPrep.mutationId },
+          confirmation: silentPrep.confirmation
+        })
+      ).rejects.toMatchObject({
+        code: "readback_verification_failed"
+      });
+      expect(extensionMutations.get(String(silentPrep.mutationId)).status).toBe("failed");
+    });
   });
 
   describe("prepareSchematicBusMutation & execution", () => {
