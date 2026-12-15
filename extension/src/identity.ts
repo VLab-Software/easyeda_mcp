@@ -194,6 +194,7 @@ export function detectMethodCapabilities(api: () => EasyEdaApi): Record<string, 
     "sch_PrimitiveComponent.modify": Boolean(eda.sch_PrimitiveComponent?.modify),
     "sch_PrimitiveComponent.delete": Boolean(eda.sch_PrimitiveComponent?.delete),
     "sch_PrimitiveComponent.createNetFlag": Boolean(eda.sch_PrimitiveComponent?.createNetFlag),
+    "sch_PrimitiveComponent.createNetPort": Boolean(eda.sch_PrimitiveComponent?.createNetPort),
     "sch_PrimitiveWire.create": Boolean(eda.sch_PrimitiveWire?.create),
     "sch_PrimitiveWire.modify": Boolean(eda.sch_PrimitiveWire?.modify),
     "sch_PrimitiveWire.delete": Boolean(eda.sch_PrimitiveWire?.delete),
@@ -202,9 +203,13 @@ export function detectMethodCapabilities(api: () => EasyEdaApi): Record<string, 
     "sch_PrimitiveAttribute.createNetLabel": Boolean(eda.sch_PrimitiveAttribute?.createNetLabel),
     "sch_PrimitiveNetPort.getAll": Boolean(eda.sch_PrimitiveNetPort?.getAll || eda.sch_PrimitivePort?.getAll),
     "sch_PrimitiveNetPort.create": Boolean(
-      eda.sch_PrimitiveNetPort?.create || eda.sch_PrimitivePort?.create || eda.sch_PrimitiveComponent?.createNetFlag
+      eda.sch_PrimitiveNetPort?.create ||
+      eda.sch_PrimitivePort?.create ||
+      eda.sch_PrimitiveComponent?.createNetPort ||
+      eda.sch_PrimitiveComponent?.createNetFlag
     ),
     "sch_PrimitiveNetPort.modify": Boolean(eda.sch_PrimitiveNetPort?.modify || eda.sch_PrimitivePort?.modify),
+    "sch_PrimitiveGenericPort.modify": Boolean((eda as any).sch_PrimitiveGenericPort?.modify),
     "sch_PrimitiveNetPort.delete": Boolean(eda.sch_PrimitiveNetPort?.delete || eda.sch_PrimitivePort?.delete),
     "sch_PrimitiveBus.getAll": Boolean(eda.sch_PrimitiveBus?.getAll),
     "sch_PrimitiveBus.create": Boolean(eda.sch_PrimitiveBus?.create),

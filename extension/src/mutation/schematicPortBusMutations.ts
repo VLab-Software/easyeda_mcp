@@ -16,6 +16,8 @@ import type { MutationRecord } from "../../../src/mutation/contracts.js";
 
 export type SchematicPortType = "input" | "output" | "bidirectional" | "unspecified";
 
+export type SchematicPortBacking = "native" | "component";
+
 export interface NormalizedSchematicPort {
   primitiveId: string;
   name: string;
@@ -25,6 +27,7 @@ export interface NormalizedSchematicPort {
   rotation: number;
   sheet?: string;
   color?: string;
+  backing?: SchematicPortBacking;
   raw?: Record<string, unknown>;
 }
 
@@ -222,6 +225,62 @@ export function parseBusName(rawName: string): {
   };
 }
 
+function readSdkState(raw: unknown, getters: string[], fields: string[]): unknown {
+  if (!isRecord(raw)) return undefined;
+  for (const getter of getters) {
+    const fn = raw[getter];
+    if (typeof fn === "function") {
+      try {
+        const value = fn.call(raw);
+        if (value !== undefined && value !== null) {
+          return value;
+        }
+      } catch {
+        // Fall back to direct fields if an SDK getter throws.
+      }
+    }
+  }
+  for (const field of fields) {
+    const value = raw[field];
+    if (value !== undefined && value !== null) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+export function isComponentBackedNetPort(raw: unknown): boolean {
+  if (!isRecord(raw)) return false;
+  const candidates = [
+    readSdkState(raw, ["getState_ComponentType"], ["componentType"]),
+    readSdkState(raw, ["getState_Type"], ["type", "itemType"]),
+    readSdkState(raw, ["getState_PrimitiveType"], ["primitiveType"])
+  ];
+  return candidates.some((candidate) => {
+    const normalized = String(candidate ?? "")
+      .toLowerCase()
+      .trim();
+    return normalized === "netport" || normalized === "net_port" || normalized === "port";
+  });
+}
+
+function inferPortTypeFromSymbol(raw: Record<string, unknown>): SchematicPortType {
+  const symbolObj = readSdkState(raw, ["getState_Symbol"], ["symbol"]);
+  const compObj = readSdkState(raw, ["getState_Component"], ["component"]);
+  const names = [
+    isRecord(symbolObj) ? stringOrUndefined(symbolObj.name) : undefined,
+    isRecord(compObj) ? stringOrUndefined(compObj.name) : undefined
+  ].filter((n): n is string => Boolean(n));
+
+  for (const symName of names) {
+    const upper = symName.toUpperCase();
+    if (upper.includes("-BI") || upper.includes("_BI") || upper.includes("BIDIR")) return "bidirectional";
+    if (upper.includes("-IN") || upper.includes("_IN") || upper.includes("INPUT")) return "input";
+    if (upper.includes("-OUT") || upper.includes("_OUT") || upper.includes("OUTPUT")) return "output";
+  }
+  return "unspecified";
+}
+
 export function normalizePortType(raw: unknown): SchematicPortType {
   const str = String(raw ?? "")
     .toLowerCase()
@@ -232,19 +291,39 @@ export function normalizePortType(raw: unknown): SchematicPortType {
   return "unspecified";
 }
 
-export function normalizeSchematicPort(raw: unknown, includeRaw = false): NormalizedSchematicPort | null {
+export function normalizeSchematicPort(
+  raw: unknown,
+  includeRaw = false,
+  backing?: SchematicPortBacking
+): NormalizedSchematicPort | null {
   if (!isRecord(raw)) return null;
-  const primitiveId = pickString(raw, ["primitiveId", "id", "uuid", "gId"]);
+  const primitiveId = stringOrUndefined(
+    readSdkState(raw, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid", "gId"])
+  );
   if (!primitiveId) return null;
 
-  const name = pickString(raw, ["name", "net", "netName", "displayName", "label"]) ?? "";
-  const rawType = raw.portType ?? raw.type ?? raw.direction ?? raw.flagType;
-  const portType = normalizePortType(rawType);
-  const x = numeric(raw.x) ?? 0;
-  const y = numeric(raw.y) ?? 0;
-  const rotation = numeric(raw.rotation) ?? 0;
-  const sheet = pickString(raw, ["sheet", "pageId", "sheetId"]);
-  const color = pickString(raw, ["color", "strokeColor"]);
+  const name =
+    stringOrUndefined(
+      readSdkState(
+        raw,
+        ["getState_Net", "getState_Name", "getState_NetName"],
+        ["net", "name", "netName", "displayName", "label"]
+      )
+    ) ?? "";
+  const rawType = readSdkState(
+    raw,
+    ["getState_PortType", "getState_Direction", "getState_FlagType"],
+    ["portType", "direction", "flagType", "type"]
+  );
+  let portType = normalizePortType(rawType);
+  if (portType === "unspecified") {
+    portType = inferPortTypeFromSymbol(raw);
+  }
+  const x = numeric(readSdkState(raw, ["getState_X"], ["x"])) ?? 0;
+  const y = numeric(readSdkState(raw, ["getState_Y"], ["y"])) ?? 0;
+  const rotation = numeric(readSdkState(raw, ["getState_Rotation"], ["rotation"])) ?? 0;
+  const sheet = stringOrUndefined(readSdkState(raw, ["getState_Sheet"], ["sheet", "pageId", "sheetId"]));
+  const color = stringOrUndefined(readSdkState(raw, ["getState_Color"], ["color", "strokeColor"]));
 
   return {
     primitiveId,
@@ -255,6 +334,7 @@ export function normalizeSchematicPort(raw: unknown, includeRaw = false): Normal
     rotation,
     sheet,
     color,
+    ...(backing ? { backing } : {}),
     raw: includeRaw ? (sanitize(raw) as Record<string, unknown>) : undefined
   };
 }
@@ -479,21 +559,19 @@ export async function fetchSchematicPortsBusesReport(
   // Fetch Ports
   if (includePorts) {
     let rawPorts: unknown[] = [];
+    let portBacking: SchematicPortBacking = "native";
     if (eda.sch_PrimitiveNetPort?.getAll) {
       rawPorts = toArray(await optionalCall(() => eda.sch_PrimitiveNetPort.getAll()));
     } else if (eda.sch_PrimitivePort?.getAll) {
       rawPorts = toArray(await optionalCall(() => eda.sch_PrimitivePort.getAll()));
     } else if (eda.sch_PrimitiveComponent?.getAll) {
+      portBacking = "component";
       const allComponents = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAll(undefined, true)));
-      rawPorts = allComponents.filter((c) => {
-        if (!isRecord(c)) return false;
-        const type = String(c.type ?? c.itemType ?? c.primitiveType ?? "").toLowerCase();
-        return type === "netport" || type === "port" || type === "net_port";
-      });
+      rawPorts = allComponents.filter((c) => isComponentBackedNetPort(c));
     }
 
     for (const p of rawPorts) {
-      const norm = normalizeSchematicPort(p, includeRaw);
+      const norm = normalizeSchematicPort(p, includeRaw, portBacking);
       if (norm) ports.push(norm);
     }
   }
@@ -542,6 +620,87 @@ export async function fetchSchematicPortsBusesReport(
     busEntries,
     diagnostics
   };
+}
+
+const COMPONENT_PORT_SETTERS: Record<string, string[]> = {
+  name: ["setState_Net", "setState_Name"],
+  x: ["setState_X"],
+  y: ["setState_Y"],
+  rotation: ["setState_Rotation"],
+  color: ["setState_Color"],
+  portType: ["setState_PortType", "setState_Direction"]
+};
+
+async function resolveComponentBackedPortInstance(
+  eda: EasyEdaApi,
+  portId: string
+): Promise<Record<string, unknown> | undefined> {
+  if (eda.sch_PrimitiveComponent?.get) {
+    const direct = await optionalCall(() => eda.sch_PrimitiveComponent.get(portId));
+    if (isRecord(direct)) {
+      return direct;
+    }
+  }
+  if (eda.sch_PrimitiveComponent?.getAll) {
+    const all = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAll(undefined, true)));
+    for (const item of all) {
+      if (!isRecord(item)) continue;
+      const id = stringOrUndefined(readSdkState(item, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid", "gId"]));
+      if (id === portId) {
+        return item;
+      }
+    }
+  }
+  return undefined;
+}
+
+function getComponentPortMutableTarget(instance: Record<string, unknown>): Record<string, unknown> {
+  if (typeof instance.toAsync === "function") {
+    const asyncTarget = instance.toAsync();
+    if (isRecord(asyncTarget)) {
+      return asyncTarget;
+    }
+  }
+  return instance;
+}
+
+function checkComponentPortStateWriteSupport(
+  instance: Record<string, unknown> | undefined,
+  changedKeys: string[]
+): { supported: boolean; unsupportedKeys: string[]; reason?: string } {
+  if (!instance) {
+    return {
+      supported: false,
+      unsupportedKeys: changedKeys,
+      reason:
+        "Component-backed net port instance could not be retrieved from sch_PrimitiveComponent to verify write support."
+    };
+  }
+
+  const target = getComponentPortMutableTarget(instance);
+  if (typeof target.done !== "function") {
+    return {
+      supported: false,
+      unsupportedKeys: changedKeys,
+      reason:
+        "Connected EasyEDA Pro SDK does not expose sch_PrimitiveNetPort.modify/sch_PrimitivePort.modify or component state mutation (setState_*/done()) for component-backed net ports."
+    };
+  }
+
+  const unsupportedKeys = changedKeys.filter((key) => {
+    const setters = COMPONENT_PORT_SETTERS[key] ?? [];
+    return !setters.some((setter) => typeof target[setter] === "function");
+  });
+
+  if (unsupportedKeys.length > 0) {
+    return {
+      supported: false,
+      unsupportedKeys,
+      reason: `Component-backed net port state adapter does not support modifying [${unsupportedKeys.join(", ")}] on the connected EasyEDA Pro SDK version.`
+    };
+  }
+
+  return { supported: true, unsupportedKeys: [] };
 }
 
 export async function prepareSchematicPortMutation(
@@ -674,9 +833,33 @@ export async function prepareSchematicPortMutation(
       throw apiError("no_changes", "No property changes specified for port modification.");
     }
 
+    const hasNativePortModify = Boolean(
+      eda.sch_PrimitiveNetPort?.modify || eda.sch_PrimitivePort?.modify || (eda as any).sch_PrimitiveGenericPort?.modify
+    );
+
+    if (!hasNativePortModify) {
+      if (existing.backing === "component") {
+        const liveInstance = await resolveComponentBackedPortInstance(eda, portId);
+        const support = checkComponentPortStateWriteSupport(liveInstance, changedKeys);
+        if (!support.supported) {
+          throw apiError(
+            "capability_unavailable",
+            support.reason ??
+              "Schematic net port modification is not supported for component-backed net ports in the connected EasyEDA Pro version."
+          );
+        }
+      } else {
+        throw apiError(
+          "capability_unavailable",
+          "Schematic port modification (sch_PrimitiveNetPort.modify / sch_PrimitivePort.modify / sch_PrimitiveGenericPort.modify) is not available in the connected EasyEDA Pro version."
+        );
+      }
+    }
+
     const operation = {
       action: "modifyPort",
       portId,
+      backing: existing.backing ?? "native",
       properties: updates
     };
 
@@ -720,9 +903,19 @@ export async function prepareSchematicPortMutation(
   const report = await fetchSchematicPortsBusesReport(api, { includeBuses: false, includeBusEntries: false });
   const existing = report.ports.find((p) => p.primitiveId === portId);
 
+  const hasNativePortDelete = Boolean(eda.sch_PrimitiveNetPort?.delete || eda.sch_PrimitivePort?.delete);
+  const canDeleteComponentBacked = Boolean(existing?.backing === "component" && eda.sch_PrimitiveComponent?.delete);
+  if (!hasNativePortDelete && !canDeleteComponentBacked) {
+    throw apiError(
+      "capability_unavailable",
+      "Schematic port deletion (sch_PrimitiveNetPort.delete / sch_PrimitivePort.delete / sch_PrimitiveComponent.delete) is not available in the connected EasyEDA Pro version."
+    );
+  }
+
   const operation = {
     action: "deletePort",
-    portId
+    portId,
+    backing: existing?.backing ?? "native"
   };
 
   const preview = {
@@ -1113,6 +1306,9 @@ export async function executeSchematicPortMutation(
         y: op.y,
         rotation: op.rotation
       });
+    } else if (eda.sch_PrimitiveComponent?.createNetPort) {
+      const direction = op.portType === "input" ? "IN" : op.portType === "output" ? "OUT" : "BI";
+      created = await eda.sch_PrimitiveComponent.createNetPort(direction, op.name, op.x, op.y, op.rotation, false);
     } else if (eda.sch_PrimitiveComponent?.createNetFlag) {
       created = await eda.sch_PrimitiveComponent.createNetFlag(
         op.portType === "input" ? "InputPort" : op.portType === "output" ? "OutputPort" : "NetPort",
@@ -1124,12 +1320,13 @@ export async function executeSchematicPortMutation(
     } else {
       throw apiError(
         "capability_unavailable",
-        "Schematic port creation (sch_PrimitiveNetPort.create / sch_PrimitivePort.create) is not available in the connected EasyEDA Pro version."
+        "Schematic port creation (sch_PrimitiveNetPort.create / sch_PrimitivePort.create / sch_PrimitiveComponent.createNetPort) is not available in the connected EasyEDA Pro version."
       );
     }
 
     const createdPrimitiveId =
-      created?.primitiveId ?? created?.id ?? created?.uuid ?? (typeof created === "string" ? created : undefined);
+      stringOrUndefined(readSdkState(created, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"])) ??
+      (typeof created === "string" ? created : undefined);
 
     const report = await fetchSchematicPortsBusesReport(api, { includeBuses: false, includeBusEntries: false });
     const verifiedPort = report.ports.find((p) => p.name === op.name || p.primitiveId === createdPrimitiveId);
@@ -1154,22 +1351,89 @@ export async function executeSchematicPortMutation(
       await eda.sch_PrimitiveNetPort.modify(op.portId, op.properties);
     } else if (eda.sch_PrimitivePort?.modify) {
       await eda.sch_PrimitivePort.modify(op.portId, op.properties);
+    } else if ((eda as any).sch_PrimitiveGenericPort?.modify) {
+      await (eda as any).sch_PrimitiveGenericPort.modify(op.portId, op.properties);
+    } else if (op.backing === "component") {
+      const liveInstance = await resolveComponentBackedPortInstance(eda, op.portId);
+      const changedKeys = Object.keys(op.properties ?? {});
+      const support = checkComponentPortStateWriteSupport(liveInstance, changedKeys);
+      if (!support.supported || !liveInstance) {
+        throw apiError(
+          "capability_unavailable",
+          support.reason ??
+            "Component-backed net port modification is unavailable in the connected EasyEDA Pro SDK version."
+        );
+      }
+      const target = getComponentPortMutableTarget(liveInstance);
+      for (const [key, value] of Object.entries(op.properties ?? {})) {
+        const setters = COMPONENT_PORT_SETTERS[key] ?? [];
+        const setterName = setters.find((name) => typeof target[name] === "function");
+        if (!setterName) {
+          throw apiError(
+            "capability_unavailable",
+            `No state setter available for property '${key}' on component-backed net port.`
+          );
+        }
+        await (target[setterName] as (v: unknown) => unknown)(value);
+      }
+      const committed = await (target.done as () => unknown)();
+      if (committed === false) {
+        throw apiError("mutation_failed", `EasyEDA Pro rejected committing state updates for port '${op.portId}'.`);
+      }
     } else {
       throw apiError(
         "capability_unavailable",
-        "Schematic port modification (sch_PrimitiveNetPort.modify / sch_PrimitivePort.modify) is not available."
+        "Schematic port modification (sch_PrimitiveNetPort.modify / sch_PrimitivePort.modify / sch_PrimitiveGenericPort.modify) is not available."
       );
     }
 
     const report = await fetchSchematicPortsBusesReport(api, { includeBuses: false, includeBusEntries: false });
     const modifiedPort = report.ports.find((p) => p.primitiveId === op.portId);
 
+    if (!modifiedPort) {
+      throw apiError(
+        "readback_verification_failed",
+        `Port '${op.portId}' could not be found on readback after modification.`
+      );
+    }
+
+    if (op.properties?.name !== undefined && modifiedPort.name !== String(op.properties.name)) {
+      throw apiError(
+        "readback_verification_failed",
+        `Port name readback mismatch for '${op.portId}': expected '${op.properties.name}', got '${modifiedPort.name}'.`
+      );
+    }
+    if (op.properties?.portType !== undefined && modifiedPort.portType !== op.properties.portType) {
+      throw apiError(
+        "readback_verification_failed",
+        `Port type readback mismatch for '${op.portId}': expected '${op.properties.portType}', got '${modifiedPort.portType}'.`
+      );
+    }
+    if (op.properties?.x !== undefined && modifiedPort.x !== op.properties.x) {
+      throw apiError(
+        "readback_verification_failed",
+        `Port X coordinate readback mismatch for '${op.portId}': expected ${op.properties.x}, got ${modifiedPort.x}.`
+      );
+    }
+    if (op.properties?.y !== undefined && modifiedPort.y !== op.properties.y) {
+      throw apiError(
+        "readback_verification_failed",
+        `Port Y coordinate readback mismatch for '${op.portId}': expected ${op.properties.y}, got ${modifiedPort.y}.`
+      );
+    }
+    if (op.properties?.rotation !== undefined && modifiedPort.rotation !== op.properties.rotation) {
+      throw apiError(
+        "readback_verification_failed",
+        `Port rotation readback mismatch for '${op.portId}': expected ${op.properties.rotation}, got ${modifiedPort.rotation}.`
+      );
+    }
+
     return {
       executed: true,
       readback: {
         portId: op.portId,
         properties: op.properties,
-        verified: Boolean(modifiedPort),
+        verified: true,
         port: modifiedPort
       }
     };
@@ -1180,6 +1444,8 @@ export async function executeSchematicPortMutation(
       await eda.sch_PrimitiveNetPort.delete([op.portId]);
     } else if (eda.sch_PrimitivePort?.delete) {
       await eda.sch_PrimitivePort.delete([op.portId]);
+    } else if (op.backing === "component" && eda.sch_PrimitiveComponent?.delete) {
+      await eda.sch_PrimitiveComponent.delete([op.portId]);
     } else {
       throw apiError(
         "capability_unavailable",

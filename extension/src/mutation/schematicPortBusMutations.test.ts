@@ -344,6 +344,197 @@ describe("schematicPortBusMutations", () => {
       expect((res.after as any).deleted).toBe(true);
       expect(portList).toHaveLength(0);
     });
+
+    it("discovers and renames component-backed net ports via SDK state setters when sch_PrimitiveNetPort APIs are absent (#56)", async () => {
+      let currentNet = "ETH_SCSN";
+      const makeNetPortInstance = () => {
+        const instance: any = {
+          primitiveType: "Component",
+          componentType: "netport",
+          component: { name: "Netport-BI" },
+          symbol: { name: "Netport-BI" },
+          getState_PrimitiveId: () => "e56-port-1",
+          getState_ComponentType: () => "netport",
+          getState_Net: () => currentNet,
+          getState_X: () => 420,
+          getState_Y: () => 280,
+          getState_Rotation: () => 180,
+          toAsync: () => {
+            let pendingNet = currentNet;
+            return {
+              setState_Net: (net: string) => {
+                pendingNet = net;
+              },
+              done: vi.fn(async () => {
+                currentNet = pendingNet;
+                return true;
+              })
+            };
+          }
+        };
+        return instance;
+      };
+
+      const modifyComponentSpy = vi.fn(async () => {
+        throw new Error("仅当器件类型为元件时允许使用该函数进行修改");
+      });
+
+      const mockApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: "schematic",
+            uuid: "doc-sch-32",
+            title: "Main.esch"
+          }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            { primitiveId: "comp-r1", primitiveType: "Component", componentType: "part", designator: "R1" },
+            makeNetPortInstance()
+          ]),
+          get: vi.fn(async (id: string) => (id === "e56-port-1" ? makeNetPortInstance() : undefined)),
+          modify: modifyComponentSpy
+        },
+        sch_PrimitiveNetPort: {
+          create: vi.fn()
+        }
+      };
+
+      const report = await fetchSchematicPortsBusesReport(() => mockApi, {
+        includeBuses: false,
+        includeBusEntries: false
+      });
+      expect(report.ports).toHaveLength(1);
+      expect(report.ports[0]).toMatchObject({
+        primitiveId: "e56-port-1",
+        name: "ETH_SCSN",
+        portType: "bidirectional",
+        x: 420,
+        y: 280,
+        rotation: 180,
+        backing: "component"
+      });
+
+      const prep = await prepareSchematicPortMutation(() => mockApi, {
+        action: "modifyPort",
+        portId: "e56-port-1",
+        name: "ETH_SCS_N"
+      });
+      expect(prep.confirmation).toContain("CONFIRM schematic:modifyPort");
+
+      const actionHandlers = createActionHandlers(() => mockApi, {} as any, extensionMutations);
+      const res = (await actionHandlers.confirmedAction({
+        action: "mutation",
+        params: { mutationId: prep.mutationId },
+        confirmation: prep.confirmation
+      })) as any;
+
+      expect(res.status).toBe("applied");
+      expect((res.after as any).verified).toBe(true);
+      expect((res.after as any).port).toMatchObject({
+        primitiveId: "e56-port-1",
+        name: "ETH_SCS_N",
+        x: 420,
+        y: 280,
+        rotation: 180
+      });
+      expect(modifyComponentSpy).not.toHaveBeenCalled();
+    });
+
+    it("rejects component-backed net port modification during prepare with capability_unavailable when no write mechanism exists (#56)", async () => {
+      const mockApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: "schematic",
+            uuid: "doc-sch-32",
+            title: "Main.esch"
+          }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            {
+              primitiveId: "e56-port-plain",
+              primitiveType: "Component",
+              componentType: "netport",
+              net: "ETH_SCSN",
+              name: "ETH_SCSN",
+              x: 100,
+              y: 200,
+              rotation: 0,
+              component: { name: "Netport-BI" },
+              symbol: { name: "Netport-BI" }
+            }
+          ]),
+          get: vi.fn(async () => ({
+            primitiveId: "e56-port-plain",
+            primitiveType: "Component",
+            componentType: "netport",
+            net: "ETH_SCSN"
+          })),
+          modify: vi.fn(async () => {
+            throw new Error("仅当器件类型为元件时允许使用该函数进行修改");
+          })
+        }
+      };
+
+      await expect(
+        prepareSchematicPortMutation(() => mockApi, {
+          action: "modifyPort",
+          portId: "e56-port-plain",
+          name: "ETH_SCS_N"
+        })
+      ).rejects.toMatchObject({
+        code: "capability_unavailable"
+      });
+    });
+
+    it("deletes component-backed net port via sch_PrimitiveComponent.delete when sch_PrimitiveNetPort.delete is absent (#56)", async () => {
+      let components: any[] = [
+        {
+          primitiveId: "e56-port-del",
+          primitiveType: "Component",
+          componentType: "netport",
+          net: "OLD_PORT",
+          symbol: { name: "Netport-BI" },
+          x: 50,
+          y: 60,
+          rotation: 0
+        }
+      ];
+
+      const mockApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: "schematic",
+            uuid: "doc-sch-32",
+            title: "Main.esch"
+          }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => components),
+          delete: vi.fn(async ([id]: string[]) => {
+            components = components.filter((c) => c.primitiveId !== id);
+            return true;
+          })
+        }
+      };
+
+      const prep = await prepareSchematicPortMutation(() => mockApi, {
+        action: "deletePort",
+        portId: "e56-port-del"
+      });
+
+      const actionHandlers = createActionHandlers(() => mockApi, {} as any, extensionMutations);
+      const res = (await actionHandlers.confirmedAction({
+        action: "mutation",
+        params: { mutationId: prep.mutationId },
+        confirmation: prep.confirmation
+      })) as any;
+
+      expect(res.status).toBe("applied");
+      expect((res.after as any).deleted).toBe(true);
+      expect(components).toHaveLength(0);
+    });
   });
 
   describe("prepareSchematicBusMutation & execution", () => {
