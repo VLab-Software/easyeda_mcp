@@ -132,7 +132,14 @@ export function detectMethodCapabilities(api: () => EasyEdaApi): Record<string, 
     "pcb_PrimitiveArc.getAll": Boolean(eda.pcb_PrimitiveArc?.getAll),
     "pcb_PrimitivePolyline.getAll": Boolean(eda.pcb_PrimitivePolyline?.getAll),
     "pcb_PrimitiveRegion.getAll": Boolean(eda.pcb_PrimitiveRegion?.getAll),
-    "pcb_PrimitiveCopperArea.getAll": Boolean((eda as any).pcb_PrimitiveCopperArea?.getAll),
+    "pcb_PrimitivePour.getAll": Boolean((eda as any).pcb_PrimitivePour?.getAll),
+    "pcb_PrimitiveFill.getAll": Boolean((eda as any).pcb_PrimitiveFill?.getAll),
+    "pcb_PrimitivePoured.getAll": Boolean((eda as any).pcb_PrimitivePoured?.getAll),
+    "pcb_PrimitiveCopperArea.getAll": Boolean(
+      (eda as any).pcb_PrimitiveCopperArea?.getAll ||
+      (eda as any).pcb_PrimitivePour?.getAll ||
+      (eda as any).pcb_PrimitiveFill?.getAll
+    ),
     "pcb_PrimitiveCopperArea.create": Boolean((eda as any).pcb_PrimitiveCopperArea?.create),
     "pcb_PrimitiveCopperArea.modify": Boolean((eda as any).pcb_PrimitiveCopperArea?.modify),
     "pcb_PrimitiveCopperArea.delete": Boolean((eda as any).pcb_PrimitiveCopperArea?.delete),

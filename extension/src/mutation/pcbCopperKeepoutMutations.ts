@@ -15,6 +15,8 @@ import type { EasyEdaApi } from "../types.js";
 
 export interface NormalizedCopperZone {
   primitiveId: string;
+  name?: string;
+  source?: "pour" | "fill" | "poured" | "copper_area" | "region";
   net?: string;
   layer: string | number;
   clearance?: number;
@@ -129,8 +131,66 @@ function getProp(obj: any, getterNames: string | string[], propNames: string[]):
 }
 
 function parsePoints(rawPoints: unknown): Array<{ x: number; y: number }> {
-  const arr = toArray(rawPoints);
+  if (!rawPoints) return [];
+
+  // Unwrap EasyEDA Pro IPCB_MathPolygon-like wrapper objects ({ getSource() } / { source })
+  let candidate: unknown = rawPoints;
+  if (isRecord(candidate)) {
+    const polyObj = candidate as Record<string, unknown>;
+    if (typeof polyObj.getSource === "function") {
+      try {
+        candidate = (polyObj.getSource as () => unknown)();
+      } catch {
+        // ignore
+      }
+    } else if (polyObj.source !== undefined) {
+      candidate = polyObj.source;
+    } else if (polyObj.points !== undefined) {
+      candidate = polyObj.points;
+    } else if (polyObj.polygon !== undefined) {
+      candidate = polyObj.polygon;
+    }
+  }
+
+  const arr = toArray(candidate);
   const result: Array<{ x: number; y: number }> = [];
+
+  // Handle nested EasyEDA Pro contour arrays: e.g. [[x1, y1, "L", x2, y2, ...]] or [[x1, y1, x2, y2]]
+  if (
+    arr.length > 0 &&
+    Array.isArray(arr[0]) &&
+    (arr[0].length > 2 || (arr[0].length === 2 && typeof arr[0][0] !== "number"))
+  ) {
+    return parsePoints(arr[0]);
+  }
+
+  // Handle flat coordinate arrays: [x1, y1, x2, y2, ...] or [x1, y1, "L", x2, y2, ...]
+  if (arr.length >= 2 && arr.some((item) => typeof item === "number")) {
+    let i = 0;
+    while (i < arr.length) {
+      const token = arr[i];
+      if (typeof token === "string") {
+        // Skip SVG/EasyEDA polyline command tokens like "L", "ARC", "R", "CIRCLE"
+        const upper = token.toUpperCase();
+        if (upper === "ARC" || upper === "A") {
+          // ARC typically has angle before next x,y pair; skip command + angle
+          i += 2;
+        } else {
+          i += 1;
+        }
+        continue;
+      }
+      const x = numeric(arr[i]);
+      const y = numeric(arr[i + 1]);
+      if (x !== undefined && y !== undefined) {
+        result.push({ x, y });
+        i += 2;
+      } else {
+        i += 1;
+      }
+    }
+    return result;
+  }
 
   for (const item of arr) {
     if (Array.isArray(item) && item.length >= 2) {
@@ -164,32 +224,56 @@ function computeBounds(points: Array<{ x: number; y: number }>) {
   };
 }
 
-export function normalizeCopperZone(raw: unknown, includeRaw = false): NormalizedCopperZone | null {
+export function normalizeCopperZone(
+  raw: unknown,
+  includeRaw = false,
+  source?: NormalizedCopperZone["source"]
+): NormalizedCopperZone | null {
   if (!raw || typeof raw !== "object") return null;
 
   const primitiveId = String(getProp(raw, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ?? "");
   if (!primitiveId) return null;
 
-  const net = stringOrUndefined(getProp(raw, "getState_Net", ["net", "netName"]));
+  const name = stringOrUndefined(getProp(raw, ["getState_PourName", "getState_Name"], ["pourName", "name"]));
+  const net = stringOrUndefined(getProp(raw, ["getState_Net", "getState_NetName"], ["net", "netName"]));
   const layer = getProp(raw, "getState_Layer", ["layer", "layerId"]) ?? 1;
-  const clearance = numeric(getProp(raw, "getState_Clearance", ["clearance", "clearanceWidth", "spacing"]));
+  const clearance = numeric(
+    getProp(
+      raw,
+      ["getState_Clearance", "getState_ClearanceWidth", "getState_SpokeWidth"],
+      ["clearance", "clearanceWidth", "spacing"]
+    )
+  );
   const fillType =
     stringOrUndefined(
-      getProp(raw, ["getState_FillType", "getState_FillStyle"], ["fillType", "fillStyle", "fill", "pourType"])
+      getProp(
+        raw,
+        ["getState_PourFillMethod", "getState_FillMode", "getState_FillType", "getState_FillStyle"],
+        ["pourFillMethod", "fillMode", "fillType", "fillStyle", "fill", "pourType"]
+      )
     ) ?? "solid";
   const isPoured = Boolean(getProp(raw, "getState_IsPoured", ["isPoured", "poured", "rebuilt"]) ?? true);
   const locked = Boolean(getProp(raw, "getState_PrimitiveLock", ["locked", "primitiveLock"]));
 
   const rawPath = getProp(
     raw,
-    ["getState_Path", "getState_Points", "getState_Contour"],
-    ["path", "points", "coordinates", "contour"]
+    [
+      "getState_Polygon",
+      "getState_ComplexPolygon",
+      "getState_Path",
+      "getState_Points",
+      "getState_Contour",
+      "getState_Boundary"
+    ],
+    ["polygon", "complexPolygon", "path", "points", "coordinates", "contour", "boundary"]
   );
   const points = parsePoints(rawPath);
   const bounds = computeBounds(points);
 
   return {
     primitiveId,
+    ...(name ? { name } : {}),
+    ...(source ? { source } : {}),
     net,
     layer,
     clearance,
@@ -238,22 +322,53 @@ export async function fetchPcbCopperZones(
   eda: EasyEdaApi,
   filters: { net?: string; layer?: string | number; primitiveId?: string; limit?: number; includeRaw?: boolean } = {}
 ): Promise<{ total: number; count: number; zones: NormalizedCopperZone[] }> {
-  let rawList: unknown[] = [];
-  if (eda.pcb_PrimitiveCopperArea?.getAll) {
-    rawList = toArray(await eda.pcb_PrimitiveCopperArea.getAll());
-  } else if (eda.pcb_PrimitiveRegion?.getAll) {
-    // Check if regions include copper zones
-    const regions = toArray(await eda.pcb_PrimitiveRegion.getAll());
-    rawList = regions.filter((r: any) => {
-      const type = String(getProp(r, "getState_Type", ["type", "regionType"]) ?? "").toLowerCase();
-      return type.includes("copper") || type.includes("pour") || Boolean(r.net || r.netName);
-    });
+  const collected: NormalizedCopperZone[] = [];
+  const seenIds = new Set<string>();
+  const appendZones = (items: unknown[], source: NormalizedCopperZone["source"]) => {
+    for (const item of items) {
+      const norm = normalizeCopperZone(item, filters.includeRaw, source);
+      if (!norm || seenIds.has(norm.primitiveId)) continue;
+      seenIds.add(norm.primitiveId);
+      collected.push(norm);
+    }
+  };
+
+  // 1. Official EasyEDA Pro Copper Pour borders (pcb_PrimitivePour)
+  if ((eda as any).pcb_PrimitivePour?.getAll) {
+    const pours = toArray(await optionalCall(() => (eda as any).pcb_PrimitivePour.getAll()));
+    appendZones(pours, "pour");
   }
 
-  let zones = rawList
-    .map((item) => normalizeCopperZone(item, filters.includeRaw))
-    .filter((z): z is NormalizedCopperZone => z !== null);
+  // 2. Official EasyEDA Pro Copper/Solid Fill regions (pcb_PrimitiveFill)
+  if ((eda as any).pcb_PrimitiveFill?.getAll) {
+    const fills = toArray(await optionalCall(() => (eda as any).pcb_PrimitiveFill.getAll()));
+    appendZones(fills, "fill");
+  }
 
+  // 3. Legacy/alias Copper Area API (pcb_PrimitiveCopperArea)
+  if (eda.pcb_PrimitiveCopperArea?.getAll) {
+    const copperAreas = toArray(await optionalCall(() => eda.pcb_PrimitiveCopperArea.getAll()));
+    appendZones(copperAreas, "copper_area");
+  }
+
+  // 4. Fallback to rebuilt poured polygons (pcb_PrimitivePoured) if no pour borders were returned
+  if (collected.length === 0 && (eda as any).pcb_PrimitivePoured?.getAll) {
+    const poured = toArray(await optionalCall(() => (eda as any).pcb_PrimitivePoured.getAll()));
+    appendZones(poured, "poured");
+  }
+
+  // 5. Fallback to generic regions filtered to copper/pour/net-bearing regions
+  if (collected.length === 0 && eda.pcb_PrimitiveRegion?.getAll) {
+    const regions = toArray(await optionalCall(() => eda.pcb_PrimitiveRegion.getAll()));
+    const copperRegions = regions.filter((r: any) => {
+      const type = String(getProp(r, "getState_Type", ["type", "regionType"]) ?? "").toLowerCase();
+      const net = getProp(r, "getState_Net", ["net", "netName"]);
+      return type.includes("copper") || type.includes("pour") || type.includes("fill") || Boolean(net);
+    });
+    appendZones(copperRegions, "region");
+  }
+
+  let zones = collected;
   const total = zones.length;
 
   if (filters.primitiveId) {
