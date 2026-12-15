@@ -64,6 +64,13 @@ export function registerReadTool(server: McpServer, bridge: EditorClient, config
 }
 
 export function doctorNextSteps(status: EditorStatus): string[] {
+  if (status.connectionState === "port-in-use") {
+    return [
+      "The bridge port is held by a program that cannot share it: usually an older EasyEDA MCP server started by another MCP client session, or an unrelated process.",
+      "Close the other MCP client session (or upgrade its EasyEDA MCP server), or stop the process using the port; this server retries automatically and takes over the port."
+    ];
+  }
+
   if (!status.connected) {
     return [
       "Open EasyEDA Pro.",
