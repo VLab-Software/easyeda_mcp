@@ -170,6 +170,13 @@ describe("Extension PCB Handlers - Pads and Components", () => {
         isThroughHole: true,
         holeDiameter: 40
       });
+
+      // Official EPCB_LayerId.MULTI is 12 (layer 11 is BOARD_OUTLINE)
+      const multiLayerPad = normalizePcbPad({ primitiveId: "pad-multi-12", layer: 12 });
+      expect(multiLayerPad).toMatchObject({ side: "multi", isThroughHole: true });
+
+      const outlineLayerItem = normalizePcbPad({ primitiveId: "pad-layer-11", layer: 11, holeDiameter: 0 });
+      expect(outlineLayerItem.isThroughHole).toBe(false);
     });
   });
 
@@ -521,6 +528,39 @@ describe("Extension PCB Handlers - Pads and Components", () => {
       expect(result.editorComparison.editorErrorCount).toBe(1);
       expect(result.editorComparison.checkErrorCount).toBe(2);
       expect(result.editorComparison.note).toContain("Discrepancy");
+    });
+
+    it("does not miscount warnings in rawObj.violations as errors and flattens grouped editor errors", async () => {
+      const mockApi = makeMockApi();
+      mockApi.pcb_Drc.check = vi.fn(async () => ({
+        violations: [{ rule: "SilkClearance", severity: "warning", message: "Silkscreen over pad" }]
+      }));
+      mockApi.pcb_Drc.getDrcErrors = vi.fn(async () => []);
+
+      const handlers = createPcbHandlers(() => mockApi);
+      const result = (await handlers.runDrc({})) as any;
+
+      expect(result.warningsCount).toBe(1);
+      expect(result.errorsCount).toBe(0);
+      expect(result.passed).toBe(true);
+
+      // Grouped editor errors are flattened when comparing error counts
+      mockApi.pcb_Drc.check = vi.fn(async () => [
+        {
+          errorType: "Clearance",
+          list: [{ explanation: "Gap 1" }, { explanation: "Gap 2" }]
+        }
+      ]);
+      mockApi.pcb_Drc.getDrcErrors = vi.fn(async () => [
+        {
+          errorType: "Clearance",
+          list: [{ explanation: "Gap 1" }, { explanation: "Gap 2" }]
+        }
+      ]);
+      const groupedRes = (await handlers.runDrc({})) as any;
+      expect(groupedRes.errorsCount).toBe(2);
+      expect(groupedRes.editorComparison.editorErrorCount).toBe(2);
+      expect(groupedRes.editorComparison.matched).toBe(true);
     });
 
     it("rejects when active document is not a PCB document", async () => {

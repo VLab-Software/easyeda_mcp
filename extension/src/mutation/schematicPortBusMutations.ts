@@ -812,17 +812,35 @@ export async function prepareSchematicPortMutation(
         changedKeys.push("portType");
       }
     }
-    if (params.x !== undefined && numeric(params.x) !== existing.x) {
-      updates.x = numeric(params.x);
-      changedKeys.push("x");
+    if (params.x !== undefined) {
+      const parsedX = numeric(params.x);
+      if (parsedX === undefined) {
+        throw apiError("invalid_parameters", "Parameter 'x' must be a finite number.");
+      }
+      if (parsedX !== existing.x) {
+        updates.x = parsedX;
+        changedKeys.push("x");
+      }
     }
-    if (params.y !== undefined && numeric(params.y) !== existing.y) {
-      updates.y = numeric(params.y);
-      changedKeys.push("y");
+    if (params.y !== undefined) {
+      const parsedY = numeric(params.y);
+      if (parsedY === undefined) {
+        throw apiError("invalid_parameters", "Parameter 'y' must be a finite number.");
+      }
+      if (parsedY !== existing.y) {
+        updates.y = parsedY;
+        changedKeys.push("y");
+      }
     }
-    if (params.rotation !== undefined && numeric(params.rotation) !== existing.rotation) {
-      updates.rotation = numeric(params.rotation);
-      changedKeys.push("rotation");
+    if (params.rotation !== undefined) {
+      const parsedRotation = numeric(params.rotation);
+      if (parsedRotation === undefined) {
+        throw apiError("invalid_parameters", "Parameter 'rotation' must be a finite number.");
+      }
+      if (parsedRotation !== existing.rotation) {
+        updates.rotation = parsedRotation;
+        changedKeys.push("rotation");
+      }
     }
     if (params.color !== undefined && String(params.color) !== existing.color) {
       updates.color = String(params.color);
@@ -1067,9 +1085,15 @@ export async function prepareSchematicBusMutation(
       updates.coordinates = coords;
       changedKeys.push("coordinates");
     }
-    if (params.lineWidth !== undefined && numeric(params.lineWidth) !== existing.lineWidth) {
-      updates.lineWidth = numeric(params.lineWidth);
-      changedKeys.push("lineWidth");
+    if (params.lineWidth !== undefined) {
+      const parsedLineWidth = numeric(params.lineWidth);
+      if (parsedLineWidth === undefined || parsedLineWidth <= 0) {
+        throw apiError("invalid_parameters", "Parameter 'lineWidth' must be a positive finite number.");
+      }
+      if (parsedLineWidth !== existing.lineWidth) {
+        updates.lineWidth = parsedLineWidth;
+        changedKeys.push("lineWidth");
+      }
     }
     if (params.color !== undefined && String(params.color) !== existing.color) {
       updates.color = String(params.color);
@@ -1329,7 +1353,9 @@ export async function executeSchematicPortMutation(
       (typeof created === "string" ? created : undefined);
 
     const report = await fetchSchematicPortsBusesReport(api, { includeBuses: false, includeBusEntries: false });
-    const verifiedPort = report.ports.find((p) => p.name === op.name || p.primitiveId === createdPrimitiveId);
+    const verifiedPort =
+      (createdPrimitiveId ? report.ports.find((p) => p.primitiveId === createdPrimitiveId) : undefined) ??
+      report.ports.find((p) => p.name === op.name);
 
     return {
       executed: true,

@@ -30,9 +30,11 @@ describe("exportEnhancements", () => {
     });
 
     it("rejects unsafe relative directory traversal in destinationPath", () => {
-      const res = validateExportDestination("safe.dxf", "../../etc/secrets");
-      expect(res.valid).toBe(false);
-      expect(res.error).toContain("unsafe relative path traversal");
+      expect(validateExportDestination("safe.dxf", "../../etc/secrets").valid).toBe(false);
+      expect(validateExportDestination("safe.dxf", "/tmp/safe/../etc").valid).toBe(false);
+      expect(validateExportDestination("safe.dxf", "C:\\safe\\..\\Windows").valid).toBe(false);
+      expect(validateExportDestination("safe.dxf", "..").valid).toBe(false);
+      expect(validateExportDestination("safe.dxf", "/tmp/v1..v2/exports").valid).toBe(true);
     });
   });
 

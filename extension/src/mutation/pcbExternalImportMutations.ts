@@ -89,7 +89,7 @@ export function resolveLayerId(
   if (lower === "bottom" || lower === "bottomlayer" || lower === "b.cu" || lower === "2") return 2;
   if (lower === "inner1" || lower === "in1.cu") return 3;
   if (lower === "inner2" || lower === "in2.cu") return 4;
-  if (lower === "border" || lower === "boardoutline" || lower === "edge.cuts" || lower === "10") return 10;
+  if (lower === "border" || lower === "boardoutline" || lower === "edge.cuts" || lower === "11") return 11;
   if (lower === "mechanical" || lower === "dimension") return 99;
 
   const parsedNum = Number(rawLayer);
@@ -454,7 +454,7 @@ export function parseEasyEdaLayoutJson(
  */
 export function parseDxf(
   content: string,
-  targetLayer: number | string = 10,
+  targetLayer: number | string = 11,
   layerMapping?: Record<string, number | string>
 ): ParsedExternalData {
   if (!content || typeof content !== "string" || (!content.includes("ENTITIES") && !content.includes("HEADER"))) {
@@ -634,7 +634,7 @@ export function validateAndParseExternalContent(
     case "easyeda_layout_json":
       return parseEasyEdaLayoutJson(content, options.layerMapping);
     case "dxf":
-      return parseDxf(content, options.targetLayer ?? 10, options.layerMapping);
+      return parseDxf(content, options.targetLayer ?? 11, options.layerMapping);
     default:
       throw apiError("unsupported_format", `Unsupported external format: ${String(format)}`);
   }
@@ -796,8 +796,7 @@ export async function executePcbExternalImportMutation(
       const targetComp = compMap.get(plc.designator.toUpperCase());
       if (targetComp) {
         const primId = targetComp.getState_PrimitiveId?.() ?? targetComp.primitiveId ?? targetComp.id;
-        await eda.pcb_PrimitiveComponent.modify({
-          primitiveId: primId,
+        await eda.pcb_PrimitiveComponent.modify(primId, {
           x: plc.x,
           y: plc.y,
           rotation: plc.rotation ?? targetComp.getState_Rotation?.() ?? 0,

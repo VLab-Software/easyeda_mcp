@@ -2,6 +2,7 @@ import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { EasyEdaBridge } from "./EasyEdaBridge.js";
+import { PROTOCOL_VERSION } from "../protocol/messages.js";
 import {
   BridgeProtocolCompatibilityError,
   BridgeRpcError,
@@ -282,19 +283,48 @@ describe("EasyEdaBridge", () => {
     newClient.close();
   });
 
-  it("falls back to default host and port when env vars are blank strings", () => {
+  it("falls back to default host and port when env vars are blank or invalid", () => {
     const prevHost = process.env.EASYEDA_MCP_WS_HOST;
     const prevPort = process.env.EASYEDA_MCP_WS_PORT;
     try {
       process.env.EASYEDA_MCP_WS_HOST = "   ";
       process.env.EASYEDA_MCP_WS_PORT = "";
-      const bridge = new EasyEdaBridge();
-      expect(bridge.endpoint).toBe("ws://127.0.0.1:8765");
+      expect(new EasyEdaBridge().endpoint).toBe("ws://127.0.0.1:8765");
+
+      process.env.EASYEDA_MCP_WS_PORT = "not-a-port";
+      expect(new EasyEdaBridge().endpoint).toBe("ws://127.0.0.1:8765");
+
+      process.env.EASYEDA_MCP_WS_PORT = "99999";
+      expect(new EasyEdaBridge().endpoint).toBe("ws://127.0.0.1:8765");
     } finally {
       if (prevHost === undefined) delete process.env.EASYEDA_MCP_WS_HOST;
       else process.env.EASYEDA_MCP_WS_HOST = prevHost;
       if (prevPort === undefined) delete process.env.EASYEDA_MCP_WS_PORT;
       else process.env.EASYEDA_MCP_WS_PORT = prevPort;
+    }
+  });
+
+  it("rejects unserializable params cleanly without leaking pending timers", async () => {
+    const bridge = await startBridge();
+    const client = await connectClient(bridge.endpoint);
+    client.send(JSON.stringify({ kind: "hello", version: "0.6.0-beta.0", protocolVersion: PROTOCOL_VERSION }));
+    await wait(20);
+
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+
+    let unhandled: unknown = null;
+    const onUnhandled = (reason: unknown) => {
+      unhandled = reason;
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await expect(bridge.call("badParams", circular, 40)).rejects.toBeInstanceOf(BridgeRpcError);
+      await wait(80);
+      expect(unhandled).toBeNull();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      client.close();
     }
   });
 });

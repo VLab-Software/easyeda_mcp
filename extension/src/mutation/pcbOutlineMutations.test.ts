@@ -183,6 +183,48 @@ describe("PCB Board Outline Mutations & Inspection", () => {
       expect(summary.bounds.height).toBe(0);
     });
 
+    it("discovers and clears pcb_PrimitivePolyline board outlines on layer 11", async () => {
+      let polylines: any[] = [
+        {
+          getState_PrimitiveId: () => "poly-outline-1",
+          getState_Layer: () => 11,
+          getState_LineWidth: () => 10,
+          getState_Polygon: () => ({ getSource: () => [0, 0, "L", 1000, 0, 1000, 800, 0, 800, 0, 0] })
+        }
+      ];
+      const deletePolyMock = vi.fn(async (ids: string[]) => {
+        polylines = polylines.filter((p) => !ids.includes(p.getState_PrimitiveId()));
+      });
+
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            uuid: "pcb-doc-1",
+            documentType: 3
+          }))
+        },
+        pcb_Layer: {
+          getAllLayers: vi.fn(async () => [{ id: 11, name: "BoardOutline" }])
+        },
+        pcb_PrimitiveLine: { getAll: vi.fn(async () => []) },
+        pcb_PrimitivePolyline: {
+          getAll: vi.fn(async () => polylines),
+          delete: deletePolyMock
+        }
+      });
+
+      const summary = await getBoardOutlineSummary(api);
+      expect(summary.exists).toBe(true);
+      expect(summary.segmentCount).toBe(4);
+      expect(summary.isClosed).toBe(true);
+      expect(summary.bounds).toMatchObject({ minX: 0, minY: 0, maxX: 1000, maxY: 800, width: 1000, height: 800 });
+
+      const cleared = await executeBoardOutlineMutation(api, { action: "clear" });
+      expect(cleared.executed).toBe(true);
+      expect(deletePolyMock).toHaveBeenCalledWith(["poly-outline-1"]);
+      expect(polylines).toHaveLength(0);
+    });
+
     it("rejects non-PCB active documents", async () => {
       const api = () => ({
         dmt_SelectControl: {
