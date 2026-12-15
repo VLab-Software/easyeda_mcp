@@ -205,6 +205,111 @@ describe("pcbCopperKeepoutMutations", () => {
       });
     });
 
+    it("deduplicates overlapping IDs across Pour/Fill/CopperArea and supports ARC polylines (#66)", async () => {
+      const api = {
+        pcb_PrimitivePour: {
+          getAll: vi.fn(async () => [
+            {
+              getState_PrimitiveId: () => "dup-1",
+              getState_Net: () => "GND",
+              getState_Layer: () => 1,
+              getState_ClearanceWidth: () => 8,
+              getState_Polygon: () => ({
+                getSource: () => [[0, 0, "L", 200, 0, "ARC", 90, 200, 100, "L", 0, 100]]
+              })
+            }
+          ])
+        },
+        pcb_PrimitiveCopperArea: {
+          getAll: vi.fn(async () => [
+            { primitiveId: "dup-1", net: "GND", layer: 1, points: [{ x: 0, y: 0 }] },
+            {
+              primitiveId: "area-2",
+              net: "3V3",
+              layer: 2,
+              points: [
+                [10, 20],
+                [50, 20],
+                [50, 60]
+              ]
+            }
+          ])
+        }
+      };
+
+      const res = await fetchPcbCopperZones(api as any, { includeRaw: true });
+      expect(res.total).toBe(2);
+      const first = res.zones.find((z) => z.primitiveId === "dup-1");
+      expect(first?.source).toBe("pour");
+      expect(first?.clearance).toBe(8);
+      expect(first?.vertexCount).toBe(4);
+      expect(first?.bounds).toEqual({ minX: 0, minY: 0, maxX: 200, maxY: 100, width: 200, height: 100 });
+      expect(first?.raw).toBeDefined();
+
+      const filtered = await fetchPcbCopperZones(api as any, { layer: 2, primitiveId: "area-2" });
+      expect(filtered.count).toBe(1);
+      expect(filtered.zones[0].source).toBe("copper_area");
+      expect(filtered.zones[0].vertexCount).toBe(3);
+    });
+
+    it("falls back to pcb_PrimitivePoured when Pour/Fill/CopperArea are empty (#66)", async () => {
+      const api = {
+        pcb_PrimitivePour: { getAll: vi.fn(async () => []) },
+        pcb_PrimitivePoured: {
+          getAll: vi.fn(async () => [
+            {
+              getState_PrimitiveId: () => "poured-1",
+              getState_Net: () => "GND",
+              getState_Layer: () => 2,
+              getState_Path: () => [
+                { coordX: 0, coordY: 0 },
+                { coordX: 100, coordY: 0 },
+                { coordX: 100, coordY: 50 }
+              ]
+            }
+          ])
+        }
+      };
+
+      const res = await fetchPcbCopperZones(api as any);
+      expect(res.total).toBe(1);
+      expect(res.zones[0]).toMatchObject({
+        primitiveId: "poured-1",
+        source: "poured",
+        net: "GND",
+        layer: 2,
+        vertexCount: 3
+      });
+    });
+
+    it("falls back to copper/net-bearing pcb_PrimitiveRegion records and excludes non-copper regions (#66)", async () => {
+      const api = {
+        pcb_PrimitiveRegion: {
+          getAll: vi.fn(async (): Promise<any[]> => [
+            { getState_PrimitiveId: () => "reg-keepout", getState_Type: () => "keepout", getState_Layer: () => 1 },
+            {
+              getState_PrimitiveId: () => "reg-gnd",
+              getState_Type: () => "solid",
+              getState_Net: () => "GND",
+              getState_Layer: () => 1,
+              contour: [0, 0, 50, 0, 50, 50, 0, 50]
+            },
+            {
+              getState_PrimitiveId: () => "reg-fill",
+              getState_Type: () => "copper_fill",
+              getState_Layer: () => 2,
+              boundary: [10, 10, 40, 10, 40, 40]
+            }
+          ])
+        }
+      };
+
+      const res = await fetchPcbCopperZones(api as any);
+      expect(res.total).toBe(2);
+      expect(res.zones.map((z) => z.primitiveId)).toEqual(["reg-gnd", "reg-fill"]);
+      expect(res.zones.every((z) => z.source === "region")).toBe(true);
+    });
+
     it("fetches keepouts with layer filter", async () => {
       const api = createMockApi();
       const res = await fetchPcbKeepouts(api as any, { layer: "AllLayers" });
