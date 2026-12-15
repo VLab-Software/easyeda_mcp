@@ -111,6 +111,31 @@ describe("spiceFeasibilityReport", () => {
       expect(report.feasibilityScorePercent).toBeLessThan(80);
       expect(report.recommendations.some((r) => r.includes("CRITICAL: Add a ground reference"))).toBe(true);
     });
+
+    it("excludes netflag/sheet symbols from SPICE audit and detects GND from netflags", async () => {
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: () => ({ title: "FlagSheet.Schematic" })
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            { primitiveId: "e1", componentType: "sheet", designator: "" },
+            { primitiveId: "e2", componentType: "netflag", designator: "GND", net: "GND" },
+            { primitiveId: "e3", componentType: "netflag", designator: "+3V3", net: "+3V3" },
+            { primitiveId: "e4", componentType: "part", designator: "R1", value: "10k" }
+          ])
+        }
+      });
+
+      const report = await evaluateSpiceFeasibility(api as any);
+      expect(report.componentsAudit.totalComponents).toBe(1);
+      expect(report.componentsAudit.items[0].designator).toBe("R1");
+      expect(report.groundReference.detected).toBe(true);
+      expect(report.groundReference.netName).toBe("GND");
+    });
   });
 
   describe("generateSpiceNetlist", () => {

@@ -24,11 +24,28 @@ export function parseProtel2(text: string): Map<string, string[]> {
   let records = 0;
   for (const line of lines) {
     if (!mode) {
-      if (line === "[") mode = "component";
-      else if (line === "(") {
+      if (line === "[" || line.startsWith("[ ")) {
+        mode = "component";
+      } else if (line === "(") {
         mode = "net";
         name = undefined;
-      } else throw new Error("Unsupported Protel2 record");
+      } else if (line.startsWith("(") && !line.endsWith(")")) {
+        const inlineName = line.slice(1).trim();
+        mode = "net";
+        name = inlineName || undefined;
+        if (name && !result.has(name)) result.set(name, []);
+      } else if (
+        records === 0 &&
+        (/^(?:PROTEL|ALTIUM|EASYEDA|JLCEDA)\b/i.test(line) ||
+          line.startsWith("#") ||
+          line.startsWith("//") ||
+          line.startsWith(";"))
+      ) {
+        continue;
+      } else {
+        const preview = line.slice(0, 60);
+        throw new Error(`Unsupported Protel2 record (${JSON.stringify(preview)})`);
+      }
     } else if ((mode === "component" && line === "]") || (mode === "net" && line === ")")) {
       if (mode === "net" && !name) throw new Error("Empty net record");
       mode = undefined;
@@ -40,8 +57,9 @@ export function parseProtel2(text: string): Map<string, string[]> {
         name = line;
         if (!result.has(name)) result.set(name, []);
       } else {
-        if (!line.includes("-")) throw new Error("Unsupported net member");
-        result.get(name)!.push(line);
+        const member = line.split(/\s+/)[0];
+        if (!member || !member.includes("-")) throw new Error("Unsupported net member");
+        result.get(name)!.push(member);
       }
     }
   }

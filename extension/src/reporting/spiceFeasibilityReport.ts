@@ -209,6 +209,33 @@ export function classifyComponentForSpice(rawComp: Record<string, any>, pins: un
   };
 }
 
+function isNonElectricalSchematicSymbol(comp: Record<string, any>): boolean {
+  const rawType = String(comp.getState_ComponentType?.() ?? comp.componentType ?? "")
+    .toLowerCase()
+    .trim();
+  if (!rawType) return false;
+  return rawType !== "part" && rawType !== "component";
+}
+
+function extractNetFlagName(comp: Record<string, any>): string | undefined {
+  const rawType = String(comp.getState_ComponentType?.() ?? comp.componentType ?? "")
+    .toLowerCase()
+    .trim();
+  if (rawType !== "netflag" && rawType !== "netport" && rawType !== "net_port") {
+    return undefined;
+  }
+  const rawName = String(
+    comp.getState_Net?.() ??
+      comp.getState_Name?.() ??
+      comp.getState_Designator?.() ??
+      comp.net ??
+      comp.name ??
+      comp.designator ??
+      ""
+  ).trim();
+  return rawName || undefined;
+}
+
 /**
  * Evaluates SPICE feasibility, engine availability, and circuit readiness of active schematic.
  */
@@ -237,14 +264,18 @@ export async function evaluateSpiceFeasibility(
     )
   );
 
-  // Audit components
+  // Audit components (skip non-part schematic symbols like netflag, netport, sheet)
   const componentAudits: ComponentSpiceAudit[] = [];
   const stimulusSources: Array<{ designator: string; type: string; value: string }> = [];
+  const netFlagNames = new Set<string>();
   let floatingPinsTotal = 0;
 
   for (const item of rawComponents) {
     if (!item || typeof item !== "object") continue;
     const comp = item as Record<string, any>;
+    const flagNet = extractNetFlagName(comp);
+    if (flagNet) netFlagNames.add(flagNet);
+    if (isNonElectricalSchematicSymbol(comp)) continue;
     const compId = comp.primitiveId ?? comp.id;
     let pins: unknown[];
     if (compId && eda.sch_PrimitiveComponent?.getAllPinsByPrimitiveId) {
@@ -272,9 +303,16 @@ export async function evaluateSpiceFeasibility(
     }
   }
 
-  // Detect Ground reference
+  // Detect Ground reference (combine native sch_Net names with netflag/netport names)
   const groundTargetName = params.groundNet?.toUpperCase() ?? "GND";
-  const netNames = rawNets.map((n: any) => (typeof n === "string" ? n : String(n?.name ?? n?.netName ?? n)));
+  const netNames = Array.from(
+    new Set([
+      ...rawNets
+        .map((n: any) => (typeof n === "string" ? n : String(n?.name ?? n?.netName ?? n ?? "")).trim())
+        .filter(Boolean),
+      ...netFlagNames
+    ])
+  );
   const groundDetected = netNames.some((n) => {
     const norm = String(n).trim().toUpperCase();
     return norm === groundTargetName || norm === "0" || norm === "AGND" || norm === "DGND" || norm === "GND_PWR";
@@ -436,6 +474,7 @@ export async function generateSpiceNetlist(
   for (const item of rawComponents) {
     if (!item || typeof item !== "object") continue;
     const comp = item as Record<string, any>;
+    if (isNonElectricalSchematicSymbol(comp)) continue;
     const compId = comp.primitiveId ?? comp.id;
     let pins: any[];
     if (compId && eda.sch_PrimitiveComponent?.getAllPinsByPrimitiveId) {

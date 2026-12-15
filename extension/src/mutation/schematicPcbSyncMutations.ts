@@ -262,7 +262,16 @@ export async function compareSchematicPcb(
 
   for (const item of rawSchComponents) {
     if (!isRecord(item)) continue;
-    if (isNonComponentSchematicSymbol(item)) continue;
+    if (isNonComponentSchematicSymbol(item)) {
+      const symbolNet = stringOrUndefined(
+        readSdkProp(item, ["getState_Net", "getState_Name", "getState_Designator"], ["net", "name", "designator"])
+      );
+      const rawType = String(readSdkProp(item, ["getState_ComponentType"], ["componentType"]) ?? "").toLowerCase();
+      if (symbolNet && (rawType === "netflag" || rawType === "netport" || rawType === "net_port")) {
+        pinDerivedSchNets.add(symbolNet);
+      }
+      continue;
+    }
     const primitiveId = String(readSdkProp(item, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"]) ?? "").trim();
     const designator = String(
       readSdkProp(item, ["getState_Designator", "getState_Name"], ["designator", "name", "displayName"]) ?? ""
