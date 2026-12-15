@@ -1,4 +1,4 @@
-import { inferDocumentType, sanitize, timestamp, toArray } from "../helpers.js";
+import { apiError, inferDocumentType, sanitize, timestamp, toArray } from "../helpers.js";
 import type { EasyEdaApi } from "../types.js";
 
 export type ExportImageFormat = "png" | "svg" | "jpg";
@@ -536,23 +536,65 @@ export async function exportProjectArchive(
   const baseName = params.fileName?.trim() || `easyeda-project-${timestamp()}`;
   const fileName = baseName.endsWith(`.${format}`) ? baseName : `${baseName}.${format}`;
 
-  const projInfo = eda.dmt_Project?.getCurrentProjectInfo?.() ?? {};
-  const projectName = projInfo.title ?? projInfo.name ?? "EasyEDA_Project";
-  const projectId = projInfo.uuid ?? projInfo.id ?? "proj-1";
-
-  // Gather documents manifest
-  const docList: Array<Record<string, unknown>> = [];
+  let projInfo: Record<string, any> = {};
   try {
-    const rawDocs = eda.dmt_Project?.getProjectData?.() ?? eda.dmt_Document?.getAllDocument?.();
-    const list = toArray(rawDocs);
-    for (const item of list) {
+    const resolved = await eda.dmt_Project?.getCurrentProjectInfo?.();
+    if (resolved && typeof resolved === "object") {
+      projInfo = resolved as Record<string, any>;
+    }
+  } catch {
+    // Continue with document fallback
+  }
+
+  let docInfo: Record<string, any> = {};
+  try {
+    const resolvedDoc = await eda.dmt_SelectControl?.getCurrentDocumentInfo?.();
+    if (resolvedDoc && typeof resolvedDoc === "object") {
+      docInfo = resolvedDoc as Record<string, any>;
+    }
+  } catch {
+    // ignore
+  }
+
+  const projectName = String(
+    projInfo.friendlyName ?? projInfo.title ?? projInfo.name ?? docInfo.projectName ?? "EasyEDA_Project"
+  );
+  const resolvedProjectId = projInfo.uuid ?? projInfo.id ?? docInfo.parentProjectUuid ?? docInfo.projectUuid;
+  const projectId = resolvedProjectId ? String(resolvedProjectId) : undefined;
+
+  // Gather documents manifest (await async EasyEDA Pro DMT APIs)
+  const docList: Array<Record<string, unknown>> = [];
+  const seenDocUuids = new Set<string>();
+  const appendDocs = (raw: unknown, fallbackType?: string) => {
+    for (const item of toArray(raw)) {
       if (item && typeof item === "object") {
         const d = item as Record<string, any>;
+        const uuid = d.uuid ?? d.id;
+        const key = uuid ? String(uuid) : `${d.name ?? d.title ?? ""}:${d.docType ?? d.type ?? fallbackType ?? ""}`;
+        if (seenDocUuids.has(key)) continue;
+        seenDocUuids.add(key);
         docList.push({
-          uuid: d.uuid ?? d.id,
-          name: d.name ?? d.title,
-          docType: d.docType ?? d.type
+          uuid,
+          name: d.name ?? d.title ?? d.friendlyName,
+          docType: d.docType ?? d.type ?? fallbackType
         });
+      }
+    }
+  };
+
+  try {
+    if (eda.dmt_Project?.getProjectData) {
+      appendDocs(await eda.dmt_Project.getProjectData());
+    }
+    if (docList.length === 0 && eda.dmt_Document?.getAllDocument) {
+      appendDocs(await eda.dmt_Document.getAllDocument());
+    }
+    if (docList.length === 0) {
+      if ((eda as any).dmt_Schematic?.getAllSchematicsInfo) {
+        appendDocs(await (eda as any).dmt_Schematic.getAllSchematicsInfo(), "schematic");
+      }
+      if ((eda as any).dmt_Pcb?.getAllPcbsInfo) {
+        appendDocs(await (eda as any).dmt_Pcb.getAllPcbsInfo(), "pcb");
       }
     }
   } catch {
@@ -560,29 +602,31 @@ export async function exportProjectArchive(
   }
 
   let rawResult: unknown;
-  if (eda.dmt_Project?.exportProject) {
+  let exportSource: string | undefined;
+  const fileManager = (eda as any).sys_FileManager;
+
+  if (typeof fileManager?.getProjectFile === "function") {
+    rawResult = await fileManager.getProjectFile(fileName);
+    exportSource = "sys_FileManager.getProjectFile";
+  } else if (typeof fileManager?.getProjectFileByProjectUuid === "function" && projectId) {
+    rawResult = await fileManager.getProjectFileByProjectUuid(projectId, fileName);
+    exportSource = "sys_FileManager.getProjectFileByProjectUuid";
+  } else if (typeof eda.dmt_Project?.exportProject === "function") {
     rawResult = await eda.dmt_Project.exportProject(baseName, format);
-  } else if (eda.dmt_Document?.export) {
+    exportSource = "dmt_Project.exportProject";
+  } else if (typeof eda.dmt_Document?.export === "function") {
     rawResult = await eda.dmt_Document.export(format);
-  } else if (eda.dmt_Project?.getProjectData) {
+    exportSource = "dmt_Document.export";
+  } else if (typeof eda.dmt_Project?.getProjectData === "function") {
     rawResult = await eda.dmt_Project.getProjectData();
+    exportSource = "dmt_Project.getProjectData";
   }
 
-  // Fallback bundle JSON for mock/test environments
-  if (!rawResult) {
-    const archiveBundle = {
-      project: { id: projectId, name: projectName, exportedAt: new Date().toISOString() },
-      manifest: {
-        format,
-        documentsCount: docList.length,
-        documents: docList
-      },
-      settings: {
-        includeLibraries: params.includeLibraries !== false,
-        includeHistory: Boolean(params.includeHistory)
-      }
-    };
-    rawResult = JSON.stringify(archiveBundle, null, 2);
+  if (!rawResult || (Array.isArray(rawResult) && rawResult.length === 0)) {
+    throw apiError(
+      "capability_unavailable",
+      "Project archive export is unavailable in the connected EasyEDA Pro SDK version (expected eda.sys_FileManager.getProjectFile / getProjectFileByProjectUuid or eda.dmt_Project.exportProject). Refusing to write an empty stub archive."
+    );
   }
 
   const mimeType = format === "json" ? "application/json" : "application/zip";
@@ -594,7 +638,8 @@ export async function exportProjectArchive(
     ...saveResult,
     format,
     projectName,
-    projectId,
+    projectId: projectId ?? "unknown",
+    exportSource,
     documentCount: docList.length,
     documents: docList,
     validation: sanitize(validation),

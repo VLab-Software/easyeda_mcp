@@ -165,11 +165,45 @@ describe("exportEnhancements", () => {
   });
 
   describe("exportProjectArchive", () => {
-    it("compiles project bundle and validates archive structure", async () => {
+    it("exports real archive via async sys_FileManager.getProjectFile and awaits getCurrentProjectInfo (#62)", async () => {
+      const archiveBlob = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+      const getProjectFile = vi.fn(async () => archiveBlob);
       const api = () => ({
         dmt_Project: {
-          getCurrentProjectInfo: () => ({ title: "IoT Gateway", uuid: "proj-999" }),
-          getProjectData: () => [
+          getCurrentProjectInfo: vi.fn(async () => ({ friendlyName: "Power Board", uuid: "proj-real-uuid" }))
+        },
+        dmt_Schematic: {
+          getAllSchematicsInfo: vi.fn(async () => [{ uuid: "sch-1", name: "Main.esch" }])
+        },
+        dmt_Pcb: {
+          getAllPcbsInfo: vi.fn(async () => [{ uuid: "pcb-1", name: "Main.epcb" }])
+        },
+        sys_FileManager: {
+          getProjectFile
+        }
+      });
+      const saveFile = vi.fn(async (_file, name) => ({ saved: true, fileName: name }));
+
+      const res = await exportProjectArchive(api as any, saveFile, {
+        fileName: "power-board",
+        format: "epro",
+        includeLibraries: true
+      });
+
+      expect(getProjectFile).toHaveBeenCalledWith("power-board.epro");
+      expect(res.saved).toBe(true);
+      expect(res.fileName).toBe("power-board.epro");
+      expect(res.projectName).toBe("Power Board");
+      expect(res.projectId).toBe("proj-real-uuid");
+      expect(res.exportSource).toBe("sys_FileManager.getProjectFile");
+      expect(res.documentCount).toBe(2);
+    });
+
+    it("compiles project bundle via dmt_Project.getProjectData when available", async () => {
+      const api = () => ({
+        dmt_Project: {
+          getCurrentProjectInfo: async () => ({ title: "IoT Gateway", uuid: "proj-999" }),
+          getProjectData: async () => [
             { id: "doc-1", title: "MCU.Schematic", type: "schematic" },
             { id: "doc-2", title: "Board.PCB", type: "pcb" }
           ]
@@ -186,8 +220,27 @@ describe("exportEnhancements", () => {
       expect(res.saved).toBe(true);
       expect(res.fileName).toBe("iot-gateway.epro");
       expect(res.projectName).toBe("IoT Gateway");
+      expect(res.projectId).toBe("proj-999");
       expect(res.documentCount).toBe(2);
       expect(res.validation).toMatchObject({ valid: true });
+    });
+
+    it("rejects with capability_unavailable instead of writing a fake stub JSON when no export API exists (#62)", async () => {
+      const api = () => ({
+        dmt_Project: {
+          getCurrentProjectInfo: async () => ({ title: "Board", uuid: "proj-real" })
+        }
+      });
+      const saveFile = vi.fn();
+
+      await expect(
+        exportProjectArchive(api as any, saveFile, {
+          fileName: "board-backup",
+          format: "epro"
+        })
+      ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+      expect(saveFile).not.toHaveBeenCalled();
     });
   });
 

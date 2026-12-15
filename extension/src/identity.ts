@@ -184,7 +184,13 @@ export function detectMethodCapabilities(api: () => EasyEdaApi): Record<string, 
       (eda.pcb_ManufactureData as any)?.getDxfFile || (eda.pcb_Document as any)?.exportDxf
     ),
     "dmt_Project.exportProject": Boolean(
-      (eda.dmt_Project as any)?.exportProject || (eda.dmt_Project as any)?.getProjectData
+      (eda as any).sys_FileManager?.getProjectFile ||
+      (eda as any).sys_FileManager?.getProjectFileByProjectUuid ||
+      (eda.dmt_Project as any)?.exportProject ||
+      (eda.dmt_Project as any)?.getProjectData
+    ),
+    "sys_FileManager.getProjectFile": Boolean(
+      (eda as any).sys_FileManager?.getProjectFile || (eda as any).sys_FileManager?.getProjectFileByProjectUuid
     ),
 
     // Schematic APIs
