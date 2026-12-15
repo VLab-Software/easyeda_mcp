@@ -281,8 +281,11 @@ describe("pcbExternalImportMutations", () => {
           getAll: async () => Array.from({ length: totalTracks }, (_, i) => ({ primitiveId: `trk-${i}` }))
         },
         pcb_PrimitiveVia: {
-          create: async (v: any) => {
-            createdVias.push(v);
+          create: async (net: string, x: number, y: number, holeDiameter: number, diameter: number) => {
+            expect(typeof net).toBe("string");
+            expect(typeof holeDiameter).toBe("number");
+            expect(typeof diameter).toBe("number");
+            createdVias.push({ net, x, y, holeDiameter, diameter });
             totalVias++;
             return `via-${totalVias}`;
           },
@@ -329,13 +332,72 @@ describe("pcbExternalImportMutations", () => {
       ).rejects.toThrow("Readback verification failed");
     });
 
+    it("uses positional pcb_PrimitiveLine.create for tracks fallback and DXF lines (#58)", async () => {
+      const lineCalls: unknown[][] = [];
+      const viaCalls: unknown[][] = [];
+
+      const api = () => ({
+        pcb_PrimitiveLine: {
+          create: async (...args: unknown[]) => {
+            lineCalls.push(args);
+            return `line-${lineCalls.length}`;
+          },
+          getAll: async () => lineCalls.map((_, i) => ({ primitiveId: `line-${i + 1}` }))
+        },
+        pcb_PrimitiveVia: {
+          create: async (...args: unknown[]) => {
+            viaCalls.push(args);
+            return `via-${viaCalls.length}`;
+          },
+          getAll: async () => viaCalls.map((_, i) => ({ primitiveId: `via-${i + 1}` }))
+        }
+      });
+
+      const parsedSes = parseSpecctraSes(sampleSes);
+      const sesRes = await executePcbExternalImportMutation(
+        api,
+        { action: "import_external", parsedData: parsedSes },
+        { totalTracks: 0, totalVias: 0 }
+      );
+      expect(sesRes.executed).toBe(true);
+      // Positional: (net, layer, startX, startY, endX, endY, lineWidth, false)
+      expect(lineCalls[0]).toEqual([
+        "GND",
+        parsedSes.tracks[0].layer,
+        parsedSes.tracks[0].startX,
+        parsedSes.tracks[0].startY,
+        parsedSes.tracks[0].endX,
+        parsedSes.tracks[0].endY,
+        parsedSes.tracks[0].width,
+        false
+      ]);
+      // Positional: (net, x, y, holeDiameter, diameter)
+      expect(viaCalls[0]).toEqual([
+        "GND",
+        parsedSes.vias[0].x,
+        parsedSes.vias[0].y,
+        parsedSes.vias[0].hole,
+        parsedSes.vias[0].diameter
+      ]);
+
+      lineCalls.length = 0;
+      const parsedDxf = parseDxf(sampleDxf, 10);
+      const dxfRes = await executePcbExternalImportMutation(api, { action: "import_external", parsedData: parsedDxf });
+      expect(dxfRes.executed).toBe(true);
+      expect(lineCalls[0][0]).toBe("");
+      expect(lineCalls[0][6]).toBe(8);
+      expect(lineCalls[0][7]).toBe(false);
+    });
+
     it("throws api_unavailable if track create method is not available", async () => {
-      const api = () => ({}); // no pcb_PrimitiveTrack
+      const api = () => ({}); // no pcb_PrimitiveTrack or pcb_PrimitiveLine
       const parsed = parseSpecctraSes(sampleSes);
 
       await expect(
         executePcbExternalImportMutation(api, { action: "import_external", parsedData: parsed })
-      ).rejects.toThrow("PCB track creation API (pcb_PrimitiveTrack.create) is unavailable.");
+      ).rejects.toThrow(
+        "PCB track creation API (pcb_PrimitiveTrack.create / pcb_PrimitiveLine.create) is unavailable."
+      );
     });
   });
 });

@@ -73,10 +73,22 @@ describe("pcbTrackViaMutations", () => {
       },
       pcb_PrimitiveVia: {
         getAll: vi.fn(async () => vias),
-        create: vi.fn(async (params) => ({
-          getState_PrimitiveId: () => "via-created-1",
-          ...params
-        })),
+        create: vi.fn(async (net: string, x: number, y: number, holeDiameter: number, diameter: number) => {
+          if (typeof net !== "string") {
+            throw new Error("pcb_PrimitiveVia.create expects positional arguments (net, x, y, holeDiameter, diameter)");
+          }
+          if (!(holeDiameter > 0 && diameter > holeDiameter)) {
+            throw new Error("INVALID_PARAM: diameter must be greater than holeDiameter > 0");
+          }
+          return {
+            getState_PrimitiveId: () => "via-created-1",
+            getState_Net: () => net,
+            getState_X: () => x,
+            getState_Y: () => y,
+            getState_HoleDiameter: () => holeDiameter,
+            getState_Diameter: () => diameter
+          };
+        }),
         modify: vi.fn(async () => true),
         delete: vi.fn(async () => true)
       }
@@ -189,7 +201,49 @@ describe("pcbTrackViaMutations", () => {
 
       expect(result.mutationId).toBeDefined();
       expect(result.confirmation).toBe(`CONFIRM pcb:createVia ${result.mutationId}`);
-      expect(result.preview.impact).toContain("Creates PCB via at (50, 60)");
+      expect(result.preview.impact).toContain("Creates PCB via at (50, 60) mil");
+    });
+
+    it("rejects invalid via geometry (diameter <= holeDiameter) during prepare (#58)", async () => {
+      const api = createMockApi();
+      await expect(
+        preparePcbTrackViaMutation(() => api, {
+          entity: "via",
+          action: "create",
+          net: "VCC",
+          x: 50,
+          y: 60,
+          diameter: 12,
+          holeDiameter: 12
+        })
+      ).rejects.toMatchObject({ code: "invalid_parameters" });
+    });
+
+    it("uses sensible mil defaults for track and via creation (#58)", async () => {
+      const api = createMockApi();
+      const trackPrep = (await preparePcbTrackViaMutation(() => api, {
+        entity: "track",
+        action: "create",
+        net: "GND",
+        startX: 0,
+        startY: 0,
+        endX: 100,
+        endY: 0
+      })) as any;
+      expect(trackPrep.preview.requestedAfter.lineWidth).toBe(10);
+      expect(trackPrep.preview.impact).toContain("10 mil");
+
+      const viaPrep = (await preparePcbTrackViaMutation(() => api, {
+        entity: "via",
+        action: "create",
+        net: "GND",
+        x: 100,
+        y: 100
+      })) as any;
+      expect(viaPrep.preview.requestedAfter.diameter).toBe(24);
+      expect(viaPrep.preview.requestedAfter.holeDiameter).toBe(12);
+      expect(viaPrep.preview.impact).toContain("24 mil");
+      expect(viaPrep.preview.impact).toContain("12 mil");
     });
 
     it("prepares via modification and deletion mutations", async () => {
@@ -273,6 +327,67 @@ describe("pcbTrackViaMutations", () => {
       expect(res.readback.primitiveId).toBe("trk-created-1");
     });
 
+    it("falls back to positional pcb_PrimitiveLine.create(net, layer, startX, startY, endX, endY, lineWidth, false) when pcb_PrimitiveTrack.create is unavailable (#58)", async () => {
+      const createdLines: any[] = [];
+      const lineCreateSpy = vi.fn(
+        async (
+          net: string,
+          layer: number,
+          startX: number,
+          startY: number,
+          endX: number,
+          endY: number,
+          lineWidth: number,
+          primitiveLock: boolean
+        ) => {
+          if (typeof lineWidth !== "number" || !(lineWidth > 0)) {
+            throw new Error(`无法创建直线图元，线宽必须大于 0（收到 ${String(lineWidth)}）`);
+          }
+          const created = {
+            getState_PrimitiveId: () => "line-created-1",
+            getState_Net: () => net,
+            getState_Layer: () => layer,
+            getState_StartX: () => startX,
+            getState_StartY: () => startY,
+            getState_EndX: () => endX,
+            getState_EndY: () => endY,
+            getState_LineWidth: () => lineWidth,
+            getState_PrimitiveLock: () => primitiveLock
+          };
+          createdLines.push(created);
+          return created;
+        }
+      );
+
+      const api = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => pcbDocInfo)
+        },
+        pcb_PrimitiveLine: {
+          create: lineCreateSpy,
+          getAll: vi.fn(async () => createdLines)
+        }
+      };
+
+      const res = await executePcbTrackViaMutation(() => api, {
+        entity: "track",
+        action: "create",
+        net: "VIN_FU",
+        layer: 1,
+        startX: 100,
+        startY: 200,
+        endX: 300,
+        endY: 200,
+        lineWidth: 10
+      });
+
+      expect(lineCreateSpy).toHaveBeenCalledWith("VIN_FU", 1, 100, 200, 300, 200, 10, false);
+      expect(res.executed).toBe(true);
+      expect(res.readback.primitiveId).toBe("line-created-1");
+      expect((res.readback.track as any).net).toBe("VIN_FU");
+      expect((res.readback.track as any).lineWidth).toBe(10);
+    });
+
     it("executes track modify and verifies readback", async () => {
       const modifiedTrack = {
         getState_PrimitiveId: () => "trk-1",
@@ -328,9 +443,10 @@ describe("pcbTrackViaMutations", () => {
         net: "VCC",
         x: 50,
         y: 50,
-        diameter: 0.8,
-        holeDiameter: 0.4
+        diameter: 24,
+        holeDiameter: 12
       });
+      expect(api.pcb_PrimitiveVia.create).toHaveBeenCalledWith("VCC", 50, 50, 12, 24);
       expect(createRes.executed).toBe(true);
       expect(createRes.readback.primitiveId).toBe("via-created-1");
 

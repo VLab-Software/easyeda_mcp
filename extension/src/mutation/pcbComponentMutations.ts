@@ -132,7 +132,7 @@ export async function preparePcbComponentMutation(
       throw apiError("no_effective_change", `Move operation for component ${comp.designator} results in no change.`);
     }
 
-    const impact = `Moves PCB component ${comp.designator} (${comp.primitiveId}) from (${comp.x}, ${comp.y}) to (${toX}, ${toY}).`;
+    const impact = `Moves PCB component ${comp.designator} (${comp.primitiveId}) from (${comp.x}, ${comp.y}) to (${toX}, ${toY}) mil.`;
     const preview = {
       impact,
       scope: `document:${currentTarget.documentId ?? "active_pcb"}`,

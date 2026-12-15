@@ -127,10 +127,22 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
       inputSchema: {
         action: z.enum(["move", "rotate", "flip", "delete"]).describe("PCB component transform action to perform"),
         component: z.string().min(1).describe("Target component designator (e.g. 'U1', 'R3') or primitive ID"),
-        x: z.number().optional().describe("Absolute X target coordinate in mm (for move)"),
-        y: z.number().optional().describe("Absolute Y target coordinate in mm (for move)"),
-        dx: z.number().optional().describe("Relative X delta offset in mm (for move)"),
-        dy: z.number().optional().describe("Relative Y delta offset in mm (for move)"),
+        x: z
+          .number()
+          .optional()
+          .describe("Absolute X target coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for move)"),
+        y: z
+          .number()
+          .optional()
+          .describe("Absolute Y target coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for move)"),
+        dx: z
+          .number()
+          .optional()
+          .describe("Relative X delta offset in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for move)"),
+        dy: z
+          .number()
+          .optional()
+          .describe("Relative Y delta offset in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for move)"),
         rotation: z.number().optional().describe("Absolute rotation angle in degrees (for rotate)"),
         dRotation: z.number().optional().describe("Relative rotation angle increment in degrees (for rotate)"),
         layer: z.enum(["top", "bottom"]).optional().describe("Explicit target layer/side for flip"),
@@ -390,7 +402,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     name: "easyeda_get_pcb_tracks",
     title: "Get PCB tracks",
     description:
-      "Lists and inspects copper tracks and traces on the active PCB layout with net, layer, geometry coordinates, width, and calculated length.",
+      "Lists and inspects copper tracks and traces on the active PCB layout with net, layer, geometry coordinates (in mil; 1 mm ≈ 39.37 mil), width, and calculated length.",
     method: "getPcbTracks",
     inputSchema: {
       net: z.string().min(1).optional().describe("Optional filter by net name (e.g. 'GND', 'VCC')."),
@@ -411,7 +423,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     name: "easyeda_get_pcb_vias",
     title: "Get PCB vias",
     description:
-      "Lists and inspects vias on the active PCB layout with net, center coordinates (x, y in mm), outer diameter, hole/drill diameter, and layers.",
+      "Lists and inspects vias on the active PCB layout with net, center coordinates (x, y in mil; 1 mm ≈ 39.37 mil), outer diameter (mil), hole/drill diameter (mil), and layers.",
     method: "getPcbVias",
     inputSchema: {
       net: z.string().min(1).optional().describe("Optional filter by net name (e.g. 'GND', 'VCC')."),
@@ -440,15 +452,45 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
           .union([z.string(), z.number()])
           .optional()
           .describe("Placement layer for created track (default: 1 / TopLayer)."),
-        startX: z.number().optional().describe("Start X coordinate in mm (for track creation)."),
-        startY: z.number().optional().describe("Start Y coordinate in mm (for track creation)."),
-        endX: z.number().optional().describe("End X coordinate in mm (for track creation)."),
-        endY: z.number().optional().describe("End Y coordinate in mm (for track creation)."),
-        lineWidth: z.number().positive().optional().describe("Track line width in mm (default: 0.254)."),
-        x: z.number().optional().describe("Center X coordinate in mm (for via creation)."),
-        y: z.number().optional().describe("Center Y coordinate in mm (for via creation)."),
-        diameter: z.number().positive().optional().describe("Via outer diameter in mm (default: 0.6)."),
-        holeDiameter: z.number().positive().optional().describe("Via drill hole diameter in mm (default: 0.3)."),
+        startX: z
+          .number()
+          .optional()
+          .describe(
+            "Start X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."
+          ),
+        startY: z
+          .number()
+          .optional()
+          .describe(
+            "Start Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."
+          ),
+        endX: z
+          .number()
+          .optional()
+          .describe("End X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."),
+        endY: z
+          .number()
+          .optional()
+          .describe("End Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."),
+        lineWidth: z.number().positive().optional().describe("Track line width in mil (default: 10 mil ≈ 0.254 mm)."),
+        x: z
+          .number()
+          .optional()
+          .describe("Center X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for via creation)."),
+        y: z
+          .number()
+          .optional()
+          .describe("Center Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for via creation)."),
+        diameter: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Via outer diameter in mil (default: 24 mil ≈ 0.61 mm; must be greater than holeDiameter)."),
+        holeDiameter: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Via drill hole diameter in mil (default: 12 mil ≈ 0.305 mm)."),
         properties: z
           .record(z.string(), z.unknown())
           .optional()
