@@ -56,32 +56,46 @@ function getProp(obj: any, getterName: string, propNames: string[]): any {
   return undefined;
 }
 
+export const EASYEDA_BOARD_OUTLINE_LAYER_ID = 11;
+
 export async function resolveBoardOutlineLayer(eda: EasyEdaApi): Promise<{ id: number | string; name: string }> {
   if (eda.pcb_Layer?.getAllLayers) {
     try {
       const layers = toArray(await eda.pcb_Layer.getAllLayers());
-      for (const rawLayer of layers) {
-        if (!isRecord(rawLayer)) continue;
-        const l = rawLayer as Record<string, any>;
-        const name = String(l.name ?? l.layerName ?? "");
-        const type = String(l.type ?? l.layerType ?? "").toLowerCase();
-        const id = l.id ?? l.layerId ?? l.layerNo;
+      const normalizedLayers = layers
+        .filter((rawLayer): rawLayer is Record<string, any> => isRecord(rawLayer))
+        .map((l) => ({
+          id: getProp(l, "getState_Id", ["id", "layerId", "layerNo"]),
+          name: String(getProp(l, "getState_Name", ["name", "layerName"]) ?? ""),
+          type: String(getProp(l, "getState_Type", ["type", "layerType"]) ?? "").toLowerCase()
+        }));
+
+      // Pass 1: Match explicitly by outline name/type across all layers first so
+      // non-outline layers (e.g. layer 10 = Bottom Assembly Layer) never shadow it.
+      for (const l of normalizedLayers) {
+        const lowerName = l.name.toLowerCase();
         if (
-          name.toLowerCase().includes("outline") ||
-          name.toLowerCase().includes("boardoutline") ||
-          type.includes("outline") ||
-          type.includes("boardoutline") ||
-          id === 10 ||
-          id === "BoardOutline"
+          lowerName.includes("outline") ||
+          lowerName.includes("boardoutline") ||
+          l.name.includes("边框") ||
+          l.type.includes("outline") ||
+          l.type.includes("boardoutline") ||
+          l.id === "BoardOutline"
         ) {
-          return { id, name: name || "BoardOutline" };
+          return { id: l.id ?? EASYEDA_BOARD_OUTLINE_LAYER_ID, name: l.name || "BoardOutline" };
         }
+      }
+
+      // Pass 2: Fall back to official EasyEDA Pro EPCB_LayerId.BOARD_OUTLINE (11).
+      const byOfficialId = normalizedLayers.find((l) => l.id === EASYEDA_BOARD_OUTLINE_LAYER_ID);
+      if (byOfficialId) {
+        return { id: byOfficialId.id, name: byOfficialId.name || "BoardOutline" };
       }
     } catch {
       // fallback
     }
   }
-  return { id: 10, name: "BoardOutline" };
+  return { id: EASYEDA_BOARD_OUTLINE_LAYER_ID, name: "BoardOutline" };
 }
 
 function checkSegmentsClosed(segments: BoardOutlineSegment[]): boolean {
@@ -153,7 +167,11 @@ export async function getBoardOutlineSummary(
     const layer = getProp(raw, "getState_Layer", ["layer", "layerId", "layerNo"]);
     if (layer === outlineLayer.id) return true;
     const layerStr = String(layer ?? "").toLowerCase();
-    return layerStr.includes("outline") || layerStr === "10" || layer === 10;
+    return (
+      layerStr.includes("outline") ||
+      layerStr === String(EASYEDA_BOARD_OUTLINE_LAYER_ID) ||
+      layer === EASYEDA_BOARD_OUTLINE_LAYER_ID
+    );
   };
 
   // 1. Line primitives
