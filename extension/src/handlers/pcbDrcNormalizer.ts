@@ -235,6 +235,87 @@ export function extractViolationEvidence(rec: Record<string, unknown>, message: 
   return evidence;
 }
 
+const NESTED_DRC_LIST_KEYS = ["list", "children", "items", "errors", "violations", "details", "records"] as const;
+
+/**
+ * Flattens grouped/tree DRC violation arrays returned by EasyEDA Pro's
+ * `eda.pcb_Drc.check(strict, false, true)` (`includeVerboseError = true`).
+ */
+export function flattenVerboseDrcViolations(
+  items: unknown[],
+  inheritedRule?: string,
+  inheritedSeverity?: "error" | "warning"
+): unknown[] {
+  const flattened: unknown[] = [];
+
+  for (const item of items) {
+    if (Array.isArray(item)) {
+      flattened.push(...flattenVerboseDrcViolations(item, inheritedRule, inheritedSeverity));
+      continue;
+    }
+
+    if (isRecord(item)) {
+      const rec = item as Record<string, unknown>;
+      const localRule = pickString(rec, [
+        "errorType",
+        "rule",
+        "ruleCode",
+        "ruleType",
+        "category",
+        "title",
+        "name",
+        "errorObjType"
+      ]);
+      const groupRule =
+        localRule &&
+        inheritedRule &&
+        localRule !== inheritedRule &&
+        classifyDrcRule(localRule, "").category === "General"
+          ? `${inheritedRule}: ${localRule}`
+          : (localRule ?? inheritedRule);
+      const rawSev = String(rec.severity ?? rec.level ?? "").toLowerCase();
+      const groupSeverity: "error" | "warning" | undefined = rawSev.includes("warn")
+        ? "warning"
+        : rawSev.includes("err")
+          ? "error"
+          : inheritedSeverity;
+
+      const nestedKey = NESTED_DRC_LIST_KEYS.find((k) => Array.isArray(rec[k]));
+      if (nestedKey) {
+        const nestedList = rec[nestedKey] as unknown[];
+        if (nestedList.length > 0) {
+          flattened.push(...flattenVerboseDrcViolations(nestedList, groupRule, groupSeverity));
+        }
+        continue;
+      }
+
+      const enriched: Record<string, unknown> = { ...rec };
+      if (!enriched.rule && !enriched.ruleCode && !enriched.code && groupRule) {
+        enriched.rule = groupRule;
+      }
+      if (!enriched.severity && !enriched.level && groupSeverity) {
+        enriched.severity = groupSeverity;
+      }
+      flattened.push(enriched);
+      continue;
+    }
+
+    if (typeof item === "string" && item.trim()) {
+      if (inheritedRule || inheritedSeverity) {
+        flattened.push({
+          ...(inheritedRule ? { rule: inheritedRule } : {}),
+          ...(inheritedSeverity ? { severity: inheritedSeverity } : {}),
+          message: item
+        });
+      } else {
+        flattened.push(item);
+      }
+    }
+  }
+
+  return flattened;
+}
+
 /**
  * Normalizes a single raw violation record into a standard NormalizedDrcViolation.
  */
@@ -262,9 +343,29 @@ export function normalizeDrcViolation(raw: unknown, index: number): NormalizedDr
   }
 
   const rec = isRecord(raw) ? (raw as Record<string, unknown>) : {};
-  const rawRule = pickString(rec, ["rule", "ruleCode", "code", "type", "ruleType", "name"]);
+  const rawRule = pickString(rec, [
+    "rule",
+    "ruleCode",
+    "code",
+    "errorType",
+    "type",
+    "ruleType",
+    "name",
+    "errorObjType"
+  ]);
   const message =
-    pickString(rec, ["message", "desc", "description", "text", "detail", "error"]) ?? JSON.stringify(sanitize(rec));
+    pickString(rec, [
+      "message",
+      "explanation",
+      "errDesc",
+      "errorMsg",
+      "msg",
+      "desc",
+      "description",
+      "text",
+      "detail",
+      "error"
+    ]) ?? JSON.stringify(sanitize(rec));
 
   const { rule, category } = classifyDrcRule(rawRule, message);
 
