@@ -15,23 +15,24 @@ describe("PCB Board Outline Mutations & Inspection", () => {
   });
 
   describe("resolveBoardOutlineLayer", () => {
-    it("finds board outline layer dynamically from getAllLayers", async () => {
+    it("matches BoardOutline by name even when layer 10 (Bottom Assembly Layer) appears earlier (#64)", async () => {
       const eda = {
         pcb_Layer: {
           getAllLayers: vi.fn(async () => [
             { id: 1, name: "TopLayer", type: "signal" },
-            { id: 10, name: "BoardOutline", type: "boardoutline" }
+            { id: 10, name: "Bottom Assembly Layer", type: "assembly" },
+            { id: 11, name: "Board Outline Layer", type: "boardoutline" }
           ])
         }
       };
 
       const layer = await resolveBoardOutlineLayer(eda);
-      expect(layer).toEqual({ id: 10, name: "BoardOutline" });
+      expect(layer).toEqual({ id: 11, name: "Board Outline Layer" });
     });
 
-    it("falls back to default layer 10 if layers are absent", async () => {
+    it("falls back to official EasyEDA Pro layer 11 if layers are absent (#64)", async () => {
       const layer = await resolveBoardOutlineLayer({});
-      expect(layer).toEqual({ id: 10, name: "BoardOutline" });
+      expect(layer).toEqual({ id: 11, name: "BoardOutline" });
     });
   });
 
@@ -79,8 +80,8 @@ describe("PCB Board Outline Mutations & Inspection", () => {
 
     it("detects unclosed open path outlines", async () => {
       const lines = [
-        { primitiveId: "l1", layer: 10, startX: 0, startY: 0, endX: 100, endY: 0 },
-        { primitiveId: "l2", layer: 10, startX: 100, startY: 0, endX: 100, endY: 50 }
+        { primitiveId: "l1", layer: 11, startX: 0, startY: 0, endX: 100, endY: 0 },
+        { primitiveId: "l2", layer: 11, startX: 100, startY: 0, endX: 100, endY: 50 }
       ];
 
       const api = () => ({
@@ -201,10 +202,10 @@ describe("PCB Board Outline Mutations & Inspection", () => {
 
     it("prepares clear action when outline exists", async () => {
       const existingLines = [
-        { primitiveId: "l1", layer: 10, startX: 0, startY: 0, endX: 50, endY: 0 },
-        { primitiveId: "l2", layer: 10, startX: 50, startY: 0, endX: 50, endY: 50 },
-        { primitiveId: "l3", layer: 10, startX: 50, startY: 50, endX: 0, endY: 50 },
-        { primitiveId: "l4", layer: 10, startX: 0, startY: 50, endX: 0, endY: 0 }
+        { primitiveId: "l1", layer: 11, startX: 0, startY: 0, endX: 50, endY: 0 },
+        { primitiveId: "l2", layer: 11, startX: 50, startY: 0, endX: 50, endY: 50 },
+        { primitiveId: "l3", layer: 11, startX: 50, startY: 50, endX: 0, endY: 50 },
+        { primitiveId: "l4", layer: 11, startX: 0, startY: 50, endX: 0, endY: 0 }
       ];
 
       const api = mockPcbApi(existingLines);
@@ -227,7 +228,7 @@ describe("PCB Board Outline Mutations & Inspection", () => {
     });
 
     it("prepares modify_segment for an existing segment", async () => {
-      const existingLines = [{ primitiveId: "l1", layer: 10, startX: 0, startY: 0, endX: 50, endY: 0 }];
+      const existingLines = [{ primitiveId: "l1", layer: 11, startX: 0, startY: 0, endX: 50, endY: 0 }];
 
       const api = mockPcbApi(existingLines);
       const prepared = (await prepareBoardOutlineMutation(api, {
