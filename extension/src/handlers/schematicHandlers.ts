@@ -1,4 +1,5 @@
 import { collectNativeNetlist } from "./nativeNetlist.js";
+import { parseProtel2 } from "../../../src/schematic/nativeNetlist.js";
 import {
   assertSnapshotFresh,
   buildSchematicSnapshot,
@@ -124,7 +125,7 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
   }
 
   async function getComponentPinsTool(params: Record<string, any>): Promise<Record<string, unknown>> {
-    const snapshot = await getOrFetchSnapshot(params, params.includeRaw !== false);
+    const snapshot = await getOrFetchSnapshot(params, params.includeRaw === true);
     const result = getComponentPins(snapshot, String(params.query ?? ""));
     return {
       snapshotId: snapshot.snapshotId,
@@ -138,7 +139,7 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
   }
 
   async function traceNetTool(params: Record<string, any>): Promise<Record<string, unknown>> {
-    const snapshot = await getOrFetchSnapshot(params, params.includeRaw !== false);
+    const snapshot = await getOrFetchSnapshot(params, params.includeRaw === true);
     const result = traceNet(snapshot, String(params.query ?? ""));
     return {
       snapshotId: snapshot.snapshotId,
@@ -152,7 +153,7 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
   }
 
   async function traceComponentTool(params: Record<string, any>): Promise<Record<string, unknown>> {
-    const snapshot = await getOrFetchSnapshot(params, params.includeRaw !== false);
+    const snapshot = await getOrFetchSnapshot(params, params.includeRaw === true);
     const result = traceComponent(snapshot, String(params.query ?? ""));
     return {
       snapshotId: snapshot.snapshotId,
@@ -166,7 +167,7 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
   }
 
   async function findUnconnectedPinsTool(params: Record<string, any>): Promise<Record<string, unknown>> {
-    const snapshot = await getOrFetchSnapshot(params, params.includeRaw !== false);
+    const snapshot = await getOrFetchSnapshot(params, params.includeRaw === true);
     const result = findUnconnectedPins(snapshot, {
       includePowerPins: params.includePowerPins !== false,
       limit: Number(params.limit ?? 100)
@@ -183,7 +184,7 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
   }
 
   async function validateSchematicAreaTool(params: Record<string, any>): Promise<Record<string, unknown>> {
-    const snapshot = await getOrFetchSnapshot(params, params.includeRaw !== false);
+    const snapshot = await getOrFetchSnapshot(params, params.includeRaw === true);
     const result = validateSchematicArea(snapshot, {
       components: Array.isArray(params.components) ? params.components.map(String) : undefined,
       nets: Array.isArray(params.nets) ? params.nets.map(String) : undefined,
@@ -203,7 +204,7 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
   }
 
   async function verifyConnectionsTool(params: Record<string, any>): Promise<Record<string, unknown>> {
-    const snapshot = await getOrFetchSnapshot(params, params.includeRaw !== false);
+    const snapshot = await getOrFetchSnapshot(params, params.includeRaw === true);
     const result = verifyConnections(snapshot, Array.isArray(params.checks) ? params.checks : [], {
       maxHops: Number(params.maxHops ?? 4)
     });
@@ -271,6 +272,28 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
             detail: sanitize(item)
           });
           if (nets.length >= limit) break;
+        }
+      }
+    }
+
+    // Fallback: if native sch_Net returned no matches on a schematic, search snapshot-inferred nets
+    if (nets.length < limit && currentTarget.documentType === "schematic" && eda.sch_PrimitiveComponent?.getAll) {
+      const snapshot = await optionalCall(() => getOrFetchSnapshot({ allPages: true, includeRaw: false }, false));
+      if (snapshot?.nets) {
+        for (const net of snapshot.nets) {
+          if (net.name.toLowerCase().includes(query) && !nets.some((n) => n.name === net.name)) {
+            nets.push({
+              name: net.name,
+              source: "inferred_schematic",
+              detail: {
+                confidence: net.confidence,
+                pinCount: net.inferredConnectivity?.pinCount ?? net.connectedPins.length,
+                wireCount: net.inferredConnectivity?.wireCount ?? net.wires.length,
+                labelCount: net.inferredConnectivity?.labelCount ?? net.labels.length
+              }
+            });
+            if (nets.length >= limit) break;
+          }
         }
       }
     }
@@ -352,7 +375,7 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
       rawNets = toArray(await eda.sch_Net.getAllNets(params.pageId ?? params.pageIndex, params.allPages !== false));
     }
 
-    const netNames = Array.from(
+    let netNames = Array.from(
       new Set(
         rawNets
           .map((n) => {
@@ -367,17 +390,55 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
       )
     ).sort();
 
-    const rawComponents = await optionalCall(() =>
-      eda.sch_PrimitiveComponent?.getAll ? eda.sch_PrimitiveComponent.getAll(undefined, false) : []
-    );
-    const componentCount = Array.isArray(rawComponents) ? rawComponents.length : 0;
-
     const warnings: string[] = [];
+    let source: "native_api" | "native_netlist" | "inferred_from_snapshot" = "native_api";
     let status: "complete" | "inconclusive" = "complete";
     let confidence: "high" | "partial" | "low" = "high";
     let completeness: "full" | "partial" | "empty" = "full";
 
+    // Fallback 1: native Protel2 netlist when sch_Net.getAllNetsName() returns empty
     if (netNames.length === 0) {
+      const nativeData = await optionalCall(() => collectNativeNetlist(eda, false));
+      if (nativeData?.status === "available" && nativeData.text) {
+        try {
+          const parsed = parseProtel2(nativeData.text);
+          const fromNetlist = Array.from(parsed.keys())
+            .map((k) => k.trim())
+            .filter(Boolean)
+            .sort();
+          if (fromNetlist.length > 0) {
+            netNames = fromNetlist;
+            source = "native_netlist";
+            warnings.push(
+              "eda.sch_Net.getAllNetsName() returned 0 nets; recovered native net names from Protel2 netlist export."
+            );
+          }
+        } catch {
+          // Fall through to snapshot inference
+        }
+      }
+    }
+
+    // Fallback 2: infer nets from schematic wires, netflags, netports, and labels
+    if (netNames.length === 0 && eda.sch_PrimitiveComponent?.getAll) {
+      const snapshot = await optionalCall(() =>
+        getOrFetchSnapshot({ allPages: params.allPages !== false, includeRaw: false }, false)
+      );
+      if (snapshot && snapshot.nets.length > 0) {
+        netNames = Array.from(new Set(snapshot.nets.map((n) => n.name.trim()).filter(Boolean))).sort();
+        source = "inferred_from_snapshot";
+        confidence = snapshot.confidence === "high" ? "high" : "partial";
+        warnings.push(
+          `eda.sch_Net.getAllNetsName() returned 0 nets; derived ${netNames.length} net(s) from schematic wires, netflags, and labels.`
+        );
+      }
+    }
+
+    if (netNames.length === 0) {
+      const rawComponents = await optionalCall(() =>
+        eda.sch_PrimitiveComponent?.getAll ? eda.sch_PrimitiveComponent.getAll(undefined, false) : []
+      );
+      const componentCount = Array.isArray(rawComponents) ? rawComponents.length : 0;
       if (componentCount > 0) {
         status = "inconclusive";
         confidence = "low";
@@ -393,7 +454,7 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
     return {
       available: true,
       status,
-      source: "native_api",
+      source,
       target: currentTarget,
       capturedAt: currentTarget.capturedAt,
       totalNets: netNames.length,
@@ -469,7 +530,15 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
       }
       if (Array.isArray(rawObj.warnings)) {
         warningsCount = rawObj.warnings.length;
-        violations = violations.concat(rawObj.warnings);
+        violations = violations.concat(
+          rawObj.warnings.map((w: unknown) =>
+            w && typeof w === "object" && !("severity" in w) && !("level" in w) && !("type" in w)
+              ? { ...(w as Record<string, unknown>), severity: "warning" }
+              : typeof w === "string"
+                ? { message: w, severity: "warning" }
+                : w
+          )
+        );
       }
       if (Array.isArray(rawObj.violations)) {
         violations = rawObj.violations;
@@ -503,27 +572,77 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
       if (typeof v === "string") {
         return {
           message: v,
-          severity: "error"
+          severity: "error" as const
         };
       }
       if (v && typeof v === "object") {
         const rec = v as Record<string, any>;
+        const rule = stringOrUndefined(rec.rule ?? rec.ruleCode ?? rec.code ?? rec.type);
+        const rawSeverity = String(rec.severity ?? rec.level ?? rec.type ?? "").toLowerCase();
+        const severity: "error" | "warning" = ["warning", "warn"].includes(rawSeverity) ? "warning" : "error";
+
+        const primitiveRecords = Array.isArray(rec.primitives) ? rec.primitives : [];
+        const extractedPrimIds = primitiveRecords
+          .map((p: any) =>
+            p && typeof p === "object" ? stringOrUndefined(p.primitiveId ?? p.id) : stringOrUndefined(p)
+          )
+          .filter((id): id is string => Boolean(id));
+        const directPrimIds = toArray(rec.primitiveIds ?? (rec.primitiveId ? [rec.primitiveId] : [])).map(String);
+        const primitiveIds = Array.from(new Set([...directPrimIds, ...extractedPrimIds]));
+
+        const primitiveNames = primitiveRecords
+          .map((p: any) => (p && typeof p === "object" ? stringOrUndefined(p.name ?? p.designator) : undefined))
+          .filter((name): name is string => Boolean(name));
+
+        const explicitMsg = stringOrUndefined(
+          rec.message ?? rec.desc ?? rec.description ?? rec.text ?? rec.explanation
+        );
+        const message =
+          explicitMsg ??
+          (rule
+            ? `${rule}${primitiveNames.length > 0 ? `: ${primitiveNames.join(", ")}` : primitiveIds.length > 0 ? `: ${primitiveIds.join(", ")}` : ""}`
+            : JSON.stringify(rec));
+
+        const firstSheet = primitiveRecords.find((p: any) => p && typeof p === "object" && p.sheet)?.sheet;
         return {
-          rule: stringOrUndefined(rec.rule ?? rec.ruleCode ?? rec.code ?? rec.type),
-          message: String(rec.message ?? rec.desc ?? rec.description ?? rec.text ?? JSON.stringify(rec)),
-          severity: (["warning", "warn"].includes(String(rec.severity ?? rec.level).toLowerCase())
-            ? "warning"
-            : "error") as "error" | "warning",
-          primitiveIds: toArray(rec.primitiveIds ?? (rec.primitiveId ? [rec.primitiveId] : [])).map(String),
-          pageId: stringOrUndefined(rec.pageId ?? rec.sheetId),
+          rule,
+          message,
+          severity,
+          primitiveIds,
+          pageId: stringOrUndefined(rec.pageId ?? rec.sheetId ?? rec.sheet ?? firstSheet),
           raw: sanitize(rec)
         };
       }
       return {
         message: String(v),
-        severity: "error"
+        severity: "error" as const
       };
     });
+
+    if (Array.isArray(rawResult)) {
+      errorsCount = formattedViolations.filter((v) => v.severity === "error").length;
+      warningsCount = formattedViolations.filter((v) => v.severity === "warning").length;
+      passed = errorsCount === 0;
+      status = formattedViolations.length === 0 ? "passed" : passed ? "passed" : "violations_found";
+    } else if (rawResult && typeof rawResult === "object") {
+      errorsCount = Math.max(
+        formattedViolations.filter((v) => v.severity === "error").length,
+        Array.isArray((rawResult as Record<string, any>).errors) ? (rawResult as Record<string, any>).errors.length : 0
+      );
+      warningsCount = Math.max(
+        formattedViolations.filter((v) => v.severity === "warning").length,
+        Array.isArray((rawResult as Record<string, any>).warnings)
+          ? (rawResult as Record<string, any>).warnings.length
+          : 0
+      );
+      if (
+        typeof (rawResult as Record<string, any>).passed !== "boolean" &&
+        typeof (rawResult as Record<string, any>).success !== "boolean"
+      ) {
+        passed = errorsCount === 0;
+        status = passed ? "passed" : "violations_found";
+      }
+    }
 
     return {
       available: true,

@@ -479,15 +479,37 @@ export function traceComponent(
   query: string
 ): {
   component?: SchematicComponent;
-  pins: Array<SchematicPin & { netDetail?: SchematicNet }>;
+  pins: Array<
+    SchematicPin & {
+      netDetail?: Pick<SchematicNet, "name" | "nodeIds" | "confidence" | "inferredConnectivity"> & {
+        connectedPinCount: number;
+      };
+    }
+  >;
+  nets: SchematicNet[];
   findings: SchematicFinding[];
   confidence: Confidence;
 } {
   const result = getComponentPins(snapshot, query);
-  const pins = result.pins.map((pin) => ({
-    ...pin,
-    netDetail: pin.net ? findNet(snapshot, pin.net) : undefined
-  }));
+  const uniqueNetMap = new Map<string, SchematicNet>();
+  const pins = result.pins.map((pin) => {
+    const netObj = pin.net ? findNet(snapshot, pin.net) : undefined;
+    if (netObj && !uniqueNetMap.has(netObj.name)) {
+      uniqueNetMap.set(netObj.name, netObj);
+    }
+    return {
+      ...pin,
+      netDetail: netObj
+        ? {
+            name: netObj.name,
+            nodeIds: netObj.nodeIds,
+            confidence: netObj.confidence,
+            inferredConnectivity: netObj.inferredConnectivity,
+            connectedPinCount: netObj.connectedPins.length
+          }
+        : undefined
+    };
+  });
   const findings = pins
     .filter((pin) => !pin.connected)
     .map((pin): SchematicFinding => ({
@@ -500,6 +522,7 @@ export function traceComponent(
   return {
     component: result.component,
     pins,
+    nets: Array.from(uniqueNetMap.values()),
     findings,
     confidence: result.confidence
   };
