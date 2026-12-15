@@ -32,6 +32,13 @@ describe("statusTools", () => {
     });
     expect(disconnectedSteps[0]).toContain("Open EasyEDA Pro");
 
+    const portInUseSteps = doctorNextSteps({
+      connected: false,
+      connectionState: "port-in-use",
+      updatedAt: new Date().toISOString()
+    });
+    expect(portInUseSteps[0]).toContain("bridge port");
+
     const healthySteps = doctorNextSteps({
       connected: true,
       documentName: "Board.pcb",
