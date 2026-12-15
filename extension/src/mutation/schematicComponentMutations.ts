@@ -7,6 +7,7 @@ import type { MutationRecord } from "../../../src/mutation/contracts.js";
 export type ResolvedComponent = {
   primitiveId: string;
   designator: string;
+  componentType?: string;
   value?: string;
   footprint?: string;
   x: number;
@@ -15,6 +16,43 @@ export type ResolvedComponent = {
   mirror?: boolean;
   raw: Record<string, unknown>;
 };
+
+function readComponentState(raw: Record<string, unknown>, getters: string[], fields: string[]): unknown {
+  for (const getter of getters) {
+    const fn = raw[getter];
+    if (typeof fn === "function") {
+      try {
+        const value = fn.call(raw);
+        if (value !== undefined && value !== null) return value;
+      } catch {
+        // fallback to direct fields
+      }
+    }
+  }
+  for (const field of fields) {
+    if (raw[field] !== undefined && raw[field] !== null) return raw[field];
+  }
+  return undefined;
+}
+
+function assertRegularComponentSubtype(comp: ResolvedComponent, action: "move" | "update"): void {
+  const normalizedType = comp.componentType?.toLowerCase().trim();
+  if (!normalizedType || normalizedType === "part" || normalizedType === "component") {
+    return;
+  }
+
+  if (normalizedType === "netport" || normalizedType === "net_port" || normalizedType === "port") {
+    throw apiError(
+      "unsupported_component_subtype",
+      `Primitive '${comp.primitiveId}' is a schematic net port (componentType: '${comp.componentType}'), not a regular component. EasyEDA Pro rejects sch_PrimitiveComponent.modify on non-component subtypes; use easyeda_prepare_schematic_port instead of component '${action}'.`
+    );
+  }
+
+  throw apiError(
+    "unsupported_component_subtype",
+    `Primitive '${comp.primitiveId}' has componentType '${comp.componentType}', which is not a regular component. EasyEDA Pro only allows sch_PrimitiveComponent.modify on regular components.`
+  );
+}
 
 export async function findComponentInSchematic(api: () => EasyEdaApi, identifier: string): Promise<ResolvedComponent> {
   const eda = api();
@@ -26,20 +64,34 @@ export async function findComponentInSchematic(api: () => EasyEdaApi, identifier
 
   for (const raw of rawComponents) {
     if (!isRecord(raw)) continue;
-    const primitiveId = String(raw.primitiveId ?? raw.id ?? raw.uuid ?? "").trim();
-    const designator = String(raw.designator ?? raw.name ?? raw.displayName ?? raw.prefix ?? "").trim();
+    const primitiveId = String(
+      readComponentState(raw, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"]) ?? ""
+    ).trim();
+    const designator = String(
+      readComponentState(
+        raw,
+        ["getState_Designator", "getState_Name"],
+        ["designator", "name", "displayName", "prefix"]
+      ) ?? ""
+    ).trim();
 
     if (primitiveId === trimmed || designator.toUpperCase() === upper) {
-      const x = numeric(raw.x) ?? 0;
-      const y = numeric(raw.y) ?? 0;
-      const value = (raw.value ?? raw.comment ?? raw.title) ? String(raw.value ?? raw.comment ?? raw.title) : undefined;
-      const footprint = (raw.footprint ?? raw.package) ? String(raw.footprint ?? raw.package) : undefined;
-      const rotation = numeric(raw.rotation);
-      const mirror = typeof raw.mirror === "boolean" ? raw.mirror : undefined;
+      const rawComponentType = readComponentState(raw, ["getState_ComponentType"], ["componentType"]);
+      const componentType = rawComponentType !== undefined ? String(rawComponentType).trim() : undefined;
+      const x = numeric(readComponentState(raw, ["getState_X"], ["x"])) ?? 0;
+      const y = numeric(readComponentState(raw, ["getState_Y"], ["y"])) ?? 0;
+      const rawValue = readComponentState(raw, ["getState_Value"], ["value", "comment", "title"]);
+      const value = rawValue !== undefined ? String(rawValue) : undefined;
+      const rawFootprint = readComponentState(raw, ["getState_Footprint"], ["footprint", "package"]);
+      const footprint = rawFootprint !== undefined ? String(rawFootprint) : undefined;
+      const rotation = numeric(readComponentState(raw, ["getState_Rotation"], ["rotation"]));
+      const rawMirror = readComponentState(raw, ["getState_Mirror"], ["mirror"]);
+      const mirror = typeof rawMirror === "boolean" ? rawMirror : undefined;
 
       return {
         primitiveId,
         designator,
+        componentType,
         value,
         footprint,
         x,
@@ -158,6 +210,7 @@ export async function prepareSchematicComponentMutation(
     }
 
     const comp = await findComponentInSchematic(api, componentId);
+    assertRegularComponentSubtype(comp, "move");
     let targetX: number;
     let targetY: number;
 
@@ -232,6 +285,7 @@ export async function prepareSchematicComponentMutation(
     }
 
     const comp = await findComponentInSchematic(api, componentId);
+    assertRegularComponentSubtype(comp, "update");
     const properties = isRecord(params.properties) ? { ...params.properties } : {};
 
     if (params.designator !== undefined) properties.designator = String(params.designator).trim();
