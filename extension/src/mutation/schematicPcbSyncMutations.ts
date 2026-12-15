@@ -3,6 +3,7 @@ import { assertDocumentTargetMatch, extractDocumentIdentity, type DocumentIdenti
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
 import type { MutationRecord } from "../../../src/mutation/contracts.js";
+import { parseProtel2 } from "../../../src/schematic/nativeNetlist.js";
 
 export type ComponentSyncStatus =
   "matched" | "schematic_only" | "pcb_only" | "footprint_mismatch" | "pin_pad_count_mismatch";
@@ -63,7 +64,55 @@ export interface SchematicPcbComparisonReport {
   };
   components: ComponentSyncItem[];
   nets: NetSyncItem[];
+  warnings?: string[];
   recommendations: string[];
+}
+
+function readSdkProp(obj: unknown, getters: string[], fields: string[]): unknown {
+  if (!isRecord(obj)) return undefined;
+  for (const getter of getters) {
+    const fn = obj[getter];
+    if (typeof fn === "function") {
+      try {
+        const value = fn.call(obj);
+        if (value !== undefined && value !== null) return value;
+      } catch {
+        // fallback to direct properties
+      }
+    }
+  }
+  for (const field of fields) {
+    if (obj[field] !== undefined && obj[field] !== null) return obj[field];
+  }
+  return undefined;
+}
+
+function isNonComponentSchematicSymbol(item: Record<string, unknown>): boolean {
+  const rawType = stringOrUndefined(readSdkProp(item, ["getState_ComponentType"], ["componentType"]));
+  if (!rawType) return false;
+  const normalized = rawType.toLowerCase().trim();
+  return normalized !== "part" && normalized !== "component";
+}
+
+async function readSchematicNetlistText(eda: EasyEdaApi): Promise<string | undefined> {
+  if (eda.sch_ManufactureData?.getNetlistFile) {
+    const file = await optionalCall(() => eda.sch_ManufactureData.getNetlistFile("mcp-compare", "Protel2"));
+    if (file && typeof (file as any).text === "function") {
+      const text = await optionalCall(() => (file as any).text());
+      if (typeof text === "string" && text.trim()) return text;
+    } else if (typeof file === "string" && file.trim()) {
+      return file;
+    }
+  }
+  if (eda.sch_Netlist?.getNetlist) {
+    const raw = await optionalCall(() => eda.sch_Netlist.getNetlist("Protel2"));
+    if (typeof raw === "string" && raw.trim()) return raw;
+    if (raw && typeof (raw as any).text === "function") {
+      const text = await optionalCall(() => (raw as any).text());
+      if (typeof text === "string" && text.trim()) return text;
+    }
+  }
+  return undefined;
 }
 
 export function normalizeFootprintName(name?: string): string {
@@ -118,9 +167,42 @@ export async function compareSchematicPcb(
 
   let rawSchNets: unknown[] = [];
   if (eda.sch_Net?.getAllNetsName) {
-    rawSchNets = toArray(await optionalCall(() => eda.sch_Net.getAllNetsName(undefined, true)));
-  } else if (eda.sch_Net?.getAllNetName) {
+    rawSchNets = toArray(await optionalCall(() => eda.sch_Net.getAllNetsName()));
+    if (rawSchNets.length === 0) {
+      rawSchNets = toArray(await optionalCall(() => eda.sch_Net.getAllNetsName(undefined, true)));
+    }
+  }
+  if (rawSchNets.length === 0 && eda.sch_Net?.getAllNetName) {
     rawSchNets = toArray(await optionalCall(() => eda.sch_Net.getAllNetName()));
+  }
+  if (rawSchNets.length === 0 && eda.sch_Net?.getAllNets) {
+    rawSchNets = toArray(await optionalCall(() => eda.sch_Net.getAllNets()));
+  }
+
+  // Optional Protel2 netlist fallback for schematic nets and pin counts
+  const netlistNets = new Set<string>();
+  const netlistPinsByDesignator = new Map<string, Set<string>>();
+  const netlistText = rawSchNets.length === 0 ? await readSchematicNetlistText(eda) : undefined;
+  if (netlistText) {
+    try {
+      const parsedNetlist = parseProtel2(netlistText);
+      for (const [netName, members] of parsedNetlist) {
+        if (netName.trim()) netlistNets.add(netName.trim());
+        for (const member of members) {
+          const dashIdx = member.lastIndexOf("-");
+          if (dashIdx > 0) {
+            const ref = member.slice(0, dashIdx).trim().toUpperCase();
+            const pin = member.slice(dashIdx + 1).trim();
+            if (ref && pin) {
+              if (!netlistPinsByDesignator.has(ref)) netlistPinsByDesignator.set(ref, new Set());
+              netlistPinsByDesignator.get(ref)!.add(pin);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed/unsupported netlist format and continue with direct APIs
+    }
   }
 
   // 3. Fetch PCB Data
@@ -132,6 +214,31 @@ export async function compareSchematicPcb(
   let rawPcbNets: unknown[] = [];
   if (eda.pcb_Net?.getAllNetsName) {
     rawPcbNets = toArray(await optionalCall(() => eda.pcb_Net.getAllNetsName()));
+  } else if (eda.pcb_Net?.getAllNetName) {
+    rawPcbNets = toArray(await optionalCall(() => eda.pcb_Net.getAllNetName()));
+  }
+
+  // Optional PCB pad map for components whose instances don't inline pads
+  const pcbPadCountByCompId = new Map<string, number>();
+  const pcbPadCountByDesignator = new Map<string, number>();
+  if (eda.pcb_PrimitivePad?.getAll) {
+    const rawPads = toArray(await optionalCall(() => eda.pcb_PrimitivePad.getAll()));
+    for (const pad of rawPads) {
+      if (!isRecord(pad)) continue;
+      const parentId = stringOrUndefined(
+        readSdkProp(pad, ["getState_ParentComponentPrimitiveId"], ["parentComponentPrimitiveId", "componentId"])
+      );
+      if (parentId) {
+        pcbPadCountByCompId.set(parentId, (pcbPadCountByCompId.get(parentId) ?? 0) + 1);
+      }
+      const parentDes = stringOrUndefined(
+        readSdkProp(pad, ["getState_ComponentDesignator"], ["componentDesignator", "designator"])
+      );
+      if (parentDes) {
+        const key = parentDes.toUpperCase();
+        pcbPadCountByDesignator.set(key, (pcbPadCountByDesignator.get(key) ?? 0) + 1);
+      }
+    }
   }
 
   // If no PCB components and no PCB nets, and active doc is schematic, check if PCB document exists
@@ -151,27 +258,43 @@ export async function compareSchematicPcb(
     }
   >();
 
+  const pinDerivedSchNets = new Set<string>();
+
   for (const item of rawSchComponents) {
     if (!isRecord(item)) continue;
-    const primitiveId = String(item.primitiveId ?? item.id ?? item.uuid ?? "");
-    const designator = String(item.designator ?? item.name ?? item.displayName ?? "").trim();
+    if (isNonComponentSchematicSymbol(item)) continue;
+    const primitiveId = String(readSdkProp(item, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"]) ?? "").trim();
+    const designator = String(
+      readSdkProp(item, ["getState_Designator", "getState_Name"], ["designator", "name", "displayName"]) ?? ""
+    ).trim();
     if (!designator) continue;
 
-    let pinCount: number | undefined;
-    if (eda.sch_PrimitiveComponent?.getAllPinsByPrimitiveId && primitiveId) {
-      const pins = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)));
-      pinCount = pins.length;
-    } else if (Array.isArray(item.pins)) {
-      pinCount = item.pins.length;
+    let pinsList: unknown[] = [];
+    const inlinePins = readSdkProp(item, ["getState_Pins"], ["pins"]);
+    if (Array.isArray(inlinePins) && inlinePins.length > 0) {
+      pinsList = inlinePins;
+    } else if (eda.sch_PrimitiveComponent?.getAllPinsByPrimitiveId && primitiveId) {
+      pinsList = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)));
     }
+
+    for (const pin of pinsList) {
+      const pinNet = stringOrUndefined(readSdkProp(pin, ["getState_Net", "getState_NetName"], ["net", "netName"]));
+      if (pinNet) pinDerivedSchNets.add(pinNet);
+    }
+
+    const netlistPinCount = netlistPinsByDesignator.get(designator.toUpperCase())?.size;
+    // Only record pinCount when pins were actually resolved (> 0); avoid false 0-pin mismatches
+    // when cross-document pin queries return empty arrays.
+    const pinCount =
+      pinsList.length > 0 ? pinsList.length : netlistPinCount && netlistPinCount > 0 ? netlistPinCount : undefined;
 
     schCompMap.set(designator.toUpperCase(), {
       primitiveId,
       designator,
-      value: stringOrUndefined(item.value ?? item.comment),
-      footprint: stringOrUndefined(item.footprint ?? item.package),
+      value: stringOrUndefined(readSdkProp(item, ["getState_Value"], ["value", "comment"])),
+      footprint: stringOrUndefined(readSdkProp(item, ["getState_Footprint"], ["footprint", "package"])),
       pinCount,
-      sheet: stringOrUndefined(item.sheet ?? item.pageId)
+      sheet: stringOrUndefined(readSdkProp(item, ["getState_Sheet"], ["sheet", "pageId"]))
     });
   }
 
@@ -191,23 +314,31 @@ export async function compareSchematicPcb(
 
   for (const item of rawPcbComponents) {
     if (!isRecord(item)) continue;
-    const primitiveId = String(item.primitiveId ?? item.id ?? item.uuid ?? "");
-    const designator = String(item.designator ?? item.name ?? item.displayName ?? "").trim();
+    const primitiveId = String(readSdkProp(item, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"]) ?? "").trim();
+    const designator = String(
+      readSdkProp(item, ["getState_Designator", "getState_Name"], ["designator", "name", "displayName"]) ?? ""
+    ).trim();
     if (!designator) continue;
 
     let padCount: number | undefined;
-    if (Array.isArray(item.pads)) {
-      padCount = item.pads.length;
+    const inlinePads = readSdkProp(item, ["getState_Pads", "getState_Pins"], ["pads", "pins"]);
+    if (Array.isArray(inlinePads) && inlinePads.length > 0) {
+      padCount = inlinePads.length;
+    } else if (primitiveId && pcbPadCountByCompId.has(primitiveId)) {
+      padCount = pcbPadCountByCompId.get(primitiveId);
+    } else if (pcbPadCountByDesignator.has(designator.toUpperCase())) {
+      padCount = pcbPadCountByDesignator.get(designator.toUpperCase());
     }
 
+    const rawLayer = readSdkProp(item, ["getState_Layer"], ["layer", "layerId"]);
     pcbCompMap.set(designator.toUpperCase(), {
       primitiveId,
       designator,
-      footprint: stringOrUndefined(item.footprint ?? item.package),
+      footprint: stringOrUndefined(readSdkProp(item, ["getState_Footprint"], ["footprint", "package"])),
       padCount,
-      layer: item.layer !== undefined ? (item.layer as string | number) : undefined,
-      x: numeric(item.x),
-      y: numeric(item.y)
+      layer: rawLayer !== undefined ? (rawLayer as string | number) : undefined,
+      x: numeric(readSdkProp(item, ["getState_X"], ["x", "centerX"])),
+      y: numeric(readSdkProp(item, ["getState_Y"], ["y", "centerY"]))
     });
   }
 
@@ -261,8 +392,14 @@ export async function compareSchematicPcb(
         isMismatch = true;
       }
 
-      // Check pin count vs pad count
-      if (sch.pinCount !== undefined && pcb.padCount !== undefined && sch.pinCount !== pcb.padCount) {
+      // Check pin count vs pad count (only when both counts are positive / resolved)
+      if (
+        sch.pinCount !== undefined &&
+        sch.pinCount > 0 &&
+        pcb.padCount !== undefined &&
+        pcb.padCount > 0 &&
+        sch.pinCount !== pcb.padCount
+      ) {
         discrepancies.push(
           `Pin/Pad count mismatch: schematic symbol has ${sch.pinCount} pins but PCB footprint has ${pcb.padCount} pads.`
         );
@@ -295,14 +432,28 @@ export async function compareSchematicPcb(
   }
 
   // 5. Compare Nets
-  const schNetNames = new Set(rawSchNets.map((n) => String(n).trim()).filter(Boolean));
+  const warnings: string[] = [];
+  const schNetNames = new Set(
+    [...rawSchNets.map((n) => String(n).trim()), ...netlistNets, ...pinDerivedSchNets].filter(Boolean)
+  );
   const pcbNetNames = new Set(rawPcbNets.map((n) => String(n).trim()).filter(Boolean));
-  const allNetNames = Array.from(
-    new Set([
-      ...Array.from(schNetNames).map((n) => n.toUpperCase()),
-      ...Array.from(pcbNetNames).map((n) => n.toUpperCase())
-    ])
-  ).sort();
+  const schematicNetsUnavailableOnPcbTab =
+    activeIdentity.documentType === "pcb" && schNetNames.size === 0 && pcbNetNames.size > 0;
+
+  if (schematicNetsUnavailableOnPcbTab) {
+    warnings.push(
+      "Schematic net names could not be queried while the PCB tab is active (sch_Net.getAllNetsName and native Protel2 netlist returned empty). Net comparison was skipped to avoid false 'pcb_only' reports; switch to a schematic tab for full netlist comparison."
+    );
+  }
+
+  const allNetNames = schematicNetsUnavailableOnPcbTab
+    ? []
+    : Array.from(
+        new Set([
+          ...Array.from(schNetNames).map((n) => n.toUpperCase()),
+          ...Array.from(pcbNetNames).map((n) => n.toUpperCase())
+        ])
+      ).sort();
 
   const netResults: NetSyncItem[] = [];
   let matchedNetCount = 0;
@@ -359,11 +510,19 @@ export async function compareSchematicPcb(
   if (!pcbFound && schCompMap.size > 0) {
     syncStatus = "no_pcb";
     syncScore = 0;
+  } else if (schCompMap.size === 0 && pcbCompMap.size > 0 && activeIdentity.documentType === "pcb") {
+    syncStatus = "no_schematic";
+    syncScore = 0;
+    warnings.push(
+      "No schematic components were returned while the PCB tab is active. Switch to a schematic document tab or verify the project schematic is open."
+    );
   } else if (schCompMap.size === 0 && pcbCompMap.size === 0) {
     syncStatus = "in_sync";
     syncScore = 100;
   } else {
-    const totalEntities = schCompMap.size + pcbCompMap.size + schNetNames.size + pcbNetNames.size;
+    const comparableSchNets = schematicNetsUnavailableOnPcbTab ? 0 : schNetNames.size;
+    const comparablePcbNets = schematicNetsUnavailableOnPcbTab ? 0 : pcbNetNames.size;
+    const totalEntities = schCompMap.size + pcbCompMap.size + comparableSchNets + comparablePcbNets;
     const matchedEntities = matchedCompCount * 2 + matchedNetCount * 2;
     syncScore =
       totalEntities > 0 ? Math.max(0, Math.min(100, Math.round((matchedEntities / totalEntities) * 100))) : 100;
@@ -383,6 +542,10 @@ export async function compareSchematicPcb(
   if (syncStatus === "no_pcb") {
     recommendations.push(
       "No active PCB document was detected for this schematic project. Run 'easyeda_prepare_schematic_pcb_sync' with action='createPcbFromSchematic' to generate a PCB board."
+    );
+  } else if (syncStatus === "no_schematic") {
+    recommendations.push(
+      "Schematic data was not readable from the active PCB tab. Switch to a schematic tab in EasyEDA Pro and rerun 'easyeda_compare_schematic_pcb'."
     );
   } else {
     if (unplacedCompCount > 0) {
@@ -429,6 +592,7 @@ export async function compareSchematicPcb(
     },
     components: componentResults,
     nets: netResults,
+    ...(warnings.length > 0 ? { warnings } : {}),
     recommendations
   };
 }
