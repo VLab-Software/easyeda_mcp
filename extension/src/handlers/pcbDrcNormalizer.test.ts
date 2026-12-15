@@ -324,5 +324,53 @@ describe("pcbDrcNormalizer", () => {
         message: "Drill hole 4mil < 8mil"
       });
     });
+
+    it("formats EasyEDA Pro structured verbose DRC violations with readable message, nets, objs, coords, and evidence", () => {
+      const realViolation = {
+        visible: true,
+        errorType: "Clearance Error in the same footprint",
+        errorObjType: "SMD Pad to SMD Pad",
+        ruleName: "copperThickness1oz",
+        ruleTypeName: "Safe Spacing",
+        obj1: { typeName: "SMD Pad", suffix: "(GND): AE1_2" },
+        obj2: { typeName: "SMD Pad", suffix: "(RF_IN): AE1_1" },
+        layer: "Top Layer",
+        explanation: {
+          str: "{obj1} to {obj2} in the same footprint distance is {minDistance}, should be {shouldBe}",
+          param: {
+            minDistance: "0mm",
+            shouldBe: ">= 0.152mm",
+            obj1: "Object 1",
+            obj2: "object 2",
+            type: "ClearanceError"
+          }
+        },
+        errData: {
+          globalIndex: "err140",
+          position: { x: 170.886785, y: 174.987495 },
+          obj1: "e1e3",
+          obj2: "e1e24",
+          minDistance: 0,
+          clearance: 0.59843,
+          layerIds: [1],
+          obj1Suffix: "(GND): AE1_2",
+          obj2Suffix: "(RF_IN): AE1_1"
+        },
+        objs: ["e1e3", "e1e24"],
+        pos: { x: 170.886785, y: 174.987495 }
+      };
+
+      const normalized = normalizeDrcViolation(realViolation, 0);
+      expect(normalized.message).toBe(
+        "Clearance Error in the same footprint: SMD Pad (GND): AE1_2 to SMD Pad (RF_IN): AE1_1 in the same footprint distance is 0mm, should be >= 0.152mm"
+      );
+      expect(normalized.primitiveIds).toEqual(["e1e3", "e1e24"]);
+      expect(normalized.nets).toEqual(["GND", "RF_IN"]);
+      expect(normalized.coordinates).toEqual({ x: 170.886785, y: 174.987495 });
+      expect(normalized.evidence).toMatchObject({
+        actual: "0mm",
+        expected: ">= 0.152mm"
+      });
+    });
   });
 });

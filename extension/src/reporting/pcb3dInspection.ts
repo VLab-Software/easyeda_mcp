@@ -243,7 +243,16 @@ export async function inspectPcb3d(
   for (const comp of rawComponents) {
     const primitiveId = String(getProp(comp, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ?? "");
     const designator = String(getProp(comp, "getState_Designator", ["designator", "name", "prefix"]) ?? "");
-    const footprint = String(getProp(comp, "getState_Footprint", ["footprint", "package", "packageName"]) ?? "");
+    const rawFootprint = getProp(comp, "getState_Footprint", ["footprint", "package", "packageName"]);
+    const footprint =
+      rawFootprint && typeof rawFootprint === "object"
+        ? String(
+            (rawFootprint as Record<string, unknown>).name ??
+              (rawFootprint as Record<string, unknown>).footprintName ??
+              (rawFootprint as Record<string, unknown>).uuid ??
+              ""
+          )
+        : String(rawFootprint ?? "");
     const x = numeric(getProp(comp, "getState_X", ["x", "centerX"])) ?? 0;
     const y = numeric(getProp(comp, "getState_Y", ["y", "centerY"])) ?? 0;
     const rotation = numeric(getProp(comp, "getState_Rotation", ["rotation", "angle"])) ?? 0;

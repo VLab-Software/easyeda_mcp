@@ -146,6 +146,35 @@ describe("pcb3dInspection", () => {
 
       await expect(inspectPcb3d(api)).rejects.toThrow("3D PCB inspection requires an active PCB document.");
     });
+
+    it("unwraps EasyEDA Pro footprint object references instead of stringifying to [object Object]", async () => {
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: async () => ({ documentType: 3, uuid: "pcb-1" })
+        },
+        pcb_PrimitiveComponent: {
+          getAll: async () => [
+            {
+              getState_PrimitiveId: () => "e1",
+              getState_Designator: () => "USB1",
+              getState_Footprint: () => ({
+                libraryUuid: "lib-1",
+                uuid: "fp-1",
+                name: "USB-C-16P"
+              }),
+              getState_X: () => 50,
+              getState_Y: () => 50,
+              getState_Layer: () => 1
+            }
+          ]
+        }
+      });
+
+      const res = (await inspectPcb3d(api)) as any;
+      expect(res.components).toHaveLength(1);
+      expect(res.components[0].footprint).toBe("USB-C-16P");
+      expect(res.components[0].heightMm).toBe(3.2);
+    });
   });
 
   describe("fetchPcb3dView", () => {
