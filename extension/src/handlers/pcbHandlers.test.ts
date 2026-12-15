@@ -440,6 +440,36 @@ describe("Extension PCB Handlers - Pads and Components", () => {
       expect(result.violations[0].message).toContain("Short between GND and +3V3");
     });
 
+    it("falls back to getErrors and getLastResult when check() returns boolean false (#65)", async () => {
+      const apiWithGetErrors = makeMockApi() as any;
+      apiWithGetErrors.pcb_Drc = {
+        check: vi.fn(async () => false),
+        getErrors: vi.fn(async () => [
+          { errorType: "UnroutedNet", list: [{ msg: "Net SPI_CLK has 1 unrouted airwire" }] }
+        ])
+      };
+
+      const res1 = (await createPcbHandlers(() => apiWithGetErrors).runDrc({})) as any;
+      expect(res1.passed).toBe(false);
+      expect(res1.violationsCount).toBe(1);
+      expect(res1.violations[0].rule).toBe("UnroutedNet");
+      expect(res1.violations[0].message).toContain("SPI_CLK");
+
+      const apiWithLastResult = makeMockApi() as any;
+      apiWithLastResult.pcb_Drc = {
+        check: vi.fn(async () => false),
+        getLastResult: vi.fn(async () => ({
+          errors: [{ rule: "KeepoutViolation", explanation: "Track enters keepout region" }]
+        }))
+      };
+
+      const res2 = (await createPcbHandlers(() => apiWithLastResult).runDrc({})) as any;
+      expect(res2.passed).toBe(false);
+      expect(res2.violationsCount).toBe(1);
+      expect(res2.violations[0].category).toBe("Keepout");
+      expect(res2.violations[0].message).toContain("keepout");
+    });
+
     it("filters violations by severity and rule code", async () => {
       const mockApi = makeMockApi();
       mockApi.pcb_Drc.check = vi.fn(async () => [

@@ -6,6 +6,7 @@ import {
   extractViolationNets,
   extractViolationPrimitiveIds,
   filterAndLimitViolations,
+  flattenVerboseDrcViolations,
   normalizeDrcViolation,
   summarizeDrcViolations
 } from "./pcbDrcNormalizer.js";
@@ -263,6 +264,65 @@ describe("pcbDrcNormalizer", () => {
       expect(filtered).toHaveLength(2);
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain("truncated to 2 items");
+    });
+  });
+
+  describe("flattenVerboseDrcViolations (#65)", () => {
+    it("flattens nested category trees, propagates rule/severity, and handles verbose EasyEDA fields", () => {
+      const grouped = [
+        {
+          errorType: "Clearance",
+          severity: "warning",
+          children: [
+            {
+              title: "PadToPad",
+              list: [
+                { explanation: "Pad1 to Pad2 gap 3mil < 5mil at (10, 20)" },
+                { severity: "error", errDesc: "Explicit error override" }
+              ]
+            }
+          ]
+        },
+        {
+          category: "SilkClearance",
+          items: ["Silkscreen overlaps pad U1-1"]
+        },
+        [
+          {
+            errorObjType: "HoleSize",
+            records: [{ errorMsg: "Drill hole 4mil < 8mil" }]
+          }
+        ],
+        {
+          name: "EmptyGroup",
+          details: []
+        }
+      ];
+
+      const flat = flattenVerboseDrcViolations(grouped);
+      expect(flat).toHaveLength(4);
+
+      const normalized = flat.map((item, idx) => normalizeDrcViolation(item, idx));
+      expect(normalized[0]).toMatchObject({
+        rule: "Clearance: PadToPad",
+        category: "Clearance",
+        severity: "warning",
+        message: "Pad1 to Pad2 gap 3mil < 5mil at (10, 20)"
+      });
+      expect(normalized[1]).toMatchObject({
+        severity: "error",
+        message: "Explicit error override"
+      });
+      expect(normalized[2]).toMatchObject({
+        rule: "SilkClearance",
+        category: "Silkscreen",
+        message: "Silkscreen overlaps pad U1-1"
+      });
+      expect(normalized[3]).toMatchObject({
+        rule: "HoleSize",
+        category: "Hole",
+        message: "Drill hole 4mil < 8mil"
+      });
     });
   });
 });

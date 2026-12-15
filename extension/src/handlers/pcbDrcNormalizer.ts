@@ -256,9 +256,23 @@ export function flattenVerboseDrcViolations(
 
     if (isRecord(item)) {
       const rec = item as Record<string, unknown>;
+      const localRule = pickString(rec, [
+        "errorType",
+        "rule",
+        "ruleCode",
+        "ruleType",
+        "category",
+        "title",
+        "name",
+        "errorObjType"
+      ]);
       const groupRule =
-        pickString(rec, ["errorType", "rule", "ruleCode", "ruleType", "category", "title", "name", "errorObjType"]) ??
-        inheritedRule;
+        localRule &&
+        inheritedRule &&
+        localRule !== inheritedRule &&
+        classifyDrcRule(localRule, "").category === "General"
+          ? `${inheritedRule}: ${localRule}`
+          : (localRule ?? inheritedRule);
       const rawSev = String(rec.severity ?? rec.level ?? "").toLowerCase();
       const groupSeverity: "error" | "warning" | undefined = rawSev.includes("warn")
         ? "warning"
