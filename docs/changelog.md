@@ -4,6 +4,16 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.5.0-beta.2` (Extension `0.6.2-beta.0`)
+
+- fix(schematic): recover Protel2 nets in findNet and unwrap package object in searchLibrary
+- fix(documents): list closed project docs and support cross-tab compareSchematicPcb
+- fix(sdk): align mutations, constraint readers, and footprint unwrapping with official EasyEDA Pro APIs
+- fix(pcb): format DRC messages, unwrap 3D footprints, populate unrouted nets and fix export extensions
+- fix(export): auto-detect scope, fix image/pdf/archive exports and remove fake stubs
+- fix(library): unwrap object footprint metadata, resolve native symbol pins, and skip non-part symbols in device reports
+- fix(schematic): recover native Protel2 nets, fix ERC warnings, compact traceComponent, and filter SPICE symbols
+
 ## `1.5.0-beta.1` (Extension `0.6.1-beta.0`)
 
 - fix: harden bridge stability, SDK alignment, security, and performance for v1.5.0
