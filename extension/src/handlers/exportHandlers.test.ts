@@ -93,4 +93,27 @@ describe("exportHandlers", () => {
       );
     });
   });
+
+  describe("searchLibrary", () => {
+    it("unwraps footprint/package object metadata to a clean string name", async () => {
+      const handlers = createExportHandlers(
+        () =>
+          ({
+            lib_Device: {
+              search: vi.fn(async () => [
+                {
+                  uuid: "dev-1",
+                  name: "R_10k",
+                  footprint: { libraryUuid: "lib-1", uuid: "fp-1", name: "R0402" }
+                }
+              ])
+            }
+          }) as any
+      );
+
+      const res = (await handlers.searchLibrary({ query: "10k" })) as any;
+      expect(res.count).toBe(1);
+      expect(res.results[0].package).toBe("R0402");
+    });
+  });
 });
