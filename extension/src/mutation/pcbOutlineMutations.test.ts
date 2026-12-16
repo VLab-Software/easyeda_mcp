@@ -15,23 +15,86 @@ describe("PCB Board Outline Mutations & Inspection", () => {
   });
 
   describe("resolveBoardOutlineLayer", () => {
-    it("finds board outline layer dynamically from getAllLayers", async () => {
+    it("matches BoardOutline by name even when layer 10 (Bottom Assembly Layer) appears earlier (#64)", async () => {
       const eda = {
         pcb_Layer: {
           getAllLayers: vi.fn(async () => [
             { id: 1, name: "TopLayer", type: "signal" },
-            { id: 10, name: "BoardOutline", type: "boardoutline" }
+            { id: 10, name: "Bottom Assembly Layer", type: "assembly" },
+            { id: 11, name: "Board Outline Layer", type: "boardoutline" }
           ])
         }
       };
 
       const layer = await resolveBoardOutlineLayer(eda);
-      expect(layer).toEqual({ id: 10, name: "BoardOutline" });
+      expect(layer).toEqual({ id: 11, name: "Board Outline Layer" });
     });
 
-    it("falls back to default layer 10 if layers are absent", async () => {
+    it("falls back to official EasyEDA Pro layer 11 if layers are absent (#64)", async () => {
       const layer = await resolveBoardOutlineLayer({});
-      expect(layer).toEqual({ id: 10, name: "BoardOutline" });
+      expect(layer).toEqual({ id: 11, name: "BoardOutline" });
+    });
+
+    it("resolves SDK getter-backed layers, localized Chinese name, Pass-2 ID 11 fallback, and ignores layer 10 lines (#64)", async () => {
+      // Localized name with SDK getters
+      const localized = await resolveBoardOutlineLayer({
+        pcb_Layer: {
+          getAllLayers: vi.fn(async () => [
+            { getState_Id: () => 10, getState_Name: () => "底层装配层", getState_Type: () => "assembly" },
+            { getState_Id: () => 11, getState_Name: () => "边框层", getState_Type: () => "mechanical" }
+          ])
+        }
+      });
+      expect(localized).toEqual({ id: 11, name: "边框层" });
+
+      // Pass 2: no outline keyword in names/types, falls back to official ID 11 (not 10)
+      const byOfficialId = await resolveBoardOutlineLayer({
+        pcb_Layer: {
+          getAllLayers: vi.fn(async () => [
+            { id: 10, name: "Layer 10", type: "other" },
+            { id: 11, name: "Layer 11", type: "other" }
+          ])
+        }
+      });
+      expect(byOfficialId).toEqual({ id: 11, name: "Layer 11" });
+
+      // Error fallback
+      const onError = await resolveBoardOutlineLayer({
+        pcb_Layer: {
+          getAllLayers: vi.fn(async () => {
+            throw new Error("layer API error");
+          })
+        }
+      });
+      expect(onError).toEqual({ id: 11, name: "BoardOutline" });
+
+      // getBoardOutlineSummary ignores Bottom Assembly (layer 10) lines and reads layer 11
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ uuid: "pcb-1", documentType: 3 }))
+        },
+        pcb_Layer: {
+          getAllLayers: vi.fn(async () => [
+            { id: 10, name: "Bottom Assembly Layer", type: "assembly" },
+            { id: 11, name: "Board Outline Layer", type: "boardoutline" }
+          ])
+        },
+        pcb_PrimitiveLine: {
+          getAll: vi.fn(async () => [
+            { primitiveId: "asm-1", layer: 10, startX: 0, startY: 0, endX: 999, endY: 0 },
+            { primitiveId: "out-1", layer: 11, startX: 0, startY: 0, endX: 50, endY: 0 },
+            { primitiveId: "out-2", layer: 11, startX: 50, startY: 0, endX: 50, endY: 30 },
+            { primitiveId: "out-3", layer: 11, startX: 50, startY: 30, endX: 0, endY: 30 },
+            { primitiveId: "out-4", layer: 11, startX: 0, startY: 30, endX: 0, endY: 0 }
+          ])
+        }
+      });
+
+      const summary = await getBoardOutlineSummary(api);
+      expect(summary.layer).toEqual({ id: 11, name: "Board Outline Layer" });
+      expect(summary.segmentCount).toBe(4);
+      expect(summary.bounds.width).toBe(50);
+      expect(summary.segments.some((s) => s.primitiveId === "asm-1")).toBe(false);
     });
   });
 
@@ -79,8 +142,8 @@ describe("PCB Board Outline Mutations & Inspection", () => {
 
     it("detects unclosed open path outlines", async () => {
       const lines = [
-        { primitiveId: "l1", layer: 10, startX: 0, startY: 0, endX: 100, endY: 0 },
-        { primitiveId: "l2", layer: 10, startX: 100, startY: 0, endX: 100, endY: 50 }
+        { primitiveId: "l1", layer: 11, startX: 0, startY: 0, endX: 100, endY: 0 },
+        { primitiveId: "l2", layer: 11, startX: 100, startY: 0, endX: 100, endY: 50 }
       ];
 
       const api = () => ({
@@ -118,6 +181,48 @@ describe("PCB Board Outline Mutations & Inspection", () => {
       expect(summary.segmentCount).toBe(0);
       expect(summary.bounds.width).toBe(0);
       expect(summary.bounds.height).toBe(0);
+    });
+
+    it("discovers and clears pcb_PrimitivePolyline board outlines on layer 11", async () => {
+      let polylines: any[] = [
+        {
+          getState_PrimitiveId: () => "poly-outline-1",
+          getState_Layer: () => 11,
+          getState_LineWidth: () => 10,
+          getState_Polygon: () => ({ getSource: () => [0, 0, "L", 1000, 0, 1000, 800, 0, 800, 0, 0] })
+        }
+      ];
+      const deletePolyMock = vi.fn(async (ids: string[]) => {
+        polylines = polylines.filter((p) => !ids.includes(p.getState_PrimitiveId()));
+      });
+
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            uuid: "pcb-doc-1",
+            documentType: 3
+          }))
+        },
+        pcb_Layer: {
+          getAllLayers: vi.fn(async () => [{ id: 11, name: "BoardOutline" }])
+        },
+        pcb_PrimitiveLine: { getAll: vi.fn(async () => []) },
+        pcb_PrimitivePolyline: {
+          getAll: vi.fn(async () => polylines),
+          delete: deletePolyMock
+        }
+      });
+
+      const summary = await getBoardOutlineSummary(api);
+      expect(summary.exists).toBe(true);
+      expect(summary.segmentCount).toBe(4);
+      expect(summary.isClosed).toBe(true);
+      expect(summary.bounds).toMatchObject({ minX: 0, minY: 0, maxX: 1000, maxY: 800, width: 1000, height: 800 });
+
+      const cleared = await executeBoardOutlineMutation(api, { action: "clear" });
+      expect(cleared.executed).toBe(true);
+      expect(deletePolyMock).toHaveBeenCalledWith(["poly-outline-1"]);
+      expect(polylines).toHaveLength(0);
     });
 
     it("rejects non-PCB active documents", async () => {
@@ -201,10 +306,10 @@ describe("PCB Board Outline Mutations & Inspection", () => {
 
     it("prepares clear action when outline exists", async () => {
       const existingLines = [
-        { primitiveId: "l1", layer: 10, startX: 0, startY: 0, endX: 50, endY: 0 },
-        { primitiveId: "l2", layer: 10, startX: 50, startY: 0, endX: 50, endY: 50 },
-        { primitiveId: "l3", layer: 10, startX: 50, startY: 50, endX: 0, endY: 50 },
-        { primitiveId: "l4", layer: 10, startX: 0, startY: 50, endX: 0, endY: 0 }
+        { primitiveId: "l1", layer: 11, startX: 0, startY: 0, endX: 50, endY: 0 },
+        { primitiveId: "l2", layer: 11, startX: 50, startY: 0, endX: 50, endY: 50 },
+        { primitiveId: "l3", layer: 11, startX: 50, startY: 50, endX: 0, endY: 50 },
+        { primitiveId: "l4", layer: 11, startX: 0, startY: 50, endX: 0, endY: 0 }
       ];
 
       const api = mockPcbApi(existingLines);
@@ -227,7 +332,7 @@ describe("PCB Board Outline Mutations & Inspection", () => {
     });
 
     it("prepares modify_segment for an existing segment", async () => {
-      const existingLines = [{ primitiveId: "l1", layer: 10, startX: 0, startY: 0, endX: 50, endY: 0 }];
+      const existingLines = [{ primitiveId: "l1", layer: 11, startX: 0, startY: 0, endX: 50, endY: 0 }];
 
       const api = mockPcbApi(existingLines);
       const prepared = (await prepareBoardOutlineMutation(api, {

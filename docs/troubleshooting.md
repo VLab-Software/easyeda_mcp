@@ -31,6 +31,15 @@ Before diving into specific errors, run these two checks:
 - Verify another stale MCP server process is not occupying a mismatched port, and that `EASYEDA_MCP_WS_HOST` / `EASYEDA_MCP_WS_PORT` were not changed on only one side.
 - Ensure local firewall or endpoint security software permits loopback (`127.0.0.1`) WebSocket connections.
 
+### Multiple MCP Clients Running at Once, or `port-in-use` in `easyeda_doctor`
+
+- **Symptom:** A second MCP client session starts while another is already active (for example Claude Desktop alongside Claude Code, or two Claude Code windows), or `easyeda_doctor` reports `connectionState: "port-in-use"`.
+- **Root cause:** Only one process can bind `127.0.0.1:8765`. Current versions of `@vlabsoftware/easyeda-pro-mcp` share the bridge automatically: the first instance owns the port and talks to the extension, while additional instances detect it via `GET /easyeda-mcp/info` and relay RPC calls through it. If the owner exits, a relaying instance takes over the port automatically. `connectionState: "port-in-use"` appears only when the port is held by an **older server version** that cannot relay (connecting to it would drop the real extension, so the new server refuses to connect) or by an unrelated program.
+- **Fix:**
+  1. Close the older MCP client session or upgrade it to the latest `@vlabsoftware/easyeda-pro-mcp`, or stop the unrelated process holding port `8765`.
+  2. Keep the current MCP client open — the waiting server retries every 5 seconds and takes over the port automatically once it is free.
+- **Verification:** Run [`easyeda_doctor`](./tools.md#easyeda_doctor) and confirm `extension.connected: true` and `connectionState: "connected"`.
+
 ### Old Extension Version Reported After Upgrade
 
 Rebuilding the repository does not automatically update an extension already imported into EasyEDA Pro:

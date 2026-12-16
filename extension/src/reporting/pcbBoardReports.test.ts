@@ -149,11 +149,11 @@ describe("pcbBoardReports", () => {
       },
       pcb_PrimitiveLine: {
         getAll: vi.fn(async () => [
-          // Board outline rectangle 0,0 to 100,100
-          { layer: 10, getState_Layer: () => 10, startX: 0, startY: 0, endX: 100, endY: 0 },
-          { layer: 10, getState_Layer: () => 10, startX: 100, startY: 0, endX: 100, endY: 100 },
-          { layer: 10, getState_Layer: () => 10, startX: 100, startY: 100, endX: 0, endY: 100 },
-          { layer: 10, getState_Layer: () => 10, startX: 0, startY: 100, endX: 0, endY: 0 }
+          // Board outline rectangle 0,0 to 100,100 (EasyEDA Pro EPCB_LayerId.BOARD_OUTLINE = 11)
+          { layer: 11, getState_Layer: () => 11, startX: 0, startY: 0, endX: 100, endY: 0 },
+          { layer: 11, getState_Layer: () => 11, startX: 100, startY: 0, endX: 100, endY: 100 },
+          { layer: 11, getState_Layer: () => 11, startX: 100, startY: 100, endX: 0, endY: 100 },
+          { layer: 11, getState_Layer: () => 11, startX: 0, startY: 100, endX: 0, endY: 0 }
         ])
       },
       ...overrides

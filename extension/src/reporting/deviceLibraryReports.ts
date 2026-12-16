@@ -154,6 +154,61 @@ function getProp(obj: any, getterName: string, propNames: string[]): any {
   return undefined;
 }
 
+function extractLabel(raw: unknown): string {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw === "string") return raw.trim();
+  if (typeof raw === "number" || typeof raw === "boolean") return String(raw);
+  if (typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    const candidate = rec.name ?? rec.title ?? rec.packageName ?? rec.footprintName ?? rec.displayName;
+    if (typeof candidate === "string") return candidate.trim();
+  }
+  return "";
+}
+
+function extractRef(raw: unknown): { uuid?: string; libraryUuid?: string; name?: string } {
+  if (!raw || typeof raw !== "object") {
+    return typeof raw === "string" && raw.trim() ? { name: raw.trim() } : {};
+  }
+  const rec = raw as Record<string, unknown>;
+  return {
+    uuid: typeof rec.uuid === "string" && rec.uuid.trim() ? rec.uuid.trim() : undefined,
+    libraryUuid: typeof rec.libraryUuid === "string" && rec.libraryUuid.trim() ? rec.libraryUuid.trim() : undefined,
+    name: extractLabel(rec) || undefined
+  };
+}
+
+function isNonPartSchematicSymbol(comp: unknown): boolean {
+  if (!comp || typeof comp !== "object") return false;
+  const rawType = String(getProp(comp, "getState_ComponentType", ["componentType"]) ?? "")
+    .toLowerCase()
+    .trim();
+  if (!rawType) return false;
+  return rawType !== "part" && rawType !== "component";
+}
+
+function normalizeSymbolPin(p: any): SymbolPinInfo {
+  return {
+    number: String(getProp(p, "getState_PinNumber", ["number", "pinNumber", "name"]) ?? ""),
+    name: String(getProp(p, "getState_PinName", ["name", "pinName", "label"]) ?? ""),
+    electricalType: String(getProp(p, "getState_PinType", ["type", "electricalType", "pinType"]) ?? "passive")
+  };
+}
+
+function normalizeFootprintPad(pad: any): FootprintPadInfo {
+  return {
+    number: String(getProp(pad, "getState_PadNumber", ["padNumber", "number", "name"]) ?? ""),
+    shape: String(getProp(pad, "getState_Shape", ["shape", "padShape"]) ?? "RECTANGLE"),
+    width: numeric(getProp(pad, "getState_Width", ["width", "w"])),
+    height: numeric(getProp(pad, "getState_Height", ["height", "h"])),
+    holeDiameter: numeric(getProp(pad, "getState_HoleDiameter", ["holeDiameter", "drill"])),
+    x: numeric(getProp(pad, "getState_X", ["x", "centerX"])),
+    y: numeric(getProp(pad, "getState_Y", ["y", "centerY"])),
+    layer: getProp(pad, "getState_Layer", ["layer"]) ?? 1,
+    padType: numeric(getProp(pad, "getState_HoleDiameter", ["holeDiameter", "drill"])) ? "TH" : "SMD"
+  };
+}
+
 /**
  * Normalizes pin names for comparison (strips non-alphanumeric, uppercase, checks aliases)
  */
@@ -190,27 +245,36 @@ export async function resolveDeviceOrComponent(
 
   // 1. Try finding in active schematic components by designator
   if (eda.sch_PrimitiveComponent?.getAll) {
-    const schComps = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAll()));
+    const schComps = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAll(undefined, true)));
     const found = schComps.find((c: any) => {
+      if (isNonPartSchematicSymbol(c)) return false;
       const des = String(getProp(c, "getState_Designator", ["designator", "name", "prefix"]) ?? "").toUpperCase();
       return des === q.toUpperCase();
     });
 
     if (found) {
       const designator = String(getProp(found, "getState_Designator", ["designator", "name", "prefix"]) ?? "");
-      const title = String(getProp(found, "getState_Title", ["title", "value", "comment"]) ?? designator);
-      const footprint = String(getProp(found, "getState_Footprint", ["footprint", "package"]) ?? "");
-      const uuid = String(getProp(found, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ?? "");
-      const lcsc = String(getProp(found, "getState_LcscCode", ["lcscCode", "code", "partNumber"]) ?? "");
-      const mfr = String(getProp(found, "getState_Manufacturer", ["manufacturer", "mfr"]) ?? "");
+      const compRef = extractRef(getProp(found, "getState_Component", ["component"]));
+      const symbolRef = extractRef(getProp(found, "getState_Symbol", ["symbol"]));
+      const footprintRef = extractRef(getProp(found, "getState_Footprint", ["footprint", "package"]));
 
-      // Extract symbol pins
-      const rawPins = toArray(getProp(found, "getState_Pins", ["pins", "pinList"]) ?? []);
-      const pins: SymbolPinInfo[] = rawPins.map((p: any) => ({
-        number: String(getProp(p, "getState_PinNumber", ["number", "pinNumber", "name"]) ?? ""),
-        name: String(getProp(p, "getState_PinName", ["name", "pinName", "label"]) ?? ""),
-        electricalType: String(getProp(p, "getState_PinType", ["type", "electricalType"]) ?? "passive")
-      }));
+      const rawTitle = extractLabel(getProp(found, "getState_Title", ["title", "value", "comment"]));
+      const title =
+        (rawTitle && !rawTitle.startsWith("={") ? rawTitle : "") || compRef.name || symbolRef.name || designator;
+      const footprint = footprintRef.name ?? "";
+      const uuid = String(getProp(found, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ?? "");
+      const lcsc = extractLabel(getProp(found, "getState_LcscCode", ["lcscCode", "code", "supplierId"]));
+      const mfr = extractLabel(getProp(found, "getState_Manufacturer", ["manufacturer", "mfr"]));
+      const mfrPartNumber = extractLabel(
+        getProp(found, "getState_ManufacturerId", ["manufacturerId", "mfrPartNumber", "partNumber"])
+      );
+
+      // Extract symbol pins (inline first, then native getAllPinsByPrimitiveId)
+      let rawPins = toArray(getProp(found, "getState_Pins", ["pins", "pinList"]) ?? []);
+      if (rawPins.length === 0 && uuid && eda.sch_PrimitiveComponent?.getAllPinsByPrimitiveId) {
+        rawPins = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(uuid)));
+      }
+      const pins: SymbolPinInfo[] = rawPins.map(normalizeSymbolPin);
 
       // Cross-reference with PCB footprint pads if available
       let pads: FootprintPadInfo[] = [];
@@ -222,18 +286,30 @@ export async function resolveDeviceOrComponent(
             q.toUpperCase()
         );
         if (pcbComp) {
-          const rawPads = toArray(getProp(pcbComp, "getState_Pads", ["pads", "padList"]) ?? []);
-          pads = rawPads.map((pad: any) => ({
-            number: String(getProp(pad, "getState_PadNumber", ["padNumber", "number", "name"]) ?? ""),
-            shape: String(getProp(pad, "getState_Shape", ["shape", "padShape"]) ?? "RECTANGLE"),
-            width: numeric(getProp(pad, "getState_Width", ["width", "w"])),
-            height: numeric(getProp(pad, "getState_Height", ["height", "h"])),
-            holeDiameter: numeric(getProp(pad, "getState_HoleDiameter", ["holeDiameter", "drill"])),
-            x: numeric(getProp(pad, "getState_X", ["x", "centerX"])),
-            y: numeric(getProp(pad, "getState_Y", ["y", "centerY"])),
-            layer: getProp(pad, "getState_Layer", ["layer"]) ?? 1,
-            padType: numeric(getProp(pad, "getState_HoleDiameter", ["holeDiameter", "drill"])) ? "TH" : "SMD"
-          }));
+          let rawPads = toArray(getProp(pcbComp, "getState_Pads", ["pads", "padList"]) ?? []);
+          if (rawPads.length === 0 && typeof (pcbComp as any).getAllPins === "function") {
+            rawPads = toArray(await optionalCall(() => (pcbComp as any).getAllPins()));
+          }
+          const pcbId = String(getProp(pcbComp, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ?? "");
+          if (rawPads.length === 0 && pcbId && eda.pcb_PrimitiveComponent?.getAllPinsByPrimitiveId) {
+            rawPads = toArray(await optionalCall(() => eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(pcbId)));
+          }
+          pads = rawPads.map(normalizeFootprintPad);
+        }
+      }
+
+      // Fallback: inspect footprint in library when PCB pads are unavailable
+      if (pads.length === 0 && footprintRef.uuid && (eda.lib_Footprint?.get || eda.lib_Footprint?.getFootprint)) {
+        const getFp = eda.lib_Footprint.get ?? eda.lib_Footprint.getFootprint;
+        const fpObj = await optionalCall(() =>
+          footprintRef.libraryUuid ? getFp(footprintRef.uuid, footprintRef.libraryUuid) : getFp(footprintRef.uuid)
+        );
+        if (fpObj && typeof fpObj === "object") {
+          const fpRec = fpObj as Record<string, any>;
+          const rawPads = toArray(fpRec.pads ?? fpRec.padList ?? fpRec.primitives?.pads ?? []);
+          if (rawPads.length > 0) {
+            pads = rawPads.map(normalizeFootprintPad);
+          }
         }
       }
 
@@ -241,10 +317,13 @@ export async function resolveDeviceOrComponent(
         device: {
           uuid,
           name: title,
-          package: footprint,
+          package: footprint || undefined,
           lcscCode: lcsc || undefined,
-          manufacturer: mfr || undefined
-        },
+          manufacturer: mfr || undefined,
+          mfrPartNumber: mfrPartNumber || undefined,
+          ...(symbolRef.uuid ? { symbolUuid: symbolRef.uuid } : {}),
+          ...(footprintRef.uuid ? { footprintUuid: footprintRef.uuid } : {})
+        } as DeviceInfo,
         pins,
         pads,
         raw: found
@@ -281,7 +360,7 @@ export async function resolveDeviceOrComponent(
           manufacturer: dev.manufacturer ?? dev.mfr,
           mfrPartNumber: dev.mfrPartNumber ?? dev.partNumber,
           datasheetUrl: dev.datasheet ?? dev.datasheetUrl,
-          package: dev.package ?? dev.footprintName,
+          package: extractLabel(dev.package ?? dev.footprintName ?? dev.footprint) || undefined,
           isJlcBasic: Boolean(dev.isJlcBasic ?? dev.basicPart),
           inStock: Boolean(dev.inStock ?? dev.stock)
         },
@@ -314,7 +393,7 @@ export async function resolveDeviceOrComponent(
           description: dev.description ?? dev.comment,
           lcscCode: dev.lcscCode ?? dev.code ?? dev.orderCode,
           manufacturer: dev.manufacturer ?? dev.mfr,
-          package: dev.package ?? dev.footprint ?? dev.packageName,
+          package: extractLabel(dev.package ?? dev.footprint ?? dev.packageName) || undefined,
           isJlcBasic: Boolean(dev.isJlcBasic ?? dev.basicPart),
           inStock: Boolean(dev.inStock ?? dev.stock)
         },
@@ -640,10 +719,11 @@ export async function verifyPinPadMapping(
   if (params.designator) {
     componentsToCheck.push(params.designator);
   } else {
-    // Gather all components from active schematic or PCB
+    // Gather all electrical components from active schematic or PCB (skip netflag/netport/sheet)
     if (eda.sch_PrimitiveComponent?.getAll) {
-      const schComps = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAll()));
+      const schComps = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAll(undefined, true)));
       for (const c of schComps) {
+        if (isNonPartSchematicSymbol(c)) continue;
         const des = getProp(c, "getState_Designator", ["designator", "name", "prefix"]);
         if (des) componentsToCheck.push(String(des));
       }

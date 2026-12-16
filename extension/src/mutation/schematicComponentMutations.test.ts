@@ -297,5 +297,57 @@ describe("Schematic Component Mutations", () => {
       });
       expect(components).toHaveLength(0);
     });
+
+    it("rejects component update and move during prepare for componentType 'netport' (#56)", async () => {
+      const modifySpy = vi.fn();
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            uuid: "sch-doc-32",
+            documentType: 1
+          }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            {
+              primitiveId: "e56-netport-1",
+              primitiveType: "Component",
+              componentType: "netport",
+              net: "ETH_SCSN",
+              name: "ETH_SCSN",
+              x: 100,
+              y: 200,
+              component: { name: "Netport-BI" },
+              symbol: { name: "Netport-BI" }
+            }
+          ]),
+          modify: modifySpy
+        }
+      });
+
+      await expect(
+        prepareSchematicComponentMutation(api, {
+          action: "update",
+          component: "e56-netport-1",
+          properties: { net: "ETH_SCS_N", name: "ETH_SCS_N" }
+        })
+      ).rejects.toMatchObject({
+        code: "unsupported_component_subtype",
+        message: expect.stringContaining("easyeda_prepare_schematic_port")
+      });
+
+      await expect(
+        prepareSchematicComponentMutation(api, {
+          action: "move",
+          component: "e56-netport-1",
+          x: 200,
+          y: 300
+        })
+      ).rejects.toMatchObject({
+        code: "unsupported_component_subtype"
+      });
+
+      expect(modifySpy).not.toHaveBeenCalled();
+    });
   });
 });

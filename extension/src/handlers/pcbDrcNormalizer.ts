@@ -108,6 +108,49 @@ export function classifyDrcRule(rawRule: string | undefined, message: string): {
   };
 }
 
+function formatDrcObjectLabel(obj: unknown, fallbackLabel?: string): string | undefined {
+  if (!isRecord(obj)) return stringOrUndefined(obj) ?? fallbackLabel;
+  const typeName = pickString(obj, ["typeName", "type", "name"]);
+  const suffix = pickString(obj, ["suffix", "label", "designator"]);
+  if (typeName && suffix) return `${typeName} ${suffix}`;
+  return suffix ?? typeName ?? fallbackLabel;
+}
+
+/**
+ * Formats EasyEDA Pro's structured verbose DRC `explanation` (`{ str, param }`)
+ * into a human-readable violation message instead of dumping raw JSON.
+ */
+export function formatEasyEdaDrcMessage(rec: Record<string, unknown>): string | undefined {
+  const explanation = rec.explanation;
+  if (isRecord(explanation)) {
+    const template = stringOrUndefined(explanation.str ?? explanation.template ?? explanation.text);
+    const param = isRecord(explanation.param) ? explanation.param : {};
+    if (template) {
+      const obj1Label = formatDrcObjectLabel(rec.obj1, stringOrUndefined(param.obj1));
+      const obj2Label = formatDrcObjectLabel(rec.obj2, stringOrUndefined(param.obj2));
+      const rendered = template.replace(/\{(\w+)\}/g, (full, key: string) => {
+        if (key === "obj1" && obj1Label) return obj1Label;
+        if (key === "obj2" && obj2Label) return obj2Label;
+        const val = param[key];
+        return val !== undefined && val !== null ? String(val) : full;
+      });
+      const prefix = pickString(rec, ["errorType", "ruleTypeName"]);
+      return prefix && !rendered.toLowerCase().includes(prefix.toLowerCase()) ? `${prefix}: ${rendered}` : rendered;
+    }
+  }
+
+  const errorType = pickString(rec, ["errorType", "ruleTypeName"]);
+  const errorObjType = pickString(rec, ["errorObjType"]);
+  if (errorType || errorObjType) {
+    const obj1Label = formatDrcObjectLabel(rec.obj1);
+    const obj2Label = formatDrcObjectLabel(rec.obj2);
+    const objsPart = obj1Label && obj2Label ? ` (${obj1Label} vs ${obj2Label})` : obj1Label ? ` (${obj1Label})` : "";
+    return `${[errorType, errorObjType].filter(Boolean).join(" - ")}${objsPart}`;
+  }
+
+  return undefined;
+}
+
 /**
  * Extracts coordinates from record fields or embeds inside the message string.
  */
@@ -115,8 +158,15 @@ export function extractViolationCoordinates(
   rec: Record<string, unknown>,
   message: string
 ): { x?: number; y?: number; x2?: number; y2?: number } | undefined {
-  const directX = numeric(rec.x ?? rec.coordX ?? rec.x1);
-  const directY = numeric(rec.y ?? rec.coordY ?? rec.y1);
+  const posObj = isRecord(rec.pos)
+    ? rec.pos
+    : isRecord(rec.position)
+      ? rec.position
+      : isRecord(rec.errData) && isRecord(rec.errData.position)
+        ? rec.errData.position
+        : undefined;
+  const directX = numeric(rec.x ?? rec.coordX ?? rec.x1 ?? posObj?.x);
+  const directY = numeric(rec.y ?? rec.coordY ?? rec.y1 ?? posObj?.y);
   const directX2 = numeric(rec.x2);
   const directY2 = numeric(rec.y2);
 
@@ -159,6 +209,23 @@ export function extractViolationNets(rec: Record<string, unknown>, message: stri
     if (s) nets.add(s);
   }
 
+  // Extract nets from EasyEDA Pro obj1/obj2 suffix: "(GND): AE1_2"
+  const errData = isRecord(rec.errData) ? rec.errData : undefined;
+  const suffixes = [
+    isRecord(rec.obj1) ? stringOrUndefined(rec.obj1.suffix) : undefined,
+    isRecord(rec.obj2) ? stringOrUndefined(rec.obj2.suffix) : undefined,
+    errData ? stringOrUndefined(errData.obj1Suffix) : undefined,
+    errData ? stringOrUndefined(errData.obj2Suffix) : undefined
+  ];
+  for (const suffix of suffixes) {
+    if (!suffix) continue;
+    const netMatch = suffix.match(/^\(([^()]+)\)/);
+    const candidate = netMatch?.[1]?.trim();
+    if (candidate && !/^no\s*net$/i.test(candidate)) {
+      nets.add(candidate);
+    }
+  }
+
   // Regex extract: "Net <name>" or "Net: <name>" or "(Net <name>)"
   const regex = /(?:Net|net)[:\s]+([A-Za-z0-9_+\-/$]+)/g;
   let match: RegExpExecArray | null;
@@ -177,7 +244,7 @@ export function extractViolationNets(rec: Record<string, unknown>, message: stri
 export function extractViolationPrimitiveIds(rec: Record<string, unknown>, message: string): string[] {
   const ids = new Set<string>();
 
-  const rawIds = rec.primitiveIds ?? rec.primitiveId ?? rec.items ?? rec.objects ?? rec.ids;
+  const rawIds = rec.primitiveIds ?? rec.primitiveId ?? rec.objs ?? rec.items ?? rec.objects ?? rec.ids;
   if (Array.isArray(rawIds)) {
     for (const item of rawIds) {
       const s = stringOrUndefined(item);
@@ -186,6 +253,14 @@ export function extractViolationPrimitiveIds(rec: Record<string, unknown>, messa
   } else {
     const s = stringOrUndefined(rawIds);
     if (s) ids.add(s);
+  }
+
+  const errData = isRecord(rec.errData) ? rec.errData : undefined;
+  if (errData) {
+    for (const candidate of [errData.obj1, errData.obj2]) {
+      const s = stringOrUndefined(candidate);
+      if (s) ids.add(s);
+    }
   }
 
   // Regex extract bracketed primitive IDs: "[track-123]" or "[pad-456]"
@@ -202,8 +277,19 @@ export function extractViolationPrimitiveIds(rec: Record<string, unknown>, messa
  * Extracts structured evidence (actual value vs required/expected value).
  */
 export function extractViolationEvidence(rec: Record<string, unknown>, message: string): DrcEvidence | undefined {
-  let actual = rec.actual ?? rec.current ?? rec.real ?? rec.distance ?? rec.width ?? rec.value;
-  let expected = rec.expected ?? rec.required ?? rec.min ?? rec.limit ?? rec.ruleValue;
+  const explParam = isRecord(rec.explanation) && isRecord(rec.explanation.param) ? rec.explanation.param : undefined;
+  const errData = isRecord(rec.errData) ? rec.errData : undefined;
+  let actual =
+    rec.actual ??
+    rec.current ??
+    rec.real ??
+    rec.distance ??
+    rec.width ??
+    rec.value ??
+    explParam?.minDistance ??
+    errData?.minDistance;
+  let expected =
+    rec.expected ?? rec.required ?? rec.min ?? rec.limit ?? rec.ruleValue ?? explParam?.shouldBe ?? errData?.clearance;
 
   if (actual === undefined || expected === undefined) {
     // Attempt regex parsing from message:
@@ -235,6 +321,87 @@ export function extractViolationEvidence(rec: Record<string, unknown>, message: 
   return evidence;
 }
 
+const NESTED_DRC_LIST_KEYS = ["list", "children", "items", "errors", "violations", "details", "records"] as const;
+
+/**
+ * Flattens grouped/tree DRC violation arrays returned by EasyEDA Pro's
+ * `eda.pcb_Drc.check(strict, false, true)` (`includeVerboseError = true`).
+ */
+export function flattenVerboseDrcViolations(
+  items: unknown[],
+  inheritedRule?: string,
+  inheritedSeverity?: "error" | "warning"
+): unknown[] {
+  const flattened: unknown[] = [];
+
+  for (const item of items) {
+    if (Array.isArray(item)) {
+      flattened.push(...flattenVerboseDrcViolations(item, inheritedRule, inheritedSeverity));
+      continue;
+    }
+
+    if (isRecord(item)) {
+      const rec = item as Record<string, unknown>;
+      const localRule = pickString(rec, [
+        "errorType",
+        "rule",
+        "ruleCode",
+        "ruleType",
+        "category",
+        "title",
+        "name",
+        "errorObjType"
+      ]);
+      const groupRule =
+        localRule &&
+        inheritedRule &&
+        localRule !== inheritedRule &&
+        classifyDrcRule(localRule, "").category === "General"
+          ? `${inheritedRule}: ${localRule}`
+          : (localRule ?? inheritedRule);
+      const rawSev = String(rec.severity ?? rec.level ?? "").toLowerCase();
+      const groupSeverity: "error" | "warning" | undefined = rawSev.includes("warn")
+        ? "warning"
+        : rawSev.includes("err")
+          ? "error"
+          : inheritedSeverity;
+
+      const nestedKey = NESTED_DRC_LIST_KEYS.find((k) => Array.isArray(rec[k]));
+      if (nestedKey) {
+        const nestedList = rec[nestedKey] as unknown[];
+        if (nestedList.length > 0) {
+          flattened.push(...flattenVerboseDrcViolations(nestedList, groupRule, groupSeverity));
+        }
+        continue;
+      }
+
+      const enriched: Record<string, unknown> = { ...rec };
+      if (!enriched.rule && !enriched.ruleCode && !enriched.code && groupRule) {
+        enriched.rule = groupRule;
+      }
+      if (!enriched.severity && !enriched.level && groupSeverity) {
+        enriched.severity = groupSeverity;
+      }
+      flattened.push(enriched);
+      continue;
+    }
+
+    if (typeof item === "string" && item.trim()) {
+      if (inheritedRule || inheritedSeverity) {
+        flattened.push({
+          ...(inheritedRule ? { rule: inheritedRule } : {}),
+          ...(inheritedSeverity ? { severity: inheritedSeverity } : {}),
+          message: item
+        });
+      } else {
+        flattened.push(item);
+      }
+    }
+  }
+
+  return flattened;
+}
+
 /**
  * Normalizes a single raw violation record into a standard NormalizedDrcViolation.
  */
@@ -262,9 +429,31 @@ export function normalizeDrcViolation(raw: unknown, index: number): NormalizedDr
   }
 
   const rec = isRecord(raw) ? (raw as Record<string, unknown>) : {};
-  const rawRule = pickString(rec, ["rule", "ruleCode", "code", "type", "ruleType", "name"]);
+  const rawRule = pickString(rec, [
+    "rule",
+    "ruleCode",
+    "code",
+    "errorType",
+    "type",
+    "ruleType",
+    "name",
+    "errorObjType"
+  ]);
   const message =
-    pickString(rec, ["message", "desc", "description", "text", "detail", "error"]) ?? JSON.stringify(sanitize(rec));
+    pickString(rec, [
+      "message",
+      "explanation",
+      "errDesc",
+      "errorMsg",
+      "msg",
+      "desc",
+      "description",
+      "text",
+      "detail",
+      "error"
+    ]) ??
+    formatEasyEdaDrcMessage(rec) ??
+    JSON.stringify(sanitize(rec));
 
   const { rule, category } = classifyDrcRule(rawRule, message);
 

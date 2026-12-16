@@ -170,6 +170,13 @@ describe("Extension PCB Handlers - Pads and Components", () => {
         isThroughHole: true,
         holeDiameter: 40
       });
+
+      // Official EPCB_LayerId.MULTI is 12 (layer 11 is BOARD_OUTLINE)
+      const multiLayerPad = normalizePcbPad({ primitiveId: "pad-multi-12", layer: 12 });
+      expect(multiLayerPad).toMatchObject({ side: "multi", isThroughHole: true });
+
+      const outlineLayerItem = normalizePcbPad({ primitiveId: "pad-layer-11", layer: 11, holeDiameter: 0 });
+      expect(outlineLayerItem.isThroughHole).toBe(false);
     });
   });
 
@@ -392,6 +399,84 @@ describe("Extension PCB Handlers - Pads and Components", () => {
       expect(result.violations[0].message).toContain("Native PCB DRC check failed");
     });
 
+    it("passes includeVerboseError=true to pcb_Drc.check and flattens grouped violation categories (#65)", async () => {
+      const mockApi = makeMockApi();
+      const checkSpy = vi.fn(async (_strict: boolean, _ui: boolean, includeVerbose: boolean) => {
+        if (!includeVerbose) return false;
+        return [
+          {
+            errorType: "Clearance",
+            list: [
+              { explanation: "Track to pad clearance 3.2mil < 5mil at (120, 240)", net: "GND" },
+              { explanation: "Pad to pad clearance 4.0mil < 5mil at (150, 260)", net: "VCC" }
+            ]
+          },
+          {
+            name: "TrackWidth",
+            children: ["Track width 2mil is below minimum 4mil on TopLayer"]
+          }
+        ];
+      });
+      mockApi.pcb_Drc.check = checkSpy;
+
+      const handlers = createPcbHandlers(() => mockApi);
+      const result = (await handlers.runDrc({ strict: true })) as any;
+
+      expect(checkSpy).toHaveBeenCalledWith(true, false, true);
+      expect(result.passed).toBe(false);
+      expect(result.violationsCount).toBe(3);
+      expect(result.violations[0].category).toBe("Clearance");
+      expect(result.violations[0].message).toContain("Track to pad clearance");
+      expect(result.violations[2].category).toBe("Geometry");
+      expect(result.violations[2].rule).toBe("TrackWidth");
+    });
+
+    it("falls back to getDrcErrors records when pcb_Drc.check still returns boolean false (#65)", async () => {
+      const mockApi = makeMockApi();
+      mockApi.pcb_Drc.check = vi.fn(async () => false);
+      mockApi.pcb_Drc.getDrcErrors = vi.fn(async () => [
+        { rule: "ShortCircuit", message: "Short between GND and +3V3" }
+      ]);
+
+      const handlers = createPcbHandlers(() => mockApi);
+      const result = (await handlers.runDrc({})) as any;
+
+      expect(result.passed).toBe(false);
+      expect(result.violationsCount).toBe(1);
+      expect(result.violations[0].rule).toBe("ShortCircuit");
+      expect(result.violations[0].message).toContain("Short between GND and +3V3");
+    });
+
+    it("falls back to getErrors and getLastResult when check() returns boolean false (#65)", async () => {
+      const apiWithGetErrors = makeMockApi() as any;
+      apiWithGetErrors.pcb_Drc = {
+        check: vi.fn(async () => false),
+        getErrors: vi.fn(async () => [
+          { errorType: "UnroutedNet", list: [{ msg: "Net SPI_CLK has 1 unrouted airwire" }] }
+        ])
+      };
+
+      const res1 = (await createPcbHandlers(() => apiWithGetErrors).runDrc({})) as any;
+      expect(res1.passed).toBe(false);
+      expect(res1.violationsCount).toBe(1);
+      expect(res1.violations[0].rule).toBe("UnroutedNet");
+      expect(res1.violations[0].message).toContain("SPI_CLK");
+
+      const apiWithLastResult = makeMockApi() as any;
+      apiWithLastResult.pcb_Drc = {
+        check: vi.fn(async () => false),
+        getLastResult: vi.fn(async () => ({
+          errors: [{ rule: "KeepoutViolation", explanation: "Track enters keepout region" }]
+        }))
+      };
+
+      const res2 = (await createPcbHandlers(() => apiWithLastResult).runDrc({})) as any;
+      expect(res2.passed).toBe(false);
+      expect(res2.violationsCount).toBe(1);
+      expect(res2.violations[0].category).toBe("Keepout");
+      expect(res2.violations[0].message).toContain("keepout");
+    });
+
     it("filters violations by severity and rule code", async () => {
       const mockApi = makeMockApi();
       mockApi.pcb_Drc.check = vi.fn(async () => [
@@ -443,6 +528,39 @@ describe("Extension PCB Handlers - Pads and Components", () => {
       expect(result.editorComparison.editorErrorCount).toBe(1);
       expect(result.editorComparison.checkErrorCount).toBe(2);
       expect(result.editorComparison.note).toContain("Discrepancy");
+    });
+
+    it("does not miscount warnings in rawObj.violations as errors and flattens grouped editor errors", async () => {
+      const mockApi = makeMockApi();
+      mockApi.pcb_Drc.check = vi.fn(async () => ({
+        violations: [{ rule: "SilkClearance", severity: "warning", message: "Silkscreen over pad" }]
+      }));
+      mockApi.pcb_Drc.getDrcErrors = vi.fn(async () => []);
+
+      const handlers = createPcbHandlers(() => mockApi);
+      const result = (await handlers.runDrc({})) as any;
+
+      expect(result.warningsCount).toBe(1);
+      expect(result.errorsCount).toBe(0);
+      expect(result.passed).toBe(true);
+
+      // Grouped editor errors are flattened when comparing error counts
+      mockApi.pcb_Drc.check = vi.fn(async () => [
+        {
+          errorType: "Clearance",
+          list: [{ explanation: "Gap 1" }, { explanation: "Gap 2" }]
+        }
+      ]);
+      mockApi.pcb_Drc.getDrcErrors = vi.fn(async () => [
+        {
+          errorType: "Clearance",
+          list: [{ explanation: "Gap 1" }, { explanation: "Gap 2" }]
+        }
+      ]);
+      const groupedRes = (await handlers.runDrc({})) as any;
+      expect(groupedRes.errorsCount).toBe(2);
+      expect(groupedRes.editorComparison.editorErrorCount).toBe(2);
+      expect(groupedRes.editorComparison.matched).toBe(true);
     });
 
     it("rejects when active document is not a PCB document", async () => {

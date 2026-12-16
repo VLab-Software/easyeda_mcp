@@ -1,4 +1,4 @@
-import { inferDocumentType, sanitize, timestamp, toArray } from "../helpers.js";
+import { apiError, inferDocumentType, sanitize, timestamp, toArray } from "../helpers.js";
 import type { EasyEdaApi } from "../types.js";
 
 export type ExportImageFormat = "png" | "svg" | "jpg";
@@ -103,8 +103,8 @@ export function validateExportDestination(
     if (!trimmedPath) {
       return { valid: false, resolvedFileName: trimmed, error: "destinationPath cannot be whitespace only." };
     }
-    // Prevent malicious path traversal patterns
-    if (trimmedPath.includes("..") && (trimmedPath.includes("../..") || trimmedPath.startsWith(".."))) {
+    // Prevent malicious path traversal patterns across POSIX ('/') and Windows ('\') paths
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(trimmedPath)) {
       return {
         valid: false,
         resolvedFileName: trimmed,
@@ -371,8 +371,8 @@ export async function exportImage(
   const fileName = baseName.endsWith(`.${format}`) ? baseName : `${baseName}.${format}`;
   const scope = params.scope ?? "auto";
 
-  // Determine active document context
-  const docInfo = eda.dmt_SelectControl?.getCurrentDocumentInfo?.() ?? {};
+  // Determine active document context (await async EasyEDA Pro DMT API)
+  const docInfo = (await eda.dmt_SelectControl?.getCurrentDocumentInfo?.()) ?? {};
   const docType = inferDocumentType(docInfo);
   const targetScope = scope === "auto" ? (docType === "pcb" ? "pcb" : "schematic") : scope;
 
@@ -392,10 +392,12 @@ export async function exportImage(
       rawResult = await eda.sch_Document.exportSvg(exportOptions);
     } else if (format === "png" && eda.sch_Document?.exportPng) {
       rawResult = await eda.sch_Document.exportPng(exportOptions);
+    } else if (format !== "svg" && eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
+      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     } else if (eda.sch_ManufactureData?.getExportDocumentFile) {
       rawResult = await eda.sch_ManufactureData.getExportDocumentFile(baseName, format);
     } else if (eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
-      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage(exportOptions);
+      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     }
   } else {
     // PCB scope
@@ -403,22 +405,20 @@ export async function exportImage(
       rawResult = await eda.pcb_Document.exportSvg(exportOptions);
     } else if (format === "png" && eda.pcb_Document?.exportPng) {
       rawResult = await eda.pcb_Document.exportPng(exportOptions);
+    } else if (format !== "svg" && eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
+      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     } else if (eda.pcb_ManufactureData?.getExportDocumentFile) {
       rawResult = await eda.pcb_ManufactureData.getExportDocumentFile(baseName, format);
     } else if (eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
-      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage(exportOptions);
+      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     }
   }
 
-  // Fallback synthetic content if in test/mock environment without graphical rendering pipeline
   if (!rawResult) {
-    if (format === "svg") {
-      rawResult = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"><rect width="100%" height="100%" fill="#ffffff"/><text x="40" y="50" font-family="sans-serif" font-size="20">EasyEDA Pro ${targetScope.toUpperCase()} Export</text><circle cx="200" cy="200" r="40" fill="#0052cc"/><rect x="300" y="150" width="120" height="100" fill="#28a745"/></svg>`;
-    } else {
-      // 1x1 transparent PNG data URL header
-      rawResult =
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-    }
+    throw apiError(
+      "capability_unavailable",
+      `Image export (${format}) is unavailable in the connected EasyEDA Pro SDK version. Refusing to write a synthetic stub image.`
+    );
   }
 
   const normalizedFile = normalizeOutputToFile(rawResult, fileName, mimeType);
@@ -493,15 +493,11 @@ export async function export3dModel(
     rawResult = await eda.pcb_3d.export(baseName, format, exportOptions);
   }
 
-  // Fallback mock CAD data structure if running in tests
   if (!rawResult) {
-    if (format === "step") {
-      rawResult = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('EasyEDA Pro PCB 3D STEP Model'),'2;1');\nFILE_NAME('${fileName}','${new Date().toISOString()}',('Author'),('EasyEDA MCP'),'EasyEDA CAD Processor','EasyEDA Pro','');\nFILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));\nENDSEC;\nDATA;\n#1=APPLICATION_CONTEXT('core data for automotive mechanical design processes');\n#2=APPLICATION_PROTOCOL_DEFINITION('international standard','config_control_design',1994,#1);\nENDSEC;\nEND-ISO-10303-21;\n`;
-    } else if (format === "obj") {
-      rawResult = `# EasyEDA Pro 3D OBJ Export\nv 0.0 0.0 0.0\nv 100.0 0.0 0.0\nv 100.0 80.0 0.0\nv 0.0 80.0 0.0\nf 1 2 3 4\n`;
-    } else {
-      rawResult = `solid ${baseName}\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid ${baseName}\n`;
-    }
+    throw apiError(
+      "capability_unavailable",
+      `3D model export (${format}) is unavailable in the connected EasyEDA Pro SDK version. Refusing to write a synthetic stub model.`
+    );
   }
 
   const normalizedFile = normalizeOutputToFile(rawResult, fileName, mimeType);
@@ -536,23 +532,65 @@ export async function exportProjectArchive(
   const baseName = params.fileName?.trim() || `easyeda-project-${timestamp()}`;
   const fileName = baseName.endsWith(`.${format}`) ? baseName : `${baseName}.${format}`;
 
-  const projInfo = eda.dmt_Project?.getCurrentProjectInfo?.() ?? {};
-  const projectName = projInfo.title ?? projInfo.name ?? "EasyEDA_Project";
-  const projectId = projInfo.uuid ?? projInfo.id ?? "proj-1";
-
-  // Gather documents manifest
-  const docList: Array<Record<string, unknown>> = [];
+  let projInfo: Record<string, any> = {};
   try {
-    const rawDocs = eda.dmt_Project?.getProjectData?.() ?? eda.dmt_Document?.getAllDocument?.();
-    const list = toArray(rawDocs);
-    for (const item of list) {
+    const resolved = await eda.dmt_Project?.getCurrentProjectInfo?.();
+    if (resolved && typeof resolved === "object") {
+      projInfo = resolved as Record<string, any>;
+    }
+  } catch {
+    // Continue with document fallback
+  }
+
+  let docInfo: Record<string, any> = {};
+  try {
+    const resolvedDoc = await eda.dmt_SelectControl?.getCurrentDocumentInfo?.();
+    if (resolvedDoc && typeof resolvedDoc === "object") {
+      docInfo = resolvedDoc as Record<string, any>;
+    }
+  } catch {
+    // ignore
+  }
+
+  const projectName = String(
+    projInfo.friendlyName ?? projInfo.title ?? projInfo.name ?? docInfo.projectName ?? "EasyEDA_Project"
+  );
+  const resolvedProjectId = projInfo.uuid ?? projInfo.id ?? docInfo.parentProjectUuid ?? docInfo.projectUuid;
+  const projectId = resolvedProjectId ? String(resolvedProjectId) : undefined;
+
+  // Gather documents manifest (await async EasyEDA Pro DMT APIs)
+  const docList: Array<Record<string, unknown>> = [];
+  const seenDocUuids = new Set<string>();
+  const appendDocs = (raw: unknown, fallbackType?: string) => {
+    for (const item of toArray(raw)) {
       if (item && typeof item === "object") {
         const d = item as Record<string, any>;
+        const uuid = d.uuid ?? d.id;
+        const key = uuid ? String(uuid) : `${d.name ?? d.title ?? ""}:${d.docType ?? d.type ?? fallbackType ?? ""}`;
+        if (seenDocUuids.has(key)) continue;
+        seenDocUuids.add(key);
         docList.push({
-          uuid: d.uuid ?? d.id,
-          name: d.name ?? d.title,
-          docType: d.docType ?? d.type
+          uuid,
+          name: d.name ?? d.title ?? d.friendlyName,
+          docType: d.docType ?? d.type ?? fallbackType
         });
+      }
+    }
+  };
+
+  try {
+    if (eda.dmt_Project?.getProjectData) {
+      appendDocs(await eda.dmt_Project.getProjectData());
+    }
+    if (docList.length === 0 && eda.dmt_Document?.getAllDocument) {
+      appendDocs(await eda.dmt_Document.getAllDocument());
+    }
+    if (docList.length === 0) {
+      if ((eda as any).dmt_Schematic?.getAllSchematicsInfo) {
+        appendDocs(await (eda as any).dmt_Schematic.getAllSchematicsInfo(), "schematic");
+      }
+      if ((eda as any).dmt_Pcb?.getAllPcbsInfo) {
+        appendDocs(await (eda as any).dmt_Pcb.getAllPcbsInfo(), "pcb");
       }
     }
   } catch {
@@ -560,29 +598,33 @@ export async function exportProjectArchive(
   }
 
   let rawResult: unknown;
-  if (eda.dmt_Project?.exportProject) {
+  let exportSource: string | undefined;
+  const fileManager = (eda as any).sys_FileManager;
+
+  // Strip duplicate .epro/.epro2 suffix before passing to sys_FileManager (which appends .epro2 automatically)
+  const archiveBaseName = baseName.replace(/\.(?:epro2?|zip)$/i, "");
+  if (typeof fileManager?.getProjectFile === "function") {
+    rawResult = await fileManager.getProjectFile(archiveBaseName);
+    exportSource = "sys_FileManager.getProjectFile";
+  } else if (typeof fileManager?.getProjectFileByProjectUuid === "function" && projectId) {
+    rawResult = await fileManager.getProjectFileByProjectUuid(projectId, archiveBaseName);
+    exportSource = "sys_FileManager.getProjectFileByProjectUuid";
+  } else if (typeof eda.dmt_Project?.exportProject === "function") {
     rawResult = await eda.dmt_Project.exportProject(baseName, format);
-  } else if (eda.dmt_Document?.export) {
+    exportSource = "dmt_Project.exportProject";
+  } else if (typeof eda.dmt_Document?.export === "function") {
     rawResult = await eda.dmt_Document.export(format);
-  } else if (eda.dmt_Project?.getProjectData) {
+    exportSource = "dmt_Document.export";
+  } else if (typeof eda.dmt_Project?.getProjectData === "function") {
     rawResult = await eda.dmt_Project.getProjectData();
+    exportSource = "dmt_Project.getProjectData";
   }
 
-  // Fallback bundle JSON for mock/test environments
-  if (!rawResult) {
-    const archiveBundle = {
-      project: { id: projectId, name: projectName, exportedAt: new Date().toISOString() },
-      manifest: {
-        format,
-        documentsCount: docList.length,
-        documents: docList
-      },
-      settings: {
-        includeLibraries: params.includeLibraries !== false,
-        includeHistory: Boolean(params.includeHistory)
-      }
-    };
-    rawResult = JSON.stringify(archiveBundle, null, 2);
+  if (!rawResult || (Array.isArray(rawResult) && rawResult.length === 0)) {
+    throw apiError(
+      "capability_unavailable",
+      "Project archive export is unavailable in the connected EasyEDA Pro SDK version (expected eda.sys_FileManager.getProjectFile / getProjectFileByProjectUuid or eda.dmt_Project.exportProject). Refusing to write an empty stub archive."
+    );
   }
 
   const mimeType = format === "json" ? "application/json" : "application/zip";
@@ -594,7 +636,8 @@ export async function exportProjectArchive(
     ...saveResult,
     format,
     projectName,
-    projectId,
+    projectId: projectId ?? "unknown",
+    exportSource,
     documentCount: docList.length,
     documents: docList,
     validation: sanitize(validation),
@@ -644,9 +687,11 @@ export async function exportDxf(
     }
   }
 
-  // Fallback DXF CAD data if testing without native DXF generator
   if (!rawResult) {
-    rawResult = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1018\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1\n0\nLAYER\n2\nOUTLINE\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOUTLINE\n10\n0.0\n20\n0.0\n11\n100.0\n21\n0.0\n0\nLINE\n8\nOUTLINE\n10\n100.0\n20\n0.0\n11\n100.0\n21\n80.0\n0\nENDSEC\n0\nEOF\n`;
+    throw apiError(
+      "capability_unavailable",
+      `DXF export (${scope}) is unavailable in the connected EasyEDA Pro SDK version. Refusing to write a synthetic stub DXF file.`
+    );
   }
 
   const normalizedFile = normalizeOutputToFile(rawResult, fileName, "application/dxf");

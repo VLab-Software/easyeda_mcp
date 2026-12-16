@@ -14,10 +14,13 @@ const pin: SchematicPin = {
 };
 
 describe("native Protel2 membership", () => {
-  it("parses component records, CRLF and polarity-sensitive net names", () => {
+  it("parses component records, CRLF, optional Protel header, inline net header, and polarity-sensitive net names", () => {
     const nets = parseProtel2("\uFEFF" + text.replace(/\n/g, "\r\n"));
     expect(nets.get("USB_D+")).toEqual(["USB2-A6", "USB2-B6"]);
     expect(nets.get("USB_D-")).toEqual(["USB2-A7", "USB2-B7"]);
+
+    const withHeader = parseProtel2("PROTEL NETLIST 2.0\n[\nR1\n0603\n10k\n]\n( +3V3\nR1-1\n)");
+    expect(withHeader.get("+3V3")).toEqual(["R1-1"]);
   });
   it.each(["", "not a netlist", "(\nNET\nU1-1", "(\n)\n", "(\nNET\ninvalid-memberless\n[\n)"])(
     "rejects unsupported or incomplete data: %j",

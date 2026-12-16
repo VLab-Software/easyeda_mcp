@@ -1,4 +1,13 @@
-import { apiError, ensureApi, isNumber, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
+import {
+  apiError,
+  ensureApi,
+  extractFootprintName,
+  isNumber,
+  isRecord,
+  numeric,
+  optionalCall,
+  toArray
+} from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
@@ -69,7 +78,7 @@ export async function findComponentInPcb(api: () => EasyEdaApi, identifier: stri
       return {
         primitiveId,
         designator,
-        footprint: footprint ? String(footprint) : undefined,
+        footprint: extractFootprintName(footprint),
         value: value ? String(value) : undefined,
         x,
         y,
@@ -132,7 +141,7 @@ export async function preparePcbComponentMutation(
       throw apiError("no_effective_change", `Move operation for component ${comp.designator} results in no change.`);
     }
 
-    const impact = `Moves PCB component ${comp.designator} (${comp.primitiveId}) from (${comp.x}, ${comp.y}) to (${toX}, ${toY}).`;
+    const impact = `Moves PCB component ${comp.designator} (${comp.primitiveId}) from (${comp.x}, ${comp.y}) to (${toX}, ${toY}) mil.`;
     const preview = {
       impact,
       scope: `document:${currentTarget.documentId ?? "active_pcb"}`,

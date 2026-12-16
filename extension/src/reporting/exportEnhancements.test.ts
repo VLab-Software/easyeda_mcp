@@ -30,9 +30,11 @@ describe("exportEnhancements", () => {
     });
 
     it("rejects unsafe relative directory traversal in destinationPath", () => {
-      const res = validateExportDestination("safe.dxf", "../../etc/secrets");
-      expect(res.valid).toBe(false);
-      expect(res.error).toContain("unsafe relative path traversal");
+      expect(validateExportDestination("safe.dxf", "../../etc/secrets").valid).toBe(false);
+      expect(validateExportDestination("safe.dxf", "/tmp/safe/../etc").valid).toBe(false);
+      expect(validateExportDestination("safe.dxf", "C:\\safe\\..\\Windows").valid).toBe(false);
+      expect(validateExportDestination("safe.dxf", "..").valid).toBe(false);
+      expect(validateExportDestination("safe.dxf", "/tmp/v1..v2/exports").valid).toBe(true);
     });
   });
 
@@ -112,10 +114,19 @@ describe("exportEnhancements", () => {
       expect(saveFile).toHaveBeenCalledWith(expect.anything(), "sheet-1.svg");
     });
 
-    it("exports PNG PCB image using fallback when native renderer returns data", async () => {
+    it("exports PNG PCB image via dmt_EditorControl.getCurrentRenderedAreaImage without invoking hanging export APIs", async () => {
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+      const getCurrentRenderedAreaImage = vi.fn(async () => pngBytes);
+      const getExportDocumentFile = vi.fn(async () => null);
       const api = () => ({
         dmt_SelectControl: {
-          getCurrentDocumentInfo: () => ({ documentType: 2, title: "MainBoard.PCB" })
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 2, title: "MainBoard.PCB" }))
+        },
+        dmt_EditorControl: {
+          getCurrentRenderedAreaImage
+        },
+        pcb_ManufactureData: {
+          getExportDocumentFile
         }
       });
       const saveFile = vi.fn(async (_file, name) => ({ saved: true, fileName: name }));
@@ -134,6 +145,8 @@ describe("exportEnhancements", () => {
       expect(res.resolutionDpi).toBe(600);
       expect(res.transparentBackground).toBe(true);
       expect(res.validation).toMatchObject({ valid: true });
+      expect(getCurrentRenderedAreaImage).toHaveBeenCalledTimes(1);
+      expect(getExportDocumentFile).not.toHaveBeenCalled();
     });
   });
 
@@ -165,11 +178,45 @@ describe("exportEnhancements", () => {
   });
 
   describe("exportProjectArchive", () => {
-    it("compiles project bundle and validates archive structure", async () => {
+    it("exports real archive via async sys_FileManager.getProjectFile and awaits getCurrentProjectInfo (#62)", async () => {
+      const archiveBlob = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+      const getProjectFile = vi.fn(async () => archiveBlob);
       const api = () => ({
         dmt_Project: {
-          getCurrentProjectInfo: () => ({ title: "IoT Gateway", uuid: "proj-999" }),
-          getProjectData: () => [
+          getCurrentProjectInfo: vi.fn(async () => ({ friendlyName: "Power Board", uuid: "proj-real-uuid" }))
+        },
+        dmt_Schematic: {
+          getAllSchematicsInfo: vi.fn(async () => [{ uuid: "sch-1", name: "Main.esch" }])
+        },
+        dmt_Pcb: {
+          getAllPcbsInfo: vi.fn(async () => [{ uuid: "pcb-1", name: "Main.epcb" }])
+        },
+        sys_FileManager: {
+          getProjectFile
+        }
+      });
+      const saveFile = vi.fn(async (_file, name) => ({ saved: true, fileName: name }));
+
+      const res = await exportProjectArchive(api as any, saveFile, {
+        fileName: "power-board",
+        format: "epro",
+        includeLibraries: true
+      });
+
+      expect(getProjectFile).toHaveBeenCalledWith("power-board");
+      expect(res.saved).toBe(true);
+      expect(res.fileName).toBe("power-board.epro");
+      expect(res.projectName).toBe("Power Board");
+      expect(res.projectId).toBe("proj-real-uuid");
+      expect(res.exportSource).toBe("sys_FileManager.getProjectFile");
+      expect(res.documentCount).toBe(2);
+    });
+
+    it("compiles project bundle via dmt_Project.getProjectData when available", async () => {
+      const api = () => ({
+        dmt_Project: {
+          getCurrentProjectInfo: async () => ({ title: "IoT Gateway", uuid: "proj-999" }),
+          getProjectData: async () => [
             { id: "doc-1", title: "MCU.Schematic", type: "schematic" },
             { id: "doc-2", title: "Board.PCB", type: "pcb" }
           ]
@@ -186,8 +233,64 @@ describe("exportEnhancements", () => {
       expect(res.saved).toBe(true);
       expect(res.fileName).toBe("iot-gateway.epro");
       expect(res.projectName).toBe("IoT Gateway");
+      expect(res.projectId).toBe("proj-999");
       expect(res.documentCount).toBe(2);
       expect(res.validation).toMatchObject({ valid: true });
+    });
+
+    it("rejects with capability_unavailable instead of writing a fake stub JSON when no export API exists (#62)", async () => {
+      const api = () => ({
+        dmt_Project: {
+          getCurrentProjectInfo: async () => ({ title: "Board", uuid: "proj-real" })
+        }
+      });
+      const saveFile = vi.fn();
+
+      await expect(
+        exportProjectArchive(api as any, saveFile, {
+          fileName: "board-backup",
+          format: "epro"
+        })
+      ).rejects.toMatchObject({ code: "capability_unavailable" });
+
+      expect(saveFile).not.toHaveBeenCalled();
+    });
+
+    it("falls back to sys_FileManager.getProjectFileByProjectUuid using parentProjectUuid, and supports dmt_Project.exportProject / dmt_Document.export (#62)", async () => {
+      const byUuidSpy = vi.fn(async () => new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
+      const saveFile = vi.fn(async (_file, name) => ({ saved: true, fileName: name }));
+
+      const uuidApi = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ parentProjectUuid: "proj-from-doc", projectName: "SensorNode" }))
+        },
+        sys_FileManager: {
+          getProjectFileByProjectUuid: byUuidSpy
+        }
+      });
+
+      const res1 = await exportProjectArchive(uuidApi as any, saveFile, { fileName: "sensor" });
+      expect(byUuidSpy).toHaveBeenCalledWith("proj-from-doc", "sensor");
+      expect(res1.projectId).toBe("proj-from-doc");
+      expect(res1.projectName).toBe("SensorNode");
+      expect(res1.exportSource).toBe("sys_FileManager.getProjectFileByProjectUuid");
+
+      const exportProjectSpy = vi.fn(async () => "PK\x03\x04archive");
+      const res2 = await exportProjectArchive(
+        (() => ({ dmt_Project: { exportProject: exportProjectSpy } })) as any,
+        saveFile,
+        { fileName: "legacy-proj", format: "zip" }
+      );
+      expect(exportProjectSpy).toHaveBeenCalledWith("legacy-proj", "zip");
+      expect(res2.exportSource).toBe("dmt_Project.exportProject");
+
+      const docExportSpy = vi.fn(async () => '{"project":"ok"}');
+      const res3 = await exportProjectArchive((() => ({ dmt_Document: { export: docExportSpy } })) as any, saveFile, {
+        fileName: "doc-exp",
+        format: "json"
+      });
+      expect(docExportSpy).toHaveBeenCalledWith("json");
+      expect(res3.exportSource).toBe("dmt_Document.export");
     });
   });
 
@@ -215,6 +318,20 @@ describe("exportEnhancements", () => {
       expect(res.dxfVersion).toBe("2004");
       expect(res.layerCount).toBe(2);
       expect(res.validation).toMatchObject({ valid: true });
+    });
+
+    it("rejects with capability_unavailable instead of writing synthetic stub DXF/3D/Image files", async () => {
+      const saveFile = vi.fn();
+      await expect(exportDxf((() => ({})) as any, saveFile, { scope: "schematic" })).rejects.toMatchObject({
+        code: "capability_unavailable"
+      });
+      await expect(export3dModel((() => ({})) as any, saveFile, { format: "step" })).rejects.toMatchObject({
+        code: "capability_unavailable"
+      });
+      await expect(exportImage((() => ({})) as any, saveFile, { format: "png" })).rejects.toMatchObject({
+        code: "capability_unavailable"
+      });
+      expect(saveFile).not.toHaveBeenCalled();
     });
   });
 });

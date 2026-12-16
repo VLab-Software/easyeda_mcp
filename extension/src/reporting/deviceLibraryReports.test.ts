@@ -122,6 +122,55 @@ describe("deviceLibraryReports", () => {
         "One of 'designator', 'deviceUuid', or 'lcscCode' is required."
       );
     });
+
+    it("unwraps object footprint/component metadata and loads pins via getAllPinsByPrimitiveId", async () => {
+      const api = () => ({
+        sch_PrimitiveComponent: {
+          getAll: async () => [
+            { primitiveId: "e1", componentType: "sheet", designator: "" },
+            { primitiveId: "e2", componentType: "netflag", designator: "GND" },
+            {
+              primitiveId: "e65",
+              componentType: "part",
+              designator: "USB1",
+              name: "={Manufacturer Part}",
+              manufacturer: "GCT",
+              manufacturerId: "USB4105-GF-A",
+              component: { uuid: "dev-uuid-1", libraryUuid: "lib-1", name: "USB4105-GF-A" },
+              symbol: { uuid: "sym-uuid-1", libraryUuid: "lib-1", name: "USB4105-GF-A" },
+              footprint: { uuid: "fp-uuid-1", libraryUuid: "lib-1", name: "TYPE-C-SMD_SBC-160S1A-20-S412" }
+            }
+          ],
+          getAllPinsByPrimitiveId: async (id: string) =>
+            id === "e65"
+              ? [
+                  { pinNumber: "A1", pinName: "GND", pinType: "power" },
+                  { pinNumber: "A4", pinName: "VBUS", pinType: "power" }
+                ]
+              : []
+        },
+        lib_Footprint: {
+          get: async (uuid: string) =>
+            uuid === "fp-uuid-1"
+              ? {
+                  pads: [
+                    { padNumber: "A1", shape: "RECTANGLE", width: 20, height: 40 },
+                    { padNumber: "A4", shape: "RECTANGLE", width: 20, height: 40 }
+                  ]
+                }
+              : null
+        }
+      });
+
+      const res = await fetchDeviceDetails(api, { designator: "USB1" });
+      expect(res.device.name).toBe("USB4105-GF-A");
+      expect(res.device.package).toBe("TYPE-C-SMD_SBC-160S1A-20-S412");
+      expect(res.device.mfrPartNumber).toBe("USB4105-GF-A");
+      expect(res.symbol?.pinsCount).toBe(2);
+      expect(res.footprint?.name).toBe("TYPE-C-SMD_SBC-160S1A-20-S412");
+      expect(res.footprint?.padsCount).toBe(2);
+      expect(res.mappingIntegrity.complete).toBe(true);
+    });
   });
 
   describe("compareDevices", () => {

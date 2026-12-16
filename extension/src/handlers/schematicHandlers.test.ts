@@ -118,6 +118,35 @@ describe("Extension Schematic Handlers - Native Nets and ERC", () => {
       expect(result.warnings[0]).toContain("2 components exist");
     });
 
+    it("falls back to schematic snapshot nets when sch_Net.getAllNetsName returns empty", async () => {
+      const mockApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => baseDocInfo)
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            { primitiveId: "flag-1", componentType: "netflag", designator: "+3V3", net: "+3V3", x: 100, y: 100 },
+            { primitiveId: "flag-2", componentType: "netflag", designator: "GND", net: "GND", x: 200, y: 100 }
+          ])
+        },
+        sch_PrimitiveWire: {
+          getAll: vi.fn(async () => [])
+        }
+      };
+
+      const handlers = createSchematicHandlers(() => mockApi);
+      const result = (await handlers.getSchematicNets({})) as any;
+
+      expect(result.available).toBe(true);
+      expect(result.status).toBe("complete");
+      expect(result.source).toBe("inferred_from_snapshot");
+      expect(result.totalNets).toBe(2);
+      expect(result.nets).toEqual(["+3V3", "GND"]);
+    });
+
     it("rejects execution if active document is not schematic", async () => {
       const mockApi = {
         dmt_SelectControl: {
@@ -322,6 +351,65 @@ describe("Extension Schematic Handlers - Native Nets and ERC", () => {
         }
       ]);
     });
+
+    it("falls back to snapshot-inferred schematic nets when sch_Net.getAllNetsName returns empty", async () => {
+      const mockApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => baseDocInfo)
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            { primitiveId: "flag-1", componentType: "netflag", designator: "+3V3", net: "+3V3", x: 100, y: 100 }
+          ])
+        },
+        sch_PrimitiveWire: {
+          getAll: vi.fn(async () => [])
+        }
+      };
+
+      const handlers = createSchematicHandlers(() => mockApi);
+      const result = (await handlers.findNet({ query: "+3V3" })) as any;
+
+      expect(result.count).toBe(1);
+      expect(result.nets[0]).toMatchObject({
+        name: "+3V3",
+        source: "inferred_schematic"
+      });
+    });
+
+    it("classifies EasyEDA Pro ERC type:'warn' records with nested primitives accurately", async () => {
+      const mockApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => baseDocInfo)
+        },
+        sch_Drc: {
+          check: vi.fn(async () => [
+            {
+              type: "warn",
+              rule: "SHOWDANDLING",
+              primitives: [{ primitiveId: "e1224", sheet: "sheet-1", name: "$4N1224" }]
+            }
+          ])
+        }
+      };
+
+      const handlers = createSchematicHandlers(() => mockApi);
+      const result = (await handlers.runSchematicErc({})) as any;
+
+      expect(result.passed).toBe(true);
+      expect(result.errorsCount).toBe(0);
+      expect(result.warningsCount).toBe(1);
+      expect(result.violations[0]).toMatchObject({
+        rule: "SHOWDANDLING",
+        severity: "warning",
+        primitiveIds: ["e1224"],
+        pageId: "sheet-1",
+        message: "SHOWDANDLING: $4N1224"
+      });
+    });
   });
 
   describe("getSchematicPortsBuses", () => {
@@ -351,6 +439,34 @@ describe("Extension Schematic Handlers - Native Nets and ERC", () => {
       expect(result.summary.busEntryCount).toBe(1);
       expect(result.ports[0].name).toBe("RXD");
       expect(result.buses[0].name).toBe("DATA[0..3]");
+    });
+
+    it("findNet recovers schematic nets via Protel2 netlist when sch_Net.getAllNetsName returns empty", async () => {
+      const mockApi: any = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: 1,
+            uuid: "sch-1",
+            parentProjectUuid: "proj-1"
+          }))
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [])
+        },
+        sch_ManufactureData: {
+          getNetlistFile: vi.fn(async () => ({
+            text: async () => "(\nSPI0_SCK\nU1-5\nU2-1\n)\n(\nSPI0_MOSI\nU1-6\nU2-2\n)\n"
+          }))
+        }
+      };
+
+      const handlers = createSchematicHandlers(() => mockApi);
+      const res = (await handlers.findNet({ query: "SPI0" })) as any;
+      expect(res.count).toBe(2);
+      expect(res.nets.map((n: any) => n.name)).toEqual(["SPI0_SCK", "SPI0_MOSI"]);
     });
   });
 });

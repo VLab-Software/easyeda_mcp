@@ -41,7 +41,7 @@ describe("schematicPcbSyncMutations", () => {
           }))
         },
         sch_PrimitiveComponent: {
-          getAll: vi.fn(async () => [
+          getAll: vi.fn(async (): Promise<any[]> => [
             { primitiveId: "sch-r1", designator: "R1", value: "10k", footprint: "0603" },
             { primitiveId: "sch-c1", designator: "C1", value: "100nF", footprint: "0402" }
           ])
@@ -80,7 +80,7 @@ describe("schematicPcbSyncMutations", () => {
           }))
         },
         sch_PrimitiveComponent: {
-          getAll: vi.fn(async () => [
+          getAll: vi.fn(async (): Promise<any[]> => [
             { primitiveId: "sch-r1", designator: "R1", value: "10k", footprint: "0603" },
             { primitiveId: "sch-r2", designator: "R2", value: "4.7k", footprint: "0603" }
           ])
@@ -120,7 +120,7 @@ describe("schematicPcbSyncMutations", () => {
           }))
         },
         sch_PrimitiveComponent: {
-          getAll: vi.fn(async () => [{ primitiveId: "sch-u1", designator: "U1", footprint: "SOIC-8" }])
+          getAll: vi.fn(async (): Promise<any[]> => [{ primitiveId: "sch-u1", designator: "U1", footprint: "SOIC-8" }])
         },
         sch_Net: {
           getAllNetsName: vi.fn(async () => ["VCC"])
@@ -149,6 +149,108 @@ describe("schematicPcbSyncMutations", () => {
       expect(tp1?.status).toBe("pcb_only");
     });
 
+    it("detects footprint mismatches when EasyEDA Pro returns footprint object references", async () => {
+      const mockApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: "schematic",
+            uuid: "doc-sch-1"
+          }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async (): Promise<any[]> => [
+            {
+              primitiveId: "sch-r1",
+              designator: "R1",
+              getState_Footprint: () => ({ libraryUuid: "lib-1", uuid: "fp-0603", name: "R_0603" })
+            }
+          ])
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => ["GND"])
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            {
+              primitiveId: "pcb-r1",
+              designator: "R1",
+              getState_Footprint: () => ({ libraryUuid: "lib-1", uuid: "fp-1206", name: "R_1206" }),
+              layer: 1
+            }
+          ])
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => ["GND"])
+        }
+      };
+
+      const report = await compareSchematicPcb(() => mockApi);
+      expect(report.summary.mismatchedComponentCount).toBe(1);
+      const r1 = report.components.find((c) => c.designator === "R1");
+      expect(r1?.status).toBe("footprint_mismatch");
+      expect(r1?.schematic?.footprint).toBe("R_0603");
+      expect(r1?.pcb?.footprint).toBe("R_1206");
+    });
+
+    it("temporarily focuses the counterpart tab when EasyEDA Pro scopes sch_/pcb_ APIs to the active tab and restores original focus", async () => {
+      let activeDoc: "schematic" | "pcb" = "schematic";
+      const openDocSpy = vi.fn(async (docId: string) => {
+        if (docId === "pcb-1") activeDoc = "pcb";
+        if (docId === "sch-1") activeDoc = "schematic";
+        return true;
+      });
+
+      const scopedApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () =>
+            activeDoc === "schematic"
+              ? { uuid: "sch-1", documentType: 1, parentProjectUuid: "proj-1", tabId: "tab-sch" }
+              : { uuid: "pcb-1", documentType: 3, parentProjectUuid: "proj-1", tabId: "tab-pcb" }
+          )
+        },
+        dmt_Pcb: {
+          getAllPcbsInfo: vi.fn(async () => [{ uuid: "pcb-1", name: "Main.epcb" }])
+        },
+        dmt_Schematic: {
+          getAllSchematicsInfo: vi.fn(async () => [{ uuid: "sch-1", name: "Main.esch" }])
+        },
+        dmt_EditorControl: {
+          openDocument: openDocSpy
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () =>
+            activeDoc === "schematic" ? [{ primitiveId: "s1", designator: "R1", footprint: { name: "0603" } }] : []
+          )
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => (activeDoc === "schematic" ? ["GND", "VCC"] : []))
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () =>
+            activeDoc === "pcb" ? [{ primitiveId: "p1", designator: "R1", footprint: { name: "0603" }, layer: 1 }] : []
+          )
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => (activeDoc === "pcb" ? ["GND", "VCC"] : []))
+        }
+      };
+
+      const fromSch = await compareSchematicPcb(() => scopedApi);
+      expect(fromSch.syncStatus).toBe("in_sync");
+      expect(fromSch.syncScore).toBe(100);
+      expect(fromSch.summary.matchedComponentCount).toBe(1);
+      expect(fromSch.summary.matchedNetCount).toBe(2);
+      expect(activeDoc).toBe("schematic");
+
+      activeDoc = "pcb";
+      const fromPcb = await compareSchematicPcb(() => scopedApi);
+      expect(fromPcb.syncStatus).toBe("in_sync");
+      expect(fromPcb.syncScore).toBe(100);
+      expect(fromPcb.summary.matchedComponentCount).toBe(1);
+      expect(fromPcb.summary.matchedNetCount).toBe(2);
+      expect(activeDoc).toBe("pcb");
+    });
+
     it("reports no_pcb when no PCB components or nets exist", async () => {
       const mockApi: EasyEdaApi = {
         dmt_SelectControl: {
@@ -159,7 +261,9 @@ describe("schematicPcbSyncMutations", () => {
           }))
         },
         sch_PrimitiveComponent: {
-          getAll: vi.fn(async () => [{ primitiveId: "sch-r1", designator: "R1", value: "10k", footprint: "0603" }])
+          getAll: vi.fn(async (): Promise<any[]> => [
+            { primitiveId: "sch-r1", designator: "R1", value: "10k", footprint: "0603" }
+          ])
         },
         sch_Net: {
           getAllNetsName: vi.fn(async () => ["GND"])
@@ -177,6 +281,180 @@ describe("schematicPcbSyncMutations", () => {
       expect(report.syncScore).toBe(0);
       expect(report.recommendations[0]).toContain("createPcbFromSchematic");
     });
+
+    it("reads SDK state getters, ignores 0-pin empty responses, skips non-part symbols, and falls back to Protel2 netlist (#63)", async () => {
+      const protel2 = ["[", "R1", "0603", "10k", "]", "(", "GND", "R1-1", ")", "(", "VCC", "R1-2", ")"].join("\n");
+
+      const mockApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: 3,
+            uuid: "doc-pcb-1",
+            name: "Board.epcb"
+          }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async (): Promise<any[]> => [
+            {
+              getState_PrimitiveId: () => "sch-r1",
+              getState_Designator: () => "R1",
+              getState_ComponentType: () => "part",
+              getState_Footprint: () => "R_0603",
+              getState_Value: () => "10k"
+            },
+            {
+              getState_PrimitiveId: () => "sch-np1",
+              getState_Designator: () => "GND",
+              getState_ComponentType: () => "netport"
+            }
+          ]),
+          getAllPinsByPrimitiveId: vi.fn(async () => []) // empty cross-tab response
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        sch_ManufactureData: {
+          getNetlistFile: vi.fn(async () => ({
+            text: async () => protel2
+          }))
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            {
+              getState_PrimitiveId: () => "pcb-r1",
+              getState_Designator: () => "R1",
+              getState_Footprint: () => "0603",
+              getState_Layer: () => 1,
+              getState_X: () => 100,
+              getState_Y: () => 200
+            }
+          ])
+        },
+        pcb_PrimitivePad: {
+          getAll: vi.fn(async () => [
+            { getState_ParentComponentPrimitiveId: () => "pcb-r1", getState_PadNumber: () => "1" },
+            { getState_ParentComponentPrimitiveId: () => "pcb-r1", getState_PadNumber: () => "2" }
+          ])
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => ["GND", "VCC"])
+        }
+      };
+
+      const report = await compareSchematicPcb(() => mockApi);
+      expect(report.syncStatus).toBe("in_sync");
+      expect(report.syncScore).toBe(100);
+      expect(report.components).toHaveLength(1);
+      expect(report.components[0].status).toBe("matched");
+      expect(report.components[0].schematic?.pinCount).toBe(2);
+      expect(report.components[0].pcb?.padCount).toBe(2);
+      expect(report.summary.matchedNetCount).toBe(2);
+      expect(report.summary.extraPcbNetCount).toBe(0);
+    });
+
+    it("avoids false pin_pad_count_mismatch (pinCount: 0) and false pcb_only nets when schematic nets are unreadable from a PCB tab (#63)", async () => {
+      const mockApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: 3,
+            uuid: "doc-pcb-1",
+            name: "Board.epcb"
+          }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async (): Promise<any[]> => [
+            {
+              getState_PrimitiveId: () => "sch-r1",
+              getState_Designator: () => "R1",
+              getState_Footprint: () => "0603"
+            }
+          ]),
+          getAllPinsByPrimitiveId: vi.fn(async () => [])
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            {
+              getState_PrimitiveId: () => "pcb-r1",
+              getState_Designator: () => "R1",
+              getState_Footprint: () => "0603",
+              pads: [{ padNumber: "1" }, { padNumber: "2" }]
+            }
+          ])
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => ["GND", "VCC"])
+        }
+      };
+
+      const report = await compareSchematicPcb(() => mockApi);
+      expect(report.components[0].status).toBe("matched");
+      expect(report.components[0].schematic?.pinCount).toBeUndefined();
+      expect(report.summary.mismatchedComponentCount).toBe(0);
+      expect(report.summary.extraPcbNetCount).toBe(0);
+      expect(report.warnings?.[0]).toContain("Schematic net names could not be queried");
+    });
+
+    it("reports no_schematic on PCB tab when schematic components are unreadable, and derives nets from pins & sch_Netlist (#63)", async () => {
+      // 1. no_schematic when active tab is PCB and no schematic components returned
+      const pcbOnlyApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 3, uuid: "doc-pcb-1" }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async (): Promise<any[]> => [])
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () => [{ getState_PrimitiveId: () => "p1", getState_Designator: () => "U1" }])
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => ["GND"])
+        }
+      };
+
+      const noSchReport = await compareSchematicPcb(() => pcbOnlyApi);
+      expect(noSchReport.syncStatus).toBe("no_schematic");
+      expect(noSchReport.syncScore).toBe(0);
+      expect(noSchReport.recommendations[0]).toContain("Switch to a schematic tab");
+
+      // 2. pinDerivedSchNets + pad count by designator
+      const pinDerivedApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 3, uuid: "doc-pcb-1" }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async (): Promise<any[]> => [
+            {
+              getState_PrimitiveId: () => "s1",
+              getState_Designator: () => "R1",
+              getState_Pins: () => [{ getState_Net: () => "GND" }, { getState_Net: () => "VIN" }]
+            }
+          ])
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () => [{ getState_PrimitiveId: () => "p1", getState_Designator: () => "R1" }])
+        },
+        pcb_PrimitivePad: {
+          getAll: vi.fn(async () => [
+            { getState_ComponentDesignator: () => "R1", getState_PadNumber: () => "1" },
+            { getState_ComponentDesignator: () => "R1", getState_PadNumber: () => "2" }
+          ])
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => ["GND", "VIN"])
+        }
+      };
+
+      const pinReport = await compareSchematicPcb(() => pinDerivedApi);
+      expect(pinReport.syncStatus).toBe("in_sync");
+      expect(pinReport.summary.matchedNetCount).toBe(2);
+      expect(pinReport.components[0].pcb?.padCount).toBe(2);
+    });
   });
 
   describe("prepareSchematicPcbSyncMutation & confirmed execution", () => {
@@ -191,7 +469,9 @@ describe("schematicPcbSyncMutations", () => {
           }))
         },
         sch_PrimitiveComponent: {
-          getAll: vi.fn(async () => [{ primitiveId: "sch-r1", designator: "R1", value: "10k", footprint: "0603" }])
+          getAll: vi.fn(async (): Promise<any[]> => [
+            { primitiveId: "sch-r1", designator: "R1", value: "10k", footprint: "0603" }
+          ])
         },
         sch_Net: {
           getAllNetsName: vi.fn(async () => ["GND", "VCC"])
@@ -244,7 +524,9 @@ describe("schematicPcbSyncMutations", () => {
           }))
         },
         sch_PrimitiveComponent: {
-          getAll: vi.fn(async () => [{ primitiveId: "sch-u1", designator: "U1", value: "STM32", footprint: "LQFP-48" }])
+          getAll: vi.fn(async (): Promise<any[]> => [
+            { primitiveId: "sch-u1", designator: "U1", value: "STM32", footprint: "LQFP-48" }
+          ])
         },
         sch_Net: {
           getAllNetsName: vi.fn(async () => ["GND", "3V3"])
@@ -309,7 +591,7 @@ describe("schematicPcbSyncMutations", () => {
           }))
         },
         sch_PrimitiveComponent: {
-          getAll: vi.fn(async () => [{ primitiveId: "sch-r1", designator: "R1" }])
+          getAll: vi.fn(async (): Promise<any[]> => [{ primitiveId: "sch-r1", designator: "R1" }])
         },
         sch_Net: {
           getAllNetsName: vi.fn(async () => ["GND"])

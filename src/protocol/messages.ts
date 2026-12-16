@@ -22,7 +22,7 @@ export type BridgeCapabilities = {
 
 export type EditorStatus = {
   connected: boolean;
-  connectionState?: "disconnected" | "connecting" | "connected" | "blocked";
+  connectionState?: "disconnected" | "connecting" | "connected" | "blocked" | "port-in-use";
   extensionVersion?: string;
   protocolVersion?: string;
   compatibility?: ProtocolCompatibility;

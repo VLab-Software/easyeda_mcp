@@ -128,7 +128,7 @@ export function normalizePcbTrack(raw: unknown, includeRaw = false): NormalizedP
 
   const net = stringOrUndefined(getProp(raw, "getState_Net", ["net", "netName"]));
   const layer = getProp(raw, "getState_Layer", ["layer", "layerId"]) ?? 1;
-  const lineWidth = numeric(getProp(raw, "getState_LineWidth", ["lineWidth", "width"])) ?? 0.254;
+  const lineWidth = numeric(getProp(raw, "getState_LineWidth", ["lineWidth", "width"])) ?? 10;
   const startX = numeric(getProp(raw, "getState_StartX", ["startX", "x1"])) ?? 0;
   const startY = numeric(getProp(raw, "getState_StartY", ["startY", "y1"])) ?? 0;
   const endX = numeric(getProp(raw, "getState_EndX", ["endX", "x2"])) ?? 0;
@@ -163,8 +163,8 @@ export function normalizePcbVia(raw: unknown, includeRaw = false): NormalizedPcb
   const net = stringOrUndefined(getProp(raw, "getState_Net", ["net", "netName"]));
   const x = numeric(getProp(raw, "getState_X", ["x", "centerX"])) ?? 0;
   const y = numeric(getProp(raw, "getState_Y", ["y", "centerY"])) ?? 0;
-  const diameter = numeric(getProp(raw, "getState_Diameter", ["diameter", "size", "outerDiameter"])) ?? 0.6;
-  const holeDiameter = numeric(getProp(raw, "getState_HoleDiameter", ["holeDiameter", "hole", "drill"])) ?? 0.3;
+  const diameter = numeric(getProp(raw, "getState_Diameter", ["diameter", "size", "outerDiameter"])) ?? 24;
+  const holeDiameter = numeric(getProp(raw, "getState_HoleDiameter", ["holeDiameter", "hole", "drill"])) ?? 12;
   const startLayer = getProp(raw, "getState_StartLayer", ["startLayer", "fromLayer"]);
   const endLayer = getProp(raw, "getState_EndLayer", ["endLayer", "toLayer"]);
   const locked = Boolean(getProp(raw, "getState_PrimitiveLock", ["locked", "primitiveLock"]));
@@ -292,9 +292,12 @@ export async function preparePcbTrackViaMutation(
       if (startX === undefined || startY === undefined || endX === undefined || endY === undefined) {
         throw apiError("missing_parameters", "Track creation requires 'startX', 'startY', 'endX', and 'endY'.");
       }
-      const lineWidth = numeric(params.lineWidth) ?? 0.254;
+      const lineWidth = numeric(params.lineWidth) ?? 10;
+      if (lineWidth <= 0) {
+        throw apiError("invalid_parameters", "Track 'lineWidth' must be greater than 0 (in mil).");
+      }
 
-      const impact = `Creates PCB track on layer ${layer} (Net: ${net}, width: ${lineWidth}mm) from (${startX}, ${startY}) to (${endX}, ${endY}).`;
+      const impact = `Creates PCB track on layer ${layer} (Net: ${net}, width: ${lineWidth} mil) from (${startX}, ${startY}) to (${endX}, ${endY}) mil.`;
       const operation: PcbTrackViaOperation = {
         entity: "track",
         action: "create",
@@ -390,7 +393,7 @@ export async function preparePcbTrackViaMutation(
         throw apiError("not_found", `Track with primitiveId '${trackId}' not found on active PCB.`);
       }
 
-      const impact = `Destructively deletes PCB track ${trackId} (Net: ${currentTrack.net ?? "none"}, Layer: ${currentTrack.layer}, length: ${currentTrack.length}mm).`;
+      const impact = `Destructively deletes PCB track ${trackId} (Net: ${currentTrack.net ?? "none"}, Layer: ${currentTrack.layer}, length: ${currentTrack.length} mil).`;
       const operation: PcbTrackViaOperation = {
         entity: "track",
         action: "delete",
@@ -432,12 +435,21 @@ export async function preparePcbTrackViaMutation(
       if (x === undefined || y === undefined) {
         throw apiError("missing_parameters", "Via creation requires 'x' and 'y'.");
       }
-      const diameter = numeric(params.diameter) ?? 0.6;
-      const holeDiameter = numeric(params.holeDiameter) ?? 0.3;
+      const diameter = numeric(params.diameter) ?? 24;
+      const holeDiameter = numeric(params.holeDiameter) ?? 12;
+      if (holeDiameter <= 0) {
+        throw apiError("invalid_parameters", "Via 'holeDiameter' must be greater than 0 (in mil).");
+      }
+      if (diameter <= holeDiameter) {
+        throw apiError(
+          "invalid_parameters",
+          `Via outer 'diameter' (${diameter} mil) must be greater than 'holeDiameter' (${holeDiameter} mil).`
+        );
+      }
       const startLayer = params.startLayer;
       const endLayer = params.endLayer;
 
-      const impact = `Creates PCB via at (${x}, ${y}) (Net: ${net}, outer: ${diameter}mm, drill: ${holeDiameter}mm).`;
+      const impact = `Creates PCB via at (${x}, ${y}) mil (Net: ${net}, outer: ${diameter} mil, drill: ${holeDiameter} mil).`;
       const operation: PcbTrackViaOperation = {
         entity: "via",
         action: "create",
@@ -594,13 +606,14 @@ export async function executePcbTrackViaMutation(
         );
       } else if (eda.pcb_PrimitiveLine?.create) {
         const res = await eda.pcb_PrimitiveLine.create(
+          op.net ?? "",
+          op.layer ?? 1,
           op.startX,
           op.startY,
           op.endX,
           op.endY,
-          op.layer,
           op.lineWidth,
-          op.net
+          false
         );
         createdId = stringOrUndefined(
           getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??
@@ -689,15 +702,7 @@ export async function executePcbTrackViaMutation(
   if (op.entity === "via") {
     if (op.action === "create") {
       ensureApi("pcb_PrimitiveVia", "create", eda);
-      const res = await eda.pcb_PrimitiveVia.create({
-        net: op.net,
-        x: op.x,
-        y: op.y,
-        diameter: op.diameter,
-        holeDiameter: op.holeDiameter,
-        startLayer: op.startLayer,
-        endLayer: op.endLayer
-      });
+      const res = await eda.pcb_PrimitiveVia.create(op.net ?? "", op.x, op.y, op.holeDiameter, op.diameter);
 
       const createdId = stringOrUndefined(
         getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??

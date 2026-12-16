@@ -89,7 +89,7 @@ export function resolveLayerId(
   if (lower === "bottom" || lower === "bottomlayer" || lower === "b.cu" || lower === "2") return 2;
   if (lower === "inner1" || lower === "in1.cu") return 3;
   if (lower === "inner2" || lower === "in2.cu") return 4;
-  if (lower === "border" || lower === "boardoutline" || lower === "edge.cuts" || lower === "10") return 10;
+  if (lower === "border" || lower === "boardoutline" || lower === "edge.cuts" || lower === "11") return 11;
   if (lower === "mechanical" || lower === "dimension") return 99;
 
   const parsedNum = Number(rawLayer);
@@ -454,7 +454,7 @@ export function parseEasyEdaLayoutJson(
  */
 export function parseDxf(
   content: string,
-  targetLayer: number | string = 10,
+  targetLayer: number | string = 11,
   layerMapping?: Record<string, number | string>
 ): ParsedExternalData {
   if (!content || typeof content !== "string" || (!content.includes("ENTITIES") && !content.includes("HEADER"))) {
@@ -634,7 +634,7 @@ export function validateAndParseExternalContent(
     case "easyeda_layout_json":
       return parseEasyEdaLayoutJson(content, options.layerMapping);
     case "dxf":
-      return parseDxf(content, options.targetLayer ?? 10, options.layerMapping);
+      return parseDxf(content, options.targetLayer ?? 11, options.layerMapping);
     default:
       throw apiError("unsupported_format", `Unsupported external format: ${String(format)}`);
   }
@@ -796,8 +796,7 @@ export async function executePcbExternalImportMutation(
       const targetComp = compMap.get(plc.designator.toUpperCase());
       if (targetComp) {
         const primId = targetComp.getState_PrimitiveId?.() ?? targetComp.primitiveId ?? targetComp.id;
-        await eda.pcb_PrimitiveComponent.modify({
-          primitiveId: primId,
+        await eda.pcb_PrimitiveComponent.modify(primId, {
           x: plc.x,
           y: plc.y,
           rotation: plc.rotation ?? targetComp.getState_Rotation?.() ?? 0,
@@ -810,20 +809,34 @@ export async function executePcbExternalImportMutation(
 
   // 2. Execute tracks creation
   if (parsedData.tracks.length > 0) {
-    if (!eda.pcb_PrimitiveTrack?.create) {
-      throw apiError("api_unavailable", "PCB track creation API (pcb_PrimitiveTrack.create) is unavailable.");
+    if (!eda.pcb_PrimitiveTrack?.create && !eda.pcb_PrimitiveLine?.create) {
+      throw apiError(
+        "api_unavailable",
+        "PCB track creation API (pcb_PrimitiveTrack.create / pcb_PrimitiveLine.create) is unavailable."
+      );
     }
     for (const trk of parsedData.tracks) {
-      const res = await eda.pcb_PrimitiveTrack.create({
-        net: trk.net,
-        layer: trk.layer,
-        startX: trk.startX,
-        startY: trk.startY,
-        endX: trk.endX,
-        endY: trk.endY,
-        lineWidth: trk.width
-      });
-      const id = typeof res === "string" ? res : (res?.primitiveId ?? res?.id);
+      const res = eda.pcb_PrimitiveTrack?.create
+        ? await eda.pcb_PrimitiveTrack.create({
+            net: trk.net,
+            layer: trk.layer,
+            startX: trk.startX,
+            startY: trk.startY,
+            endX: trk.endX,
+            endY: trk.endY,
+            lineWidth: trk.width
+          })
+        : await eda.pcb_PrimitiveLine.create(
+            trk.net ?? "",
+            trk.layer ?? 1,
+            trk.startX,
+            trk.startY,
+            trk.endX,
+            trk.endY,
+            trk.width,
+            false
+          );
+      const id = typeof res === "string" ? res : (res?.getState_PrimitiveId?.() ?? res?.primitiveId ?? res?.id);
       if (id) createdTrackIds.push(String(id));
     }
   }
@@ -834,34 +847,29 @@ export async function executePcbExternalImportMutation(
       throw apiError("api_unavailable", "PCB via creation API (pcb_PrimitiveVia.create) is unavailable.");
     }
     for (const v of parsedData.vias) {
-      const res = await eda.pcb_PrimitiveVia.create({
-        net: v.net,
-        x: v.x,
-        y: v.y,
-        diameter: v.diameter,
-        holeDiameter: v.hole
-      });
-      const id = typeof res === "string" ? res : (res?.primitiveId ?? res?.id);
+      const res = await eda.pcb_PrimitiveVia.create(v.net ?? "", v.x, v.y, v.hole, v.diameter);
+      const id = typeof res === "string" ? res : (res?.getState_PrimitiveId?.() ?? res?.primitiveId ?? res?.id);
       if (id) createdViaIds.push(String(id));
     }
   }
 
   // 4. Execute CAD / DXF lines creation
   if (parsedData.lines.length > 0) {
-    const lineCreateFn = eda.pcb_PrimitiveLine?.create ?? eda.pcb_PrimitiveTrack?.create;
-    if (!lineCreateFn) {
+    if (!eda.pcb_PrimitiveLine?.create && !eda.pcb_PrimitiveTrack?.create) {
       throw apiError("api_unavailable", "PCB line creation API (pcb_PrimitiveLine.create) is unavailable.");
     }
     for (const ln of parsedData.lines) {
-      const res = await lineCreateFn({
-        layer: ln.layer,
-        startX: ln.startX,
-        startY: ln.startY,
-        endX: ln.endX,
-        endY: ln.endY,
-        lineWidth: 0.2
-      });
-      const id = typeof res === "string" ? res : (res?.primitiveId ?? res?.id);
+      const res = eda.pcb_PrimitiveLine?.create
+        ? await eda.pcb_PrimitiveLine.create("", ln.layer, ln.startX, ln.startY, ln.endX, ln.endY, 8, false)
+        : await eda.pcb_PrimitiveTrack.create({
+            layer: ln.layer,
+            startX: ln.startX,
+            startY: ln.startY,
+            endX: ln.endX,
+            endY: ln.endY,
+            lineWidth: 8
+          });
+      const id = typeof res === "string" ? res : (res?.getState_PrimitiveId?.() ?? res?.primitiveId ?? res?.id);
       if (id) createdLineIds.push(String(id));
     }
   }
@@ -870,6 +878,8 @@ export async function executePcbExternalImportMutation(
   let finalTracksCount = 0;
   if (eda.pcb_PrimitiveTrack?.getAll) {
     finalTracksCount = toArray(await optionalCall(() => eda.pcb_PrimitiveTrack.getAll())).length;
+  } else if (eda.pcb_PrimitiveLine?.getAll) {
+    finalTracksCount = toArray(await optionalCall(() => eda.pcb_PrimitiveLine.getAll())).length;
   }
   let finalViasCount = 0;
   if (eda.pcb_PrimitiveVia?.getAll) {

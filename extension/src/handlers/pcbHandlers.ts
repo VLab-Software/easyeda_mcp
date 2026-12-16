@@ -32,6 +32,7 @@ import { inspectPcb3d, fetchPcb3dView } from "../reporting/pcb3dInspection.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 import {
   filterAndLimitViolations,
+  flattenVerboseDrcViolations,
   normalizeDrcViolation,
   summarizeDrcViolations,
   type EditorDrcComparison
@@ -73,7 +74,7 @@ export function normalizePcbPad(pad: any, parentComp?: any, includeRaw = false):
   const isThroughHole =
     (holeDiameter !== undefined && holeDiameter > 0) ||
     layerStr.includes("multi") ||
-    layer === 11 ||
+    layer === 12 ||
     layer === "MultiLayer";
 
   let side: "top" | "bottom" | "multi" | "unknown" = "unknown";
@@ -184,7 +185,8 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
     const startedAt = Date.now();
     let rawResult: unknown;
     try {
-      rawResult = await eda.pcb_Drc.check(strict);
+      // Request verbose violation details without popping up the EasyEDA Pro DRC UI panel.
+      rawResult = await eda.pcb_Drc.check(strict, false, true);
     } catch (err) {
       throw apiError("drc_failed", `Native PCB DRC check failed: ${(err as Error)?.message || String(err)}`);
     }
@@ -195,22 +197,65 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
     let nativeReportedErrors = 0;
     let nativeReportedWarnings = 0;
 
+    // Optional query against editor-side live DRC error list (also used as fallback if check() returns boolean)
+    const drcApi = (eda.pcb_Drc ?? {}) as Record<string, any>;
+    let editorApiQueried = false;
+    let editorErrorList: unknown[] | undefined = undefined;
+    let editorErrorCount: number | undefined = undefined;
+    let ruleConfigName: string | undefined = undefined;
+
+    if (compareWithEditor || rawResult === false) {
+      try {
+        if (typeof drcApi.getDrcErrors === "function") {
+          editorErrorList = flattenVerboseDrcViolations(toArray(await drcApi.getDrcErrors()));
+          editorErrorCount = editorErrorList.length;
+          editorApiQueried = true;
+        } else if (typeof drcApi.getErrors === "function") {
+          editorErrorList = flattenVerboseDrcViolations(toArray(await drcApi.getErrors()));
+          editorErrorCount = editorErrorList.length;
+          editorApiQueried = true;
+        } else if (typeof drcApi.getLastResult === "function") {
+          const last = await drcApi.getLastResult();
+          if (Array.isArray(last)) {
+            editorErrorList = flattenVerboseDrcViolations(last);
+            editorErrorCount = editorErrorList.length;
+            editorApiQueried = true;
+          } else if (last && typeof last === "object" && Array.isArray((last as any).errors)) {
+            editorErrorList = flattenVerboseDrcViolations((last as any).errors);
+            editorErrorCount = editorErrorList.length;
+            editorApiQueried = true;
+          }
+        }
+
+        if (compareWithEditor) {
+          const activeConfig = await optionalCall(() => drcApi.getCurrentRuleConfiguration?.());
+          if (activeConfig && typeof activeConfig === "object") {
+            ruleConfigName = stringOrUndefined((activeConfig as any).name ?? (activeConfig as any).ruleName);
+          }
+        }
+      } catch {
+        // Non-fatal if editor error query is not implemented
+      }
+    }
+
     if (Array.isArray(rawResult)) {
-      rawViolations = rawResult;
-      passed = rawResult.length === 0;
+      rawViolations = flattenVerboseDrcViolations(rawResult);
+      passed = rawViolations.length === 0;
     } else if (rawResult && typeof rawResult === "object") {
       const rawObj = rawResult as Record<string, any>;
       if (Array.isArray(rawObj.errors)) {
-        rawViolations.push(...rawObj.errors);
-        nativeReportedErrors = rawObj.errors.length;
+        const flatErrors = flattenVerboseDrcViolations(rawObj.errors, undefined, "error");
+        rawViolations.push(...flatErrors);
+        nativeReportedErrors = flatErrors.length;
       }
       if (Array.isArray(rawObj.warnings)) {
-        rawViolations.push(...rawObj.warnings);
-        nativeReportedWarnings = rawObj.warnings.length;
+        const flatWarnings = flattenVerboseDrcViolations(rawObj.warnings, undefined, "warning");
+        rawViolations.push(...flatWarnings);
+        nativeReportedWarnings = flatWarnings.length;
       }
       if (Array.isArray(rawObj.violations)) {
-        rawViolations = rawObj.violations;
-        nativeReportedErrors = rawViolations.length;
+        const flatViolations = flattenVerboseDrcViolations(rawObj.violations);
+        rawViolations.push(...flatViolations);
       }
       if (typeof rawObj.passed === "boolean") {
         passed = rawObj.passed;
@@ -221,13 +266,19 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       }
     } else if (typeof rawResult === "boolean") {
       passed = rawResult;
-      nativeReportedErrors = rawResult ? 0 : 1;
       if (!passed) {
-        rawViolations.push({
-          message: "Native PCB DRC check failed without detailed violation records.",
-          severity: "error",
-          rule: "General"
-        });
+        const fallbackRecords = editorErrorList ? flattenVerboseDrcViolations(editorErrorList) : [];
+        if (fallbackRecords.length > 0) {
+          rawViolations.push(...fallbackRecords);
+          nativeReportedErrors = fallbackRecords.length;
+        } else {
+          nativeReportedErrors = 1;
+          rawViolations.push({
+            message: "Native PCB DRC check failed without detailed violation records.",
+            severity: "error",
+            rule: "General"
+          });
+        }
       }
     }
 
@@ -240,49 +291,13 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       passed = false;
     }
 
-    // Optional comparison against editor-side live DRC error list or state
-    let editorApiQueried = false;
-    let editorErrorCount: number | undefined = undefined;
-    let ruleConfigName: string | undefined = undefined;
     let matched: boolean | null = null;
     let editorNote = "Editor live DRC query not available in connected version.";
-
-    if (compareWithEditor) {
-      try {
-        const drcApi = (eda.pcb_Drc ?? {}) as Record<string, any>;
-        if (typeof drcApi.getDrcErrors === "function") {
-          const list = toArray(await drcApi.getDrcErrors());
-          editorErrorCount = list.length;
-          editorApiQueried = true;
-        } else if (typeof drcApi.getErrors === "function") {
-          const list = toArray(await drcApi.getErrors());
-          editorErrorCount = list.length;
-          editorApiQueried = true;
-        } else if (typeof drcApi.getLastResult === "function") {
-          const last = await drcApi.getLastResult();
-          if (Array.isArray(last)) {
-            editorErrorCount = last.length;
-            editorApiQueried = true;
-          } else if (last && typeof last === "object" && Array.isArray((last as any).errors)) {
-            editorErrorCount = (last as any).errors.length;
-            editorApiQueried = true;
-          }
-        }
-
-        const activeConfig = await optionalCall(() => drcApi.getCurrentRuleConfiguration?.());
-        if (activeConfig && typeof activeConfig === "object") {
-          ruleConfigName = stringOrUndefined((activeConfig as any).name ?? (activeConfig as any).ruleName);
-        }
-
-        if (editorApiQueried && editorErrorCount !== undefined) {
-          matched = editorErrorCount === totalErrors;
-          editorNote = matched
-            ? `DRC check results match editor live error state (${totalErrors} error(s)).`
-            : `Discrepancy: check returned ${totalErrors} error(s) vs editor reported ${editorErrorCount} error(s).`;
-        }
-      } catch {
-        // Non-fatal if editor error query is not implemented
-      }
+    if (compareWithEditor && editorApiQueried && editorErrorCount !== undefined) {
+      matched = editorErrorCount === totalErrors;
+      editorNote = matched
+        ? `DRC check results match editor live error state (${totalErrors} error(s)).`
+        : `Discrepancy: check returned ${totalErrors} error(s) vs editor reported ${editorErrorCount} error(s).`;
     }
 
     const editorComparison: EditorDrcComparison = {
@@ -300,6 +315,14 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       limit
     });
 
+    const includeRaw = Boolean(params.includeRaw);
+    const outputViolations = includeRaw
+      ? filtered
+      : filtered.map((v) => {
+          const { raw: _raw, ...rest } = v;
+          return rest;
+        });
+
     return {
       executionId,
       executedAt,
@@ -308,9 +331,24 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       violationsCount: normalizedViolations.length,
       errorsCount: totalErrors,
       warningsCount: totalWarnings,
-      violationsReturned: filtered.length,
-      violations: filtered,
-      errors: filtered.filter((v) => v.severity === "error").map((v) => v.raw),
+      violationsReturned: outputViolations.length,
+      violations: outputViolations,
+      errors: filtered
+        .filter((v) => v.severity === "error")
+        .map((v) =>
+          includeRaw
+            ? v.raw
+            : {
+                id: v.id,
+                rule: v.rule,
+                category: v.category,
+                message: v.message,
+                ...(v.layer ? { layer: v.layer } : {}),
+                nets: v.nets,
+                primitiveIds: v.primitiveIds,
+                ...(v.coordinates ? { coordinates: v.coordinates } : {})
+              }
+        ),
       summary,
       editorComparison,
       target: currentTarget,
@@ -318,7 +356,7 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       durationMs,
       strict,
       warnings: filterWarnings,
-      rawResult: sanitize(rawResult)
+      ...(includeRaw ? { rawResult: sanitize(rawResult) } : {})
     };
   }
 
@@ -384,17 +422,22 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
 
     if (allNetsDetails.length > 0) {
       for (const net of allNetsDetails) {
-        const name = String(net.name ?? net.netName ?? "");
+        const name = typeof net === "string" ? net.trim() : String(net?.name ?? net?.netName ?? net?.net ?? "").trim();
         const isRouted = Boolean(
-          net.isRouted === true ||
-          (net.unroutedCount === 0 && (net.trackCount > 0 || net.routedCount > 0)) ||
-          (netLengths && (netLengths[name] ?? 0) > 0)
+          typeof net === "object" &&
+          net !== null &&
+          (net.isRouted === true ||
+            (net.unroutedCount === 0 && (net.trackCount > 0 || net.routedCount > 0)) ||
+            (netLengths && (netLengths[name] ?? 0) > 0))
         );
         if (isRouted) {
           routedCount++;
         } else if (name) {
           unroutedNetNames.push(name);
         }
+      }
+      if (unroutedNetNames.length === 0 && routedCount === 0 && names.length > 0) {
+        unroutedNetNames.push(...names);
       }
     } else if (netLengths) {
       for (const [name, len] of Object.entries(netLengths)) {
