@@ -4,6 +4,31 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.5.0` (Extension `0.6.2`)
+
+- fix(schematic): recover Protel2 nets in findNet and unwrap package object in searchLibrary
+- fix(documents): list closed project docs and support cross-tab compareSchematicPcb
+- fix(sdk): align mutations, constraint readers, and footprint unwrapping with official EasyEDA Pro APIs
+- fix(pcb): format DRC messages, unwrap 3D footprints, populate unrouted nets and fix export extensions
+- fix(export): auto-detect scope, fix image/pdf/archive exports and remove fake stubs
+- fix(library): unwrap object footprint metadata, resolve native symbol pins, and skip non-part symbols in device reports
+- fix(schematic): recover native Protel2 nets, fix ERC warnings, compact traceComponent, and filter SPICE symbols
+- fix: harden bridge stability, SDK alignment, security, and performance for v1.5.0
+- test: expand regression and edge-case coverage for issues #56, #58, #62, and #63
+- test(pcb): expand BoardOutline layer resolution and layer-10 exclusion coverage
+- test(drc): expand grouped violation flattening and fallback coverage
+- test(pcb): expand copper zone pour/fill/poured/region edge-case coverage
+- fix(pcb): discover copper pours and fill regions via pcb_PrimitivePour and pcb_PrimitiveFill
+- fix(drc): request verbose violations from pcb_Drc.check and flatten grouped DRC records
+- fix(pcb): resolve BoardOutline layer by name first and fall back to layer 11
+- fix(sync): read SDK state getters and avoid false mismatches in compareSchematicPcb
+- fix(export): use native sys_FileManager for project archive export and reject stub fallback
+- fix(pcb): use positional signatures for pcb_PrimitiveLine.create and pcb_PrimitiveVia.create and align units to mil
+- fix(bridge): handle concurrent MCP clients via peer relay and port-in-use recovery
+- fix(schematic): discover and safely handle component-backed net ports
+- docs: link and recommend HEA (Hardware Engineering Assistant) skills suite
+- feat(ci): support stage and beta pre-releases in release action
+
 ## `1.5.0-beta.2` (Extension `0.6.2-beta.0`)
 
 - fix(schematic): recover Protel2 nets in findNet and unwrap package object in searchLibrary
