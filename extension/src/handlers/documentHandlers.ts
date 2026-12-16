@@ -127,28 +127,56 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
     const docMap = new Map<string, NormalizedDocumentItem>();
 
     // 1. Ingest documents from project structure
+    const projectUuid = isRecord(projectInfo) ? (projectInfo.uuid as string | undefined) : activeIdentity.projectId;
+    const projectName = isRecord(projectInfo)
+      ? ((projectInfo.name ?? projectInfo.friendlyName) as string | undefined)
+      : activeIdentity.projectName;
+
+    const addClosedDoc = (rawDoc: Record<string, unknown>, fallbackType?: "schematic" | "pcb") => {
+      const docId = String(rawDoc.uuid ?? rawDoc.documentUuid ?? rawDoc.id ?? "").trim();
+      if (!docId || docMap.has(docId)) return;
+
+      const docIdentity = extractDocumentIdentity({
+        ...rawDoc,
+        ...(fallbackType && rawDoc.documentType === undefined && rawDoc.doctype === undefined
+          ? { documentType: fallbackType === "schematic" ? 1 : 3 }
+          : {}),
+        parentProjectUuid: projectUuid ?? rawDoc.parentProjectUuid,
+        projectName: projectName ?? rawDoc.projectName
+      });
+
+      docMap.set(docId, {
+        documentId: docId,
+        documentName: docIdentity.documentName,
+        documentType: docIdentity.documentType,
+        projectId: docIdentity.projectId,
+        projectName: docIdentity.projectName,
+        isOpen: false,
+        isActive: false,
+        identity: docIdentity
+      });
+    };
+
     if (isRecord(projectInfo)) {
       const rawProjectDocs = extractProjectDocuments(projectInfo.data);
       for (const rawDoc of rawProjectDocs) {
-        const docId = String(rawDoc.uuid ?? rawDoc.documentUuid ?? rawDoc.id ?? "");
-        if (!docId) continue;
+        addClosedDoc(rawDoc);
+      }
+    }
 
-        const docIdentity = extractDocumentIdentity({
-          ...rawDoc,
-          parentProjectUuid: projectInfo.uuid ?? rawDoc.parentProjectUuid,
-          projectName: projectInfo.name ?? rawDoc.projectName
-        });
-
-        docMap.set(docId, {
-          documentId: docId,
-          documentName: docIdentity.documentName,
-          documentType: docIdentity.documentType,
-          projectId: docIdentity.projectId,
-          projectName: docIdentity.projectName,
-          isOpen: false,
-          isActive: false,
-          identity: docIdentity
-        });
+    // 1b. Also query official dmt_Schematic / dmt_Pcb listings so closed project documents are discovered
+    const allSchematics = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicsInfo?.()));
+    for (const sch of allSchematics) {
+      if (isRecord(sch)) {
+        addClosedDoc(sch, "schematic");
+      }
+    }
+    const allPcbs = toArray(
+      await optionalCall(() => eda.dmt_Pcb?.getAllPcbsInfo?.() ?? (eda.dmt_Pcb as any)?.getAllPcbInfo?.())
+    );
+    for (const pcb of allPcbs) {
+      if (isRecord(pcb)) {
+        addClosedDoc(pcb, "pcb");
       }
     }
 

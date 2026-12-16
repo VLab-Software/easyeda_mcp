@@ -192,6 +192,65 @@ describe("schematicPcbSyncMutations", () => {
       expect(r1?.pcb?.footprint).toBe("R_1206");
     });
 
+    it("temporarily focuses the counterpart tab when EasyEDA Pro scopes sch_/pcb_ APIs to the active tab and restores original focus", async () => {
+      let activeDoc: "schematic" | "pcb" = "schematic";
+      const openDocSpy = vi.fn(async (docId: string) => {
+        if (docId === "pcb-1") activeDoc = "pcb";
+        if (docId === "sch-1") activeDoc = "schematic";
+        return true;
+      });
+
+      const scopedApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () =>
+            activeDoc === "schematic"
+              ? { uuid: "sch-1", documentType: 1, parentProjectUuid: "proj-1", tabId: "tab-sch" }
+              : { uuid: "pcb-1", documentType: 3, parentProjectUuid: "proj-1", tabId: "tab-pcb" }
+          )
+        },
+        dmt_Pcb: {
+          getAllPcbsInfo: vi.fn(async () => [{ uuid: "pcb-1", name: "Main.epcb" }])
+        },
+        dmt_Schematic: {
+          getAllSchematicsInfo: vi.fn(async () => [{ uuid: "sch-1", name: "Main.esch" }])
+        },
+        dmt_EditorControl: {
+          openDocument: openDocSpy
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () =>
+            activeDoc === "schematic" ? [{ primitiveId: "s1", designator: "R1", footprint: { name: "0603" } }] : []
+          )
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => (activeDoc === "schematic" ? ["GND", "VCC"] : []))
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () =>
+            activeDoc === "pcb" ? [{ primitiveId: "p1", designator: "R1", footprint: { name: "0603" }, layer: 1 }] : []
+          )
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => (activeDoc === "pcb" ? ["GND", "VCC"] : []))
+        }
+      };
+
+      const fromSch = await compareSchematicPcb(() => scopedApi);
+      expect(fromSch.syncStatus).toBe("in_sync");
+      expect(fromSch.syncScore).toBe(100);
+      expect(fromSch.summary.matchedComponentCount).toBe(1);
+      expect(fromSch.summary.matchedNetCount).toBe(2);
+      expect(activeDoc).toBe("schematic");
+
+      activeDoc = "pcb";
+      const fromPcb = await compareSchematicPcb(() => scopedApi);
+      expect(fromPcb.syncStatus).toBe("in_sync");
+      expect(fromPcb.syncScore).toBe(100);
+      expect(fromPcb.summary.matchedComponentCount).toBe(1);
+      expect(fromPcb.summary.matchedNetCount).toBe(2);
+      expect(activeDoc).toBe("pcb");
+    });
+
     it("reports no_pcb when no PCB components or nets exist", async () => {
       const mockApi: EasyEdaApi = {
         dmt_SelectControl: {

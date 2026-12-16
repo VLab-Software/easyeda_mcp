@@ -1,6 +1,7 @@
 import {
   apiError,
   extractFootprintName,
+  inferDocumentType,
   isRecord,
   numeric,
   optionalCall,
@@ -8,6 +9,7 @@ import {
   toArray
 } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity, type DocumentIdentity } from "../identity.js";
+import { collectTabsFromTree, extractProjectDocuments } from "../handlers/documentHandlers.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
 import type { MutationRecord } from "../../../src/mutation/contracts.js";
@@ -140,34 +142,39 @@ export function areFootprintsCompatible(schFp?: string, pcbFp?: string): boolean
   return false;
 }
 
-export async function compareSchematicPcb(
-  api: () => EasyEdaApi,
-  params: Record<string, any> = {}
-): Promise<SchematicPcbComparisonReport> {
-  const eda = api();
+interface SchematicSideSnapshot {
+  schCompMap: Map<
+    string,
+    {
+      primitiveId: string;
+      designator: string;
+      value?: string;
+      footprint?: string;
+      pinCount?: number;
+      sheet?: string;
+    }
+  >;
+  netNames: Set<string>;
+}
 
-  // 1. Identify active document and project documents
-  const documentInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
-  const activeIdentity = extractDocumentIdentity(documentInfo, undefined, "native_api");
+interface PcbSideSnapshot {
+  pcbCompMap: Map<
+    string,
+    {
+      primitiveId: string;
+      designator: string;
+      footprint?: string;
+      padCount?: number;
+      layer?: string | number;
+      x?: number;
+      y?: number;
+    }
+  >;
+  netNames: Set<string>;
+  rawComponentCount: number;
+}
 
-  let schematicTarget: DocumentIdentity | undefined;
-  let pcbTarget: DocumentIdentity | undefined;
-
-  if (activeIdentity.documentType === "schematic") {
-    schematicTarget = activeIdentity;
-  } else if (activeIdentity.documentType === "pcb") {
-    pcbTarget = activeIdentity;
-  }
-
-  // Check expected target guards if supplied
-  if (params.schematicTarget && schematicTarget) {
-    assertDocumentTargetMatch(params.schematicTarget, schematicTarget);
-  }
-  if (params.pcbTarget && pcbTarget) {
-    assertDocumentTargetMatch(params.pcbTarget, pcbTarget);
-  }
-
-  // 2. Fetch Schematic Data
+async function collectSchematicSide(eda: EasyEdaApi): Promise<SchematicSideSnapshot> {
   let rawSchComponents: unknown[] = [];
   if (eda.sch_PrimitiveComponent?.getAll) {
     rawSchComponents = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAll(undefined, true)));
@@ -187,7 +194,6 @@ export async function compareSchematicPcb(
     rawSchNets = toArray(await optionalCall(() => eda.sch_Net.getAllNets()));
   }
 
-  // Optional Protel2 netlist fallback for schematic nets and pin counts
   const netlistNets = new Set<string>();
   const netlistPinsByDesignator = new Map<string, Set<string>>();
   const netlistText = rawSchNets.length === 0 ? await readSchematicNetlistText(eda) : undefined;
@@ -213,59 +219,7 @@ export async function compareSchematicPcb(
     }
   }
 
-  // 3. Fetch PCB Data
-  let rawPcbComponents: unknown[] = [];
-  if (eda.pcb_PrimitiveComponent?.getAll) {
-    rawPcbComponents = toArray(await optionalCall(() => eda.pcb_PrimitiveComponent.getAll()));
-  }
-
-  let rawPcbNets: unknown[] = [];
-  if (eda.pcb_Net?.getAllNetsName) {
-    rawPcbNets = toArray(await optionalCall(() => eda.pcb_Net.getAllNetsName()));
-  } else if (eda.pcb_Net?.getAllNetName) {
-    rawPcbNets = toArray(await optionalCall(() => eda.pcb_Net.getAllNetName()));
-  }
-
-  // Optional PCB pad map for components whose instances don't inline pads
-  const pcbPadCountByCompId = new Map<string, number>();
-  const pcbPadCountByDesignator = new Map<string, number>();
-  if (eda.pcb_PrimitivePad?.getAll) {
-    const rawPads = toArray(await optionalCall(() => eda.pcb_PrimitivePad.getAll()));
-    for (const pad of rawPads) {
-      if (!isRecord(pad)) continue;
-      const parentId = stringOrUndefined(
-        readSdkProp(pad, ["getState_ParentComponentPrimitiveId"], ["parentComponentPrimitiveId", "componentId"])
-      );
-      if (parentId) {
-        pcbPadCountByCompId.set(parentId, (pcbPadCountByCompId.get(parentId) ?? 0) + 1);
-      }
-      const parentDes = stringOrUndefined(
-        readSdkProp(pad, ["getState_ComponentDesignator"], ["componentDesignator", "designator"])
-      );
-      if (parentDes) {
-        const key = parentDes.toUpperCase();
-        pcbPadCountByDesignator.set(key, (pcbPadCountByDesignator.get(key) ?? 0) + 1);
-      }
-    }
-  }
-
-  // If no PCB components and no PCB nets, and active doc is schematic, check if PCB document exists
-  const pcbFound =
-    rawPcbComponents.length > 0 || rawPcbNets.length > 0 || (pcbTarget && pcbTarget.documentType === "pcb");
-
-  // Map Schematic Components by designator
-  const schCompMap = new Map<
-    string,
-    {
-      primitiveId: string;
-      designator: string;
-      value?: string;
-      footprint?: string;
-      pinCount?: number;
-      sheet?: string;
-    }
-  >();
-
+  const schCompMap: SchematicSideSnapshot["schCompMap"] = new Map();
   const pinDerivedSchNets = new Set<string>();
 
   for (const item of rawSchComponents) {
@@ -300,8 +254,6 @@ export async function compareSchematicPcb(
     }
 
     const netlistPinCount = netlistPinsByDesignator.get(designator.toUpperCase())?.size;
-    // Only record pinCount when pins were actually resolved (> 0); avoid false 0-pin mismatches
-    // when cross-document pin queries return empty arrays.
     const pinCount =
       pinsList.length > 0 ? pinsList.length : netlistPinCount && netlistPinCount > 0 ? netlistPinCount : undefined;
 
@@ -315,20 +267,48 @@ export async function compareSchematicPcb(
     });
   }
 
-  // Map PCB Components by designator
-  const pcbCompMap = new Map<
-    string,
-    {
-      primitiveId: string;
-      designator: string;
-      footprint?: string;
-      padCount?: number;
-      layer?: string | number;
-      x?: number;
-      y?: number;
-    }
-  >();
+  const netNames = new Set(
+    [...rawSchNets.map((n) => String(n).trim()), ...netlistNets, ...pinDerivedSchNets].filter(Boolean)
+  );
+  return { schCompMap, netNames };
+}
 
+async function collectPcbSide(eda: EasyEdaApi): Promise<PcbSideSnapshot> {
+  let rawPcbComponents: unknown[] = [];
+  if (eda.pcb_PrimitiveComponent?.getAll) {
+    rawPcbComponents = toArray(await optionalCall(() => eda.pcb_PrimitiveComponent.getAll()));
+  }
+
+  let rawPcbNets: unknown[] = [];
+  if (eda.pcb_Net?.getAllNetsName) {
+    rawPcbNets = toArray(await optionalCall(() => eda.pcb_Net.getAllNetsName()));
+  } else if (eda.pcb_Net?.getAllNetName) {
+    rawPcbNets = toArray(await optionalCall(() => eda.pcb_Net.getAllNetName()));
+  }
+
+  const pcbPadCountByCompId = new Map<string, number>();
+  const pcbPadCountByDesignator = new Map<string, number>();
+  if (eda.pcb_PrimitivePad?.getAll) {
+    const rawPads = toArray(await optionalCall(() => eda.pcb_PrimitivePad.getAll()));
+    for (const pad of rawPads) {
+      if (!isRecord(pad)) continue;
+      const parentId = stringOrUndefined(
+        readSdkProp(pad, ["getState_ParentComponentPrimitiveId"], ["parentComponentPrimitiveId", "componentId"])
+      );
+      if (parentId) {
+        pcbPadCountByCompId.set(parentId, (pcbPadCountByCompId.get(parentId) ?? 0) + 1);
+      }
+      const parentDes = stringOrUndefined(
+        readSdkProp(pad, ["getState_ComponentDesignator"], ["componentDesignator", "designator"])
+      );
+      if (parentDes) {
+        const key = parentDes.toUpperCase();
+        pcbPadCountByDesignator.set(key, (pcbPadCountByDesignator.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  const pcbCompMap: PcbSideSnapshot["pcbCompMap"] = new Map();
   for (const item of rawPcbComponents) {
     if (!isRecord(item)) continue;
     const primitiveId = String(readSdkProp(item, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"]) ?? "").trim();
@@ -358,6 +338,229 @@ export async function compareSchematicPcb(
       y: numeric(readSdkProp(item, ["getState_Y"], ["y", "centerY"]))
     });
   }
+
+  const netNames = new Set(rawPcbNets.map((n) => String(n).trim()).filter(Boolean));
+  return { pcbCompMap, netNames, rawComponentCount: rawPcbComponents.length };
+}
+
+async function findCounterpartDoc(
+  eda: EasyEdaApi,
+  wantedType: "schematic" | "pcb",
+  preferredId?: string
+): Promise<{ documentId: string; tabId?: string } | undefined> {
+  const candidates: Array<{ documentId: string; tabId?: string; type: string }> = [];
+
+  const tree = await optionalCall(() => eda.dmt_EditorControl?.getSplitScreenTree?.());
+  for (const tab of collectTabsFromTree(tree)) {
+    if (!tab.documentUuid) continue;
+    candidates.push({
+      documentId: tab.documentUuid,
+      tabId: tab.tabId || undefined,
+      type: inferDocumentType({ documentType: tab.documentType, name: tab.title }) as string
+    });
+  }
+
+  const projectInfo = await optionalCall(() => eda.dmt_Project?.getCurrentProjectInfo?.());
+  if (isRecord(projectInfo)) {
+    for (const doc of extractProjectDocuments(projectInfo.data)) {
+      const documentId = stringOrUndefined(doc.uuid ?? doc.documentUuid ?? doc.id);
+      if (documentId) {
+        candidates.push({ documentId, type: inferDocumentType(doc) as string });
+      }
+    }
+  }
+
+  if (wantedType === "schematic") {
+    const schematics = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicsInfo?.()));
+    for (const sch of schematics) {
+      if (!isRecord(sch)) continue;
+      const pages = Array.isArray(sch.pages) ? sch.pages : [];
+      for (const page of pages) {
+        if (isRecord(page)) {
+          const pageUuid = stringOrUndefined(page.uuid ?? page.documentUuid ?? page.id);
+          if (pageUuid) candidates.push({ documentId: pageUuid, type: "schematic" });
+        }
+      }
+      const schUuid = stringOrUndefined(sch.uuid ?? sch.documentUuid ?? sch.id);
+      if (schUuid) candidates.push({ documentId: schUuid, type: "schematic" });
+    }
+  } else {
+    const pcbs = toArray(
+      await optionalCall(() => eda.dmt_Pcb?.getAllPcbsInfo?.() ?? (eda.dmt_Pcb as any)?.getAllPcbInfo?.())
+    );
+    for (const pcb of pcbs) {
+      if (!isRecord(pcb)) continue;
+      const pcbUuid = stringOrUndefined(pcb.uuid ?? pcb.documentUuid ?? pcb.id);
+      if (pcbUuid) candidates.push({ documentId: pcbUuid, type: "pcb" });
+    }
+  }
+
+  const matching = candidates.filter((c) => c.type === wantedType);
+  const chosen =
+    (preferredId ? matching.find((c) => c.documentId === preferredId) : undefined) ??
+    matching.find((c) => c.tabId) ??
+    matching[0];
+  if (!chosen) return undefined;
+  const openMatch = matching.find((c) => c.documentId === chosen.documentId && c.tabId);
+  return { documentId: chosen.documentId, tabId: openMatch?.tabId ?? chosen.tabId };
+}
+
+async function focusCounterpart(eda: EasyEdaApi, doc: { documentId: string; tabId?: string }): Promise<boolean> {
+  const control = eda.dmt_EditorControl;
+  if (!control) return false;
+  if (doc.tabId && typeof control.activateDocument === "function") {
+    const ok = await optionalCall(async () => {
+      await control.activateDocument(doc.tabId);
+      return true;
+    });
+    if (ok) return true;
+  }
+  if (typeof control.openDocument === "function") {
+    const ok = await optionalCall(async () => {
+      await control.openDocument(doc.documentId);
+      return true;
+    });
+    if (ok) return true;
+  }
+  return false;
+}
+
+async function waitForDocType(
+  eda: EasyEdaApi,
+  wantedType: "schematic" | "pcb",
+  timeoutMs = 2500
+): Promise<DocumentIdentity | undefined> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    const info = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+    const identity = extractDocumentIdentity(info, undefined, "native_api");
+    if (identity.documentType === wantedType) return identity;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
+  return undefined;
+}
+
+async function collectFromCounterpartTab<T>(
+  eda: EasyEdaApi,
+  original: DocumentIdentity,
+  wantedType: "schematic" | "pcb",
+  params: Record<string, any>,
+  collect: () => Promise<T>
+): Promise<{ result?: T; identity?: DocumentIdentity; warning?: string }> {
+  const preferredId =
+    wantedType === "schematic"
+      ? stringOrUndefined(params.schematicTarget?.documentId)
+      : stringOrUndefined(params.pcbTarget?.documentId);
+  const counterpart = await findCounterpartDoc(eda, wantedType, preferredId);
+  if (!counterpart) {
+    return {};
+  }
+  const focused = await focusCounterpart(eda, counterpart);
+  if (!focused) {
+    return {};
+  }
+
+  try {
+    const identity = await waitForDocType(eda, wantedType);
+    if (!identity) {
+      return {
+        warning: `Timed out waiting for the ${wantedType} document (${counterpart.documentId}) to activate during cross-document comparison.`
+      };
+    }
+    if (wantedType === "schematic" && params.schematicTarget) {
+      assertDocumentTargetMatch(params.schematicTarget, identity);
+    }
+    if (wantedType === "pcb" && params.pcbTarget) {
+      assertDocumentTargetMatch(params.pcbTarget, identity);
+    }
+    const result = await collect();
+    return {
+      result,
+      identity,
+      warning: `Temporarily focused the ${wantedType} document (${counterpart.documentId}) to read document-scoped EasyEDA Pro data and restored the original tab afterwards.`
+    };
+  } finally {
+    if (original.documentId) {
+      const restored = await focusCounterpart(eda, { documentId: original.documentId, tabId: original.tabId });
+      if (restored && (original.documentType === "schematic" || original.documentType === "pcb")) {
+        await waitForDocType(eda, original.documentType, 2000);
+      }
+    }
+  }
+}
+
+export async function compareSchematicPcb(
+  api: () => EasyEdaApi,
+  params: Record<string, any> = {}
+): Promise<SchematicPcbComparisonReport> {
+  const eda = api();
+
+  // 1. Identify active document and project documents
+  const documentInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+  const activeIdentity = extractDocumentIdentity(documentInfo, undefined, "native_api");
+
+  let schematicTarget: DocumentIdentity | undefined;
+  let pcbTarget: DocumentIdentity | undefined;
+
+  if (activeIdentity.documentType === "schematic") {
+    schematicTarget = activeIdentity;
+  } else if (activeIdentity.documentType === "pcb") {
+    pcbTarget = activeIdentity;
+  }
+
+  // Check expected target guards if supplied
+  if (params.schematicTarget && schematicTarget) {
+    assertDocumentTargetMatch(params.schematicTarget, schematicTarget);
+  }
+  if (params.pcbTarget && pcbTarget) {
+    assertDocumentTargetMatch(params.pcbTarget, pcbTarget);
+  }
+
+  const warnings: string[] = [];
+  const allowDocumentSwitch = params.allowDocumentSwitch !== false;
+
+  // 2 & 3. Fetch Schematic and PCB Data, automatically reading the counterpart tab when
+  // EasyEDA Pro's document-scoped APIs return empty for the unfocused document.
+  let schSide: SchematicSideSnapshot;
+  let pcbSide: PcbSideSnapshot;
+
+  if (activeIdentity.documentType === "pcb") {
+    pcbSide = await collectPcbSide(eda);
+    schSide = await collectSchematicSide(eda);
+    if (allowDocumentSwitch && schSide.schCompMap.size === 0 && schSide.netNames.size === 0) {
+      const switched = await collectFromCounterpartTab(eda, activeIdentity, "schematic", params, () =>
+        collectSchematicSide(eda)
+      );
+      if (switched.result) {
+        schSide = switched.result;
+        schematicTarget = switched.identity;
+      }
+      if (switched.warning) warnings.push(switched.warning);
+    }
+  } else {
+    schSide = await collectSchematicSide(eda);
+    pcbSide = await collectPcbSide(eda);
+    if (
+      allowDocumentSwitch &&
+      activeIdentity.documentType === "schematic" &&
+      pcbSide.pcbCompMap.size === 0 &&
+      pcbSide.netNames.size === 0
+    ) {
+      const switched = await collectFromCounterpartTab(eda, activeIdentity, "pcb", params, () => collectPcbSide(eda));
+      if (switched.result) {
+        pcbSide = switched.result;
+        pcbTarget = switched.identity;
+      }
+      if (switched.warning) warnings.push(switched.warning);
+    }
+  }
+
+  const { schCompMap } = schSide;
+  const { pcbCompMap } = pcbSide;
+
+  // If no PCB components and no PCB nets, and active doc is schematic, check if PCB document exists
+  const pcbFound =
+    pcbSide.rawComponentCount > 0 || pcbSide.netNames.size > 0 || (pcbTarget && pcbTarget.documentType === "pcb");
 
   // 4. Compare Components
   const allDesignatorKeys = Array.from(new Set([...schCompMap.keys(), ...pcbCompMap.keys()])).sort();
@@ -449,11 +652,8 @@ export async function compareSchematicPcb(
   }
 
   // 5. Compare Nets
-  const warnings: string[] = [];
-  const schNetNames = new Set(
-    [...rawSchNets.map((n) => String(n).trim()), ...netlistNets, ...pinDerivedSchNets].filter(Boolean)
-  );
-  const pcbNetNames = new Set(rawPcbNets.map((n) => String(n).trim()).filter(Boolean));
+  const schNetNames = schSide.netNames;
+  const pcbNetNames = pcbSide.netNames;
   const schematicNetsUnavailableOnPcbTab =
     activeIdentity.documentType === "pcb" && schNetNames.size === 0 && pcbNetNames.size > 0;
 
