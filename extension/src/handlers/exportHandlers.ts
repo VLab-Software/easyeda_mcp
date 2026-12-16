@@ -180,12 +180,17 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
     const list = toArray(rawResults);
     const results = list.slice(0, limit).map((item: any) => {
       if (!item || typeof item !== "object") return item;
+      const rawPkg = item.package ?? item.footprint ?? item.packageName;
+      const pkgName =
+        rawPkg && typeof rawPkg === "object"
+          ? (rawPkg.name ?? rawPkg.footprintName ?? rawPkg.title ?? rawPkg.uuid)
+          : rawPkg;
       return {
         uuid: item.uuid ?? item.id,
         name: item.name ?? item.title,
         lcscCode: item.lcscCode ?? item.code ?? item.orderCode ?? item.partNumber,
         deviceType: item.deviceType ?? item.type,
-        package: item.package ?? item.footprint ?? item.packageName,
+        package: pkgName,
         manufacturer: item.manufacturer ?? item.mfr,
         description: item.description ?? item.comment,
         inStock: item.inStock ?? item.stock,

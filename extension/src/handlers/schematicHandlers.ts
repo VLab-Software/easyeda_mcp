@@ -276,7 +276,34 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
       }
     }
 
-    // Fallback: if native sch_Net returned no matches on a schematic, search snapshot-inferred nets
+    // Fallback 1: native Protel2 netlist when sch_Net.getAllNetsName() returns no matches on a schematic
+    if (nets.length < limit && currentTarget.documentType === "schematic") {
+      const nativeData = await optionalCall(() => collectNativeNetlist(eda, false));
+      if (nativeData?.status === "available" && nativeData.text) {
+        try {
+          const parsed = parseProtel2(nativeData.text);
+          for (const [netName, members] of parsed) {
+            const cleanName = netName.trim();
+            if (cleanName && cleanName.toLowerCase().includes(query) && !nets.some((n) => n.name === cleanName)) {
+              nets.push({
+                name: cleanName,
+                source: "native_schematic",
+                detail: {
+                  source: "native_netlist",
+                  memberCount: members.length,
+                  members: members.slice(0, 20)
+                }
+              });
+              if (nets.length >= limit) break;
+            }
+          }
+        } catch {
+          // Fall through to snapshot inference
+        }
+      }
+    }
+
+    // Fallback 2: if native sch_Net and Protel2 returned fewer than limit matches, search snapshot-inferred nets
     if (nets.length < limit && currentTarget.documentType === "schematic" && eda.sch_PrimitiveComponent?.getAll) {
       const snapshot = await optionalCall(() => getOrFetchSnapshot({ allPages: true, includeRaw: false }, false));
       if (snapshot?.nets) {

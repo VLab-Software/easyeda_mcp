@@ -440,5 +440,33 @@ describe("Extension Schematic Handlers - Native Nets and ERC", () => {
       expect(result.ports[0].name).toBe("RXD");
       expect(result.buses[0].name).toBe("DATA[0..3]");
     });
+
+    it("findNet recovers schematic nets via Protel2 netlist when sch_Net.getAllNetsName returns empty", async () => {
+      const mockApi: any = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: 1,
+            uuid: "sch-1",
+            parentProjectUuid: "proj-1"
+          }))
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => [])
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async () => [])
+        },
+        sch_ManufactureData: {
+          getNetlistFile: vi.fn(async () => ({
+            text: async () => "(\nSPI0_SCK\nU1-5\nU2-1\n)\n(\nSPI0_MOSI\nU1-6\nU2-2\n)\n"
+          }))
+        }
+      };
+
+      const handlers = createSchematicHandlers(() => mockApi);
+      const res = (await handlers.findNet({ query: "SPI0" })) as any;
+      expect(res.count).toBe(2);
+      expect(res.nets.map((n: any) => n.name)).toEqual(["SPI0_SCK", "SPI0_MOSI"]);
+    });
   });
 });
