@@ -1,4 +1,12 @@
-import { apiError, isRecord, numeric, optionalCall, stringOrUndefined, toArray } from "../helpers.js";
+import {
+  apiError,
+  extractFootprintName,
+  isRecord,
+  numeric,
+  optionalCall,
+  stringOrUndefined,
+  toArray
+} from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity, type DocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
@@ -301,7 +309,7 @@ export async function compareSchematicPcb(
       primitiveId,
       designator,
       value: stringOrUndefined(readSdkProp(item, ["getState_Value"], ["value", "comment"])),
-      footprint: stringOrUndefined(readSdkProp(item, ["getState_Footprint"], ["footprint", "package"])),
+      footprint: extractFootprintName(readSdkProp(item, ["getState_Footprint"], ["footprint", "package"])),
       pinCount,
       sheet: stringOrUndefined(readSdkProp(item, ["getState_Sheet"], ["sheet", "pageId"]))
     });
@@ -343,7 +351,7 @@ export async function compareSchematicPcb(
     pcbCompMap.set(designator.toUpperCase(), {
       primitiveId,
       designator,
-      footprint: stringOrUndefined(readSdkProp(item, ["getState_Footprint"], ["footprint", "package"])),
+      footprint: extractFootprintName(readSdkProp(item, ["getState_Footprint"], ["footprint", "package"])),
       padCount,
       layer: rawLayer !== undefined ? (rawLayer as string | number) : undefined,
       x: numeric(readSdkProp(item, ["getState_X"], ["x", "centerX"])),

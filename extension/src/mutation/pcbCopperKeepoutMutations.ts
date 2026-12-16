@@ -330,6 +330,26 @@ export function normalizeCopperZone(
   };
 }
 
+function buildComplexPolygonFromPoints(eda: EasyEdaApi, points: Array<{ x: number; y: number }>): unknown {
+  if (!eda.pcb_MathPolygon?.createPolygon || points.length === 0) {
+    return undefined;
+  }
+  const polyArgs: Array<number | string> = [points[0].x, points[0].y, "L"];
+  for (let i = 1; i < points.length; i++) {
+    polyArgs.push(points[i].x, points[i].y);
+  }
+  return eda.pcb_MathPolygon.createPolygon(polyArgs);
+}
+
+function mapKeepoutTypeToRuleTypes(keepoutType?: string): number[] {
+  const t = String(keepoutType ?? "all").toLowerCase();
+  if (t.includes("comp")) return [2];
+  if (t.includes("track") || t.includes("rout") || t.includes("wire")) return [5];
+  if (t.includes("via")) return [3];
+  if (t.includes("pour") || t.includes("copper")) return [4];
+  return [1, 2, 3, 4, 5];
+}
+
 export function normalizeKeepout(raw: unknown, includeRaw = false): NormalizedKeepout | null {
   if (!raw || typeof raw !== "object") return null;
 
@@ -337,14 +357,24 @@ export function normalizeKeepout(raw: unknown, includeRaw = false): NormalizedKe
   if (!primitiveId) return null;
 
   const layer = getProp(raw, "getState_Layer", ["layer", "layerId"]) ?? "all";
+  const rawRuleType = getProp(raw, ["getState_RuleType"], ["ruleType"]);
+  let inferredRuleKeepout: string | undefined;
+  if (Array.isArray(rawRuleType) && rawRuleType.length > 0) {
+    if (rawRuleType.length >= 4) inferredRuleKeepout = "all";
+    else if (rawRuleType.includes(2) && !rawRuleType.includes(5)) inferredRuleKeepout = "components";
+    else if (rawRuleType.includes(5) && !rawRuleType.includes(2)) inferredRuleKeepout = "tracks";
+    else inferredRuleKeepout = "all";
+  }
   const keepoutType =
-    stringOrUndefined(getProp(raw, "getState_KeepoutType", ["keepoutType", "type", "restrictionType"])) ?? "all";
+    stringOrUndefined(getProp(raw, "getState_KeepoutType", ["keepoutType", "type", "restrictionType"])) ??
+    inferredRuleKeepout ??
+    "all";
   const locked = Boolean(getProp(raw, "getState_PrimitiveLock", ["locked", "primitiveLock"]));
 
   const rawPath = getProp(
     raw,
-    ["getState_Path", "getState_Points", "getState_Contour"],
-    ["path", "points", "coordinates", "contour"]
+    ["getState_Polygon", "getState_ComplexPolygon", "getState_Path", "getState_Points", "getState_Contour"],
+    ["polygon", "complexPolygon", "path", "points", "coordinates", "contour"]
   );
   const points = parsePoints(rawPath);
   const bounds = computeBounds(points);
@@ -444,8 +474,16 @@ export async function fetchPcbKeepouts(
   } else if (eda.pcb_PrimitiveRegion?.getAll) {
     const regions = toArray(await eda.pcb_PrimitiveRegion.getAll());
     rawList = regions.filter((r: any) => {
+      const ruleType = getProp(r, "getState_RuleType", ["ruleType"]);
+      if (Array.isArray(ruleType) && ruleType.length > 0) {
+        return true;
+      }
       const type = String(getProp(r, "getState_Type", ["type", "regionType"]) ?? "").toLowerCase();
-      return type.includes("keepout") || type.includes("restriction");
+      if (type) {
+        return type.includes("keepout") || type.includes("restriction");
+      }
+      const net = getProp(r, "getState_Net", ["net", "netName"]);
+      return !net;
     });
   }
 
@@ -860,7 +898,28 @@ export async function executePcbCopperKeepoutMutation(
     if (op.action === "create") {
       let createdId: string | undefined;
 
-      if (eda.pcb_PrimitiveCopperArea?.create) {
+      if ((eda as any).pcb_PrimitivePour?.create) {
+        const polygon = buildComplexPolygonFromPoints(eda, op.points) ?? op.points;
+        const fillMethod = op.fillType === "hatched" || op.fillType === "grid" ? "grid" : "solid";
+        const res = await (eda as any).pcb_PrimitivePour.create(
+          op.net,
+          op.layer,
+          polygon,
+          fillMethod,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          false
+        );
+        if (res && typeof res.rebuildCopperRegion === "function") {
+          await optionalCall(() => res.rebuildCopperRegion());
+        }
+        createdId = stringOrUndefined(
+          getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??
+            (typeof res === "string" ? res : undefined)
+        );
+      } else if (eda.pcb_PrimitiveCopperArea?.create) {
         const res = await eda.pcb_PrimitiveCopperArea.create({
           net: op.net,
           layer: op.layer,
@@ -872,7 +931,7 @@ export async function executePcbCopperKeepoutMutation(
           getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??
             (typeof res === "string" ? res : undefined)
         );
-      } else if (eda.pcb_PrimitiveRegion?.create) {
+      } else if (eda.pcb_PrimitiveRegion?.create && !eda.pcb_MathPolygon?.createPolygon) {
         const res = await eda.pcb_PrimitiveRegion.create({
           type: "copperArea",
           layer: op.layer,
@@ -885,7 +944,7 @@ export async function executePcbCopperKeepoutMutation(
             (typeof res === "string" ? res : undefined)
         );
       } else {
-        ensureApi("pcb_PrimitiveCopperArea", "create", eda);
+        ensureApi("pcb_PrimitivePour", "create", eda);
       }
 
       // Readback verification
@@ -912,12 +971,14 @@ export async function executePcbCopperKeepoutMutation(
     }
 
     if (op.action === "modify") {
-      if (eda.pcb_PrimitiveCopperArea?.modify) {
+      if ((eda as any).pcb_PrimitivePour?.modify) {
+        await (eda as any).pcb_PrimitivePour.modify(op.zoneId, op.properties);
+      } else if (eda.pcb_PrimitiveCopperArea?.modify) {
         await eda.pcb_PrimitiveCopperArea.modify(op.zoneId, op.properties);
       } else if (eda.pcb_PrimitiveRegion?.modify) {
         await eda.pcb_PrimitiveRegion.modify(op.zoneId, op.properties);
       } else {
-        ensureApi("pcb_PrimitiveCopperArea", "modify", eda);
+        ensureApi("pcb_PrimitivePour", "modify", eda);
       }
 
       // Readback verification
@@ -939,12 +1000,14 @@ export async function executePcbCopperKeepoutMutation(
     }
 
     if (op.action === "delete") {
-      if (eda.pcb_PrimitiveCopperArea?.delete) {
+      if ((eda as any).pcb_PrimitivePour?.delete) {
+        await (eda as any).pcb_PrimitivePour.delete([op.zoneId]);
+      } else if (eda.pcb_PrimitiveCopperArea?.delete) {
         await eda.pcb_PrimitiveCopperArea.delete([op.zoneId]);
       } else if (eda.pcb_PrimitiveRegion?.delete) {
         await eda.pcb_PrimitiveRegion.delete([op.zoneId]);
       } else {
-        ensureApi("pcb_PrimitiveCopperArea", "delete", eda);
+        ensureApi("pcb_PrimitivePour", "delete", eda);
       }
 
       // Readback verification: verify it is gone
@@ -964,10 +1027,23 @@ export async function executePcbCopperKeepoutMutation(
     }
 
     if (op.action === "rebuild") {
-      if (eda.pcb_Document?.rebuildAllCopperArea) {
+      if ((eda.pcb_Document as any)?.rebuildAllCopperRegions) {
+        await (eda.pcb_Document as any).rebuildAllCopperRegions();
+      } else if (eda.pcb_Document?.rebuildAllCopperArea) {
         await eda.pcb_Document.rebuildAllCopperArea();
       } else if (eda.pcb_Document?.rebuildCopperArea) {
         await eda.pcb_Document.rebuildCopperArea(op.zoneId);
+      } else if ((eda as any).pcb_PrimitivePour?.rebuildAllCopperRegions) {
+        await (eda as any).pcb_PrimitivePour.rebuildAllCopperRegions();
+      } else if ((eda as any).pcb_PrimitivePour?.getAll) {
+        const pours = toArray(await (eda as any).pcb_PrimitivePour.getAll());
+        for (const pour of pours) {
+          const id = String(getProp(pour, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ?? "");
+          if (op.zoneId && id !== op.zoneId) continue;
+          if (typeof (pour as any)?.rebuildCopperRegion === "function") {
+            await (pour as any).rebuildCopperRegion();
+          }
+        }
       } else if (eda.pcb_PrimitiveCopperArea?.rebuildAll) {
         await eda.pcb_PrimitiveCopperArea.rebuildAll();
       } else if (eda.pcb_PrimitiveCopperArea?.rebuild && op.zoneId) {
@@ -1007,12 +1083,15 @@ export async function executePcbCopperKeepoutMutation(
             (typeof res === "string" ? res : undefined)
         );
       } else if (eda.pcb_PrimitiveRegion?.create) {
-        const res = await eda.pcb_PrimitiveRegion.create({
-          type: "keepout",
-          layer: op.layer,
-          path: op.points,
-          keepoutType: op.keepoutType
-        });
+        const polygon = buildComplexPolygonFromPoints(eda, op.points);
+        const res = polygon
+          ? await eda.pcb_PrimitiveRegion.create(op.layer, polygon, mapKeepoutTypeToRuleTypes(op.keepoutType))
+          : await eda.pcb_PrimitiveRegion.create({
+              type: "keepout",
+              layer: op.layer,
+              path: op.points,
+              keepoutType: op.keepoutType
+            });
         createdId = stringOrUndefined(
           getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??
             (typeof res === "string" ? res : undefined)

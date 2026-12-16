@@ -149,6 +149,49 @@ describe("schematicPcbSyncMutations", () => {
       expect(tp1?.status).toBe("pcb_only");
     });
 
+    it("detects footprint mismatches when EasyEDA Pro returns footprint object references", async () => {
+      const mockApi: EasyEdaApi = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            documentType: "schematic",
+            uuid: "doc-sch-1"
+          }))
+        },
+        sch_PrimitiveComponent: {
+          getAll: vi.fn(async (): Promise<any[]> => [
+            {
+              primitiveId: "sch-r1",
+              designator: "R1",
+              getState_Footprint: () => ({ libraryUuid: "lib-1", uuid: "fp-0603", name: "R_0603" })
+            }
+          ])
+        },
+        sch_Net: {
+          getAllNetsName: vi.fn(async () => ["GND"])
+        },
+        pcb_PrimitiveComponent: {
+          getAll: vi.fn(async () => [
+            {
+              primitiveId: "pcb-r1",
+              designator: "R1",
+              getState_Footprint: () => ({ libraryUuid: "lib-1", uuid: "fp-1206", name: "R_1206" }),
+              layer: 1
+            }
+          ])
+        },
+        pcb_Net: {
+          getAllNetsName: vi.fn(async () => ["GND"])
+        }
+      };
+
+      const report = await compareSchematicPcb(() => mockApi);
+      expect(report.summary.mismatchedComponentCount).toBe(1);
+      const r1 = report.components.find((c) => c.designator === "R1");
+      expect(r1?.status).toBe("footprint_mismatch");
+      expect(r1?.schematic?.footprint).toBe("R_0603");
+      expect(r1?.pcb?.footprint).toBe("R_1206");
+    });
+
     it("reports no_pcb when no PCB components or nets exist", async () => {
       const mockApi: EasyEdaApi = {
         dmt_SelectControl: {

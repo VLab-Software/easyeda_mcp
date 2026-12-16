@@ -723,12 +723,13 @@ describe("schematicPortBusMutations", () => {
         },
         sch_PrimitiveBus: {
           getAll: vi.fn(async () => (createdBusRecord ? [createdBusRecord] : [])),
-          create: vi.fn(async (coords, options) => {
+          create: vi.fn(async (busName, coords, strokeColor, lineWidth) => {
             createdBusRecord = {
-              primitiveId: "bus-created-1",
-              name: options.name,
+              getState_PrimitiveId: () => "bus-created-1",
+              name: busName,
               pointList: coords,
-              lineWidth: options.strokeWidth
+              strokeColor,
+              lineWidth
             };
             return createdBusRecord;
           })

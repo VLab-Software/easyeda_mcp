@@ -376,5 +376,103 @@ describe("pcbNetConstraintMutations", () => {
       expect(res.readback.name).toBe("DIFF_PCIE");
       expect(api.pcb_DifferentialPair.create).toHaveBeenCalled();
     });
+
+    it("supports official EasyEDA Pro eda.pcb_Drc netClass, differentialPair, and equalLengthNetGroup APIs", async () => {
+      const classesStore: Array<{ name: string; nets: string[] }> = [];
+      const diffStore: Array<{ name: string; positiveNet: string; negativeNet: string }> = [];
+      const groupStore: Array<{ name: string; nets: string[] }> = [];
+
+      const drcOnlyApi: any = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 3, uuid: "pcb-1" }))
+        },
+        pcb_Track: { getAll: vi.fn(async () => []) },
+        pcb_Drc: {
+          getAllNetClasses: vi.fn(async () => classesStore),
+          createNetClass: vi.fn(async (name: string, nets: string[]) => {
+            classesStore.push({ name, nets: [...nets] });
+            return true;
+          }),
+          addNetToNetClass: vi.fn(async (name: string, nets: string[]) => {
+            const cls = classesStore.find((c) => c.name === name);
+            if (cls) cls.nets.push(...nets);
+            return true;
+          }),
+          deleteNetClass: vi.fn(async (name: string) => {
+            const idx = classesStore.findIndex((c) => c.name === name);
+            if (idx >= 0) classesStore.splice(idx, 1);
+            return true;
+          }),
+          getAllDifferentialPairs: vi.fn(async () => diffStore),
+          createDifferentialPair: vi.fn(async (name: string, positiveNet: string, negativeNet: string) => {
+            diffStore.push({ name, positiveNet, negativeNet });
+            return true;
+          }),
+          deleteDifferentialPair: vi.fn(async (name: string) => {
+            const idx = diffStore.findIndex((d) => d.name === name);
+            if (idx >= 0) diffStore.splice(idx, 1);
+            return true;
+          }),
+          getAllEqualLengthNetGroups: vi.fn(async () => groupStore),
+          createEqualLengthNetGroup: vi.fn(async (name: string, nets: string[]) => {
+            groupStore.push({ name, nets: [...nets] });
+            return true;
+          }),
+          deleteEqualLengthNetGroup: vi.fn(async (name: string) => {
+            const idx = groupStore.findIndex((g) => g.name === name);
+            if (idx >= 0) groupStore.splice(idx, 1);
+            return true;
+          })
+        }
+      };
+
+      const createCls = await executePcbNetConstraintMutation(() => drcOnlyApi, {
+        entity: "netClass",
+        action: "create",
+        name: "PWR_CLS",
+        nets: ["VCC", "GND"]
+      });
+      expect(createCls.executed).toBe(true);
+      expect(drcOnlyApi.pcb_Drc.createNetClass).toHaveBeenCalledWith(
+        "PWR_CLS",
+        ["VCC", "GND"],
+        expect.objectContaining({ alpha: 1 })
+      );
+
+      const modCls = await executePcbNetConstraintMutation(() => drcOnlyApi, {
+        entity: "netClass",
+        action: "modify",
+        name: "PWR_CLS",
+        properties: { nets: ["VCC", "GND", "+3V3"] }
+      });
+      expect(modCls.executed).toBe(true);
+      expect(drcOnlyApi.pcb_Drc.addNetToNetClass).toHaveBeenCalledWith("PWR_CLS", ["+3V3"]);
+
+      const createDiff = await executePcbNetConstraintMutation(() => drcOnlyApi, {
+        entity: "differentialPair",
+        action: "create",
+        name: "USB_DIFF",
+        positiveNet: "USB_DP",
+        negativeNet: "USB_DM"
+      });
+      expect(createDiff.executed).toBe(true);
+      expect(drcOnlyApi.pcb_Drc.createDifferentialPair).toHaveBeenCalledWith("USB_DIFF", "USB_DP", "USB_DM");
+
+      const createGrp = await executePcbNetConstraintMutation(() => drcOnlyApi, {
+        entity: "lengthGroup",
+        action: "create",
+        name: "SPI_BUS",
+        nets: ["SCK", "MOSI", "MISO"]
+      });
+      expect(createGrp.executed).toBe(true);
+      expect(drcOnlyApi.pcb_Drc.createEqualLengthNetGroup).toHaveBeenCalled();
+
+      const delGrp = await executePcbNetConstraintMutation(() => drcOnlyApi, {
+        entity: "lengthGroup",
+        action: "delete",
+        name: "SPI_BUS"
+      });
+      expect(delGrp.executed).toBe(true);
+    });
   });
 });

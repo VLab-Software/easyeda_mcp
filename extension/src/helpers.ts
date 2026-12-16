@@ -1,13 +1,29 @@
 declare const eda: Record<string, any>;
 import type { RpcErrorPayload } from "../../src/protocol/messages.js";
 
+export function extractFootprintName(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed && trimmed !== "[object Object]" ? trimmed : undefined;
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  if (value && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    return pickString(rec, ["name", "footprintName", "packageName", "title", "uuid"]);
+  }
+  return undefined;
+}
+
 export function simplifyPrimitive(value: unknown): Record<string, unknown> {
   const item = sanitize(value) as Record<string, unknown>;
+  const rawFp = item.footprint ?? item.package ?? item.packageName;
   return {
     primitiveId: item.primitiveId ?? item.id ?? item.uuid,
     designator: item.designator ?? item.name ?? item.displayName ?? item.prefix,
     value: item.value ?? item.comment ?? item.title,
-    footprint: item.footprint ?? item.package ?? item.packageName,
+    footprint: extractFootprintName(rawFp) ?? rawFp,
     x: item.x,
     y: item.y,
     layer: item.layer,

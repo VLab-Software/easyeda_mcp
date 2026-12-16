@@ -510,5 +510,82 @@ describe("pcbCopperKeepoutMutations", () => {
         height: 100
       });
     });
+
+    it("executes copper zone via official pcb_PrimitivePour + pcb_MathPolygon and keepout via pcb_PrimitiveRegion positional args", async () => {
+      const rebuildSpy = vi.fn(async () => true);
+      const poursStore: any[] = [];
+      const regionsStore: any[] = [];
+      const createPolygonSpy = vi.fn((source: unknown[]) => ({ getSource: () => source }));
+
+      const proApi: any = {
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({ documentType: 3, uuid: "pcb-1" }))
+        },
+        pcb_MathPolygon: {
+          createPolygon: createPolygonSpy
+        },
+        pcb_PrimitivePour: {
+          getAll: vi.fn(async () => poursStore),
+          create: vi.fn(async (net: string, layer: number, poly: any) => {
+            const pour = {
+              getState_PrimitiveId: () => "pour-real-1",
+              getState_Net: () => net,
+              getState_Layer: () => layer,
+              getState_ComplexPolygon: () => poly,
+              rebuildCopperRegion: rebuildSpy
+            };
+            poursStore.push(pour);
+            return pour;
+          })
+        },
+        pcb_PrimitiveRegion: {
+          getAll: vi.fn(async () => regionsStore),
+          create: vi.fn(async (layer: number, poly: any, ruleType: number[]) => {
+            const region = {
+              getState_PrimitiveId: () => "region-real-1",
+              getState_Layer: () => layer,
+              getState_RuleType: () => ruleType,
+              getState_ComplexPolygon: () => poly
+            };
+            regionsStore.push(region);
+            return region;
+          })
+        }
+      };
+
+      const pourRes = await executePcbCopperKeepoutMutation(() => proApi, {
+        entity: "copperZone",
+        action: "create",
+        net: "GND",
+        layer: 1,
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 0, y: 100 }
+        ]
+      });
+      expect(pourRes.executed).toBe(true);
+      expect(pourRes.readback.primitiveId).toBe("pour-real-1");
+      expect(createPolygonSpy).toHaveBeenCalledWith([0, 0, "L", 100, 0, 100, 100, 0, 100]);
+      expect(rebuildSpy).toHaveBeenCalledTimes(1);
+
+      const keepoutRes = await executePcbCopperKeepoutMutation(() => proApi, {
+        entity: "keepout",
+        action: "create",
+        layer: 1,
+        keepoutType: "components",
+        points: [
+          { x: 10, y: 10 },
+          { x: 50, y: 10 },
+          { x: 50, y: 50 },
+          { x: 10, y: 50 }
+        ]
+      });
+      expect(keepoutRes.executed).toBe(true);
+      expect(keepoutRes.readback.primitiveId).toBe("region-real-1");
+      expect((keepoutRes.readback.keepout as any).keepoutType).toBe("components");
+      expect(proApi.pcb_PrimitiveRegion.create).toHaveBeenCalledWith(1, expect.anything(), [2]);
+    });
   });
 });

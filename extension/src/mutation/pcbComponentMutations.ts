@@ -1,4 +1,13 @@
-import { apiError, ensureApi, isNumber, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
+import {
+  apiError,
+  ensureApi,
+  extractFootprintName,
+  isNumber,
+  isRecord,
+  numeric,
+  optionalCall,
+  toArray
+} from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
@@ -69,7 +78,7 @@ export async function findComponentInPcb(api: () => EasyEdaApi, identifier: stri
       return {
         primitiveId,
         designator,
-        footprint: footprint ? String(footprint) : undefined,
+        footprint: extractFootprintName(footprint),
         value: value ? String(value) : undefined,
         x,
         y,

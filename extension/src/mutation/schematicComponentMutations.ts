@@ -1,4 +1,13 @@
-import { apiError, ensureApi, isNumber, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
+import {
+  apiError,
+  ensureApi,
+  extractFootprintName,
+  isNumber,
+  isRecord,
+  numeric,
+  optionalCall,
+  toArray
+} from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
@@ -83,7 +92,7 @@ export async function findComponentInSchematic(api: () => EasyEdaApi, identifier
       const rawValue = readComponentState(raw, ["getState_Value"], ["value", "comment", "title"]);
       const value = rawValue !== undefined ? String(rawValue) : undefined;
       const rawFootprint = readComponentState(raw, ["getState_Footprint"], ["footprint", "package"]);
-      const footprint = rawFootprint !== undefined ? String(rawFootprint) : undefined;
+      const footprint = extractFootprintName(rawFootprint);
       const rotation = numeric(readComponentState(raw, ["getState_Rotation"], ["rotation"]));
       const rawMirror = readComponentState(raw, ["getState_Mirror"], ["mirror"]);
       const mirror = typeof rawMirror === "boolean" ? rawMirror : undefined;
@@ -435,6 +444,17 @@ export async function executeSchematicComponentMutation(
         throw apiError("device_not_found", `Device matching query "${op.device}" was not found in library.`);
       }
       deviceObj = searchResult[0];
+      if (
+        isRecord(deviceObj) &&
+        deviceObj.uuid &&
+        !deviceObj.libraryUuid &&
+        eda.lib_LibrariesList?.getSystemLibraryUuid
+      ) {
+        const sysLibUuid = await optionalCall(() => eda.lib_LibrariesList.getSystemLibraryUuid());
+        if (typeof sysLibUuid === "string" && sysLibUuid) {
+          deviceObj = { ...deviceObj, libraryUuid: sysLibUuid };
+        }
+      }
     }
 
     const comp = await eda.sch_PrimitiveComponent.create(

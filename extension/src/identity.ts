@@ -140,38 +140,72 @@ export function detectMethodCapabilities(api: () => EasyEdaApi): Record<string, 
       (eda as any).pcb_PrimitivePour?.getAll ||
       (eda as any).pcb_PrimitiveFill?.getAll
     ),
-    "pcb_PrimitiveCopperArea.create": Boolean((eda as any).pcb_PrimitiveCopperArea?.create),
-    "pcb_PrimitiveCopperArea.modify": Boolean((eda as any).pcb_PrimitiveCopperArea?.modify),
-    "pcb_PrimitiveCopperArea.delete": Boolean((eda as any).pcb_PrimitiveCopperArea?.delete),
-    "pcb_PrimitiveCopperArea.rebuild": Boolean(
-      (eda as any).pcb_PrimitiveCopperArea?.rebuild || (eda as any).pcb_PrimitiveCopperArea?.rebuildAll
+    "pcb_PrimitiveCopperArea.create": Boolean(
+      (eda as any).pcb_PrimitivePour?.create || (eda as any).pcb_PrimitiveCopperArea?.create
     ),
-    "pcb_PrimitiveKeepout.getAll": Boolean((eda as any).pcb_PrimitiveKeepout?.getAll),
-    "pcb_PrimitiveKeepout.create": Boolean((eda as any).pcb_PrimitiveKeepout?.create),
-    "pcb_PrimitiveKeepout.modify": Boolean((eda as any).pcb_PrimitiveKeepout?.modify),
-    "pcb_PrimitiveKeepout.delete": Boolean((eda as any).pcb_PrimitiveKeepout?.delete),
+    "pcb_PrimitiveCopperArea.modify": Boolean(
+      (eda as any).pcb_PrimitivePour?.modify || (eda as any).pcb_PrimitiveCopperArea?.modify
+    ),
+    "pcb_PrimitiveCopperArea.delete": Boolean(
+      (eda as any).pcb_PrimitivePour?.delete || (eda as any).pcb_PrimitiveCopperArea?.delete
+    ),
+    "pcb_PrimitiveCopperArea.rebuild": Boolean(
+      (eda as any).pcb_PrimitivePour?.rebuildAllCopperRegions ||
+      (eda.pcb_Document as any)?.rebuildAllCopperRegions ||
+      (eda as any).pcb_PrimitiveCopperArea?.rebuild ||
+      (eda as any).pcb_PrimitiveCopperArea?.rebuildAll
+    ),
+    "pcb_PrimitiveKeepout.getAll": Boolean(
+      (eda as any).pcb_PrimitiveKeepout?.getAll || eda.pcb_PrimitiveRegion?.getAll
+    ),
+    "pcb_PrimitiveKeepout.create": Boolean(
+      (eda as any).pcb_PrimitiveKeepout?.create || eda.pcb_PrimitiveRegion?.create
+    ),
+    "pcb_PrimitiveKeepout.modify": Boolean(
+      (eda as any).pcb_PrimitiveKeepout?.modify || eda.pcb_PrimitiveRegion?.modify
+    ),
+    "pcb_PrimitiveKeepout.delete": Boolean(
+      (eda as any).pcb_PrimitiveKeepout?.delete || eda.pcb_PrimitiveRegion?.delete
+    ),
     "pcb_PrimitiveRatsnest.getAll": Boolean(
       (eda as any).pcb_PrimitiveRatsnest?.getAll || (eda as any).pcb_PrimitiveAirwire?.getAll
     ),
-    "pcb_NetClass.getAll": Boolean((eda as any).pcb_NetClass?.getAll),
-    "pcb_NetClass.create": Boolean((eda as any).pcb_NetClass?.create),
-    "pcb_NetClass.modify": Boolean((eda as any).pcb_NetClass?.modify),
-    "pcb_NetClass.delete": Boolean((eda as any).pcb_NetClass?.delete),
-    "pcb_DifferentialPair.getAll": Boolean((eda as any).pcb_DifferentialPair?.getAll),
-    "pcb_DifferentialPair.create": Boolean((eda as any).pcb_DifferentialPair?.create),
-    "pcb_DifferentialPair.modify": Boolean((eda as any).pcb_DifferentialPair?.modify),
-    "pcb_DifferentialPair.delete": Boolean((eda as any).pcb_DifferentialPair?.delete),
+    "pcb_NetClass.getAll": Boolean((eda as any).pcb_NetClass?.getAll || (eda.pcb_Drc as any)?.getAllNetClasses),
+    "pcb_NetClass.create": Boolean((eda as any).pcb_NetClass?.create || (eda.pcb_Drc as any)?.createNetClass),
+    "pcb_NetClass.modify": Boolean((eda as any).pcb_NetClass?.modify || (eda.pcb_Drc as any)?.addNetToNetClass),
+    "pcb_NetClass.delete": Boolean((eda as any).pcb_NetClass?.delete || (eda.pcb_Drc as any)?.deleteNetClass),
+    "pcb_DifferentialPair.getAll": Boolean(
+      (eda as any).pcb_DifferentialPair?.getAll || (eda.pcb_Drc as any)?.getAllDifferentialPairs
+    ),
+    "pcb_DifferentialPair.create": Boolean(
+      (eda as any).pcb_DifferentialPair?.create || (eda.pcb_Drc as any)?.createDifferentialPair
+    ),
+    "pcb_DifferentialPair.modify": Boolean(
+      (eda as any).pcb_DifferentialPair?.modify ||
+      ((eda.pcb_Drc as any)?.createDifferentialPair && (eda.pcb_Drc as any)?.deleteDifferentialPair)
+    ),
+    "pcb_DifferentialPair.delete": Boolean(
+      (eda as any).pcb_DifferentialPair?.delete || (eda.pcb_Drc as any)?.deleteDifferentialPair
+    ),
     "pcb_LengthGroup.getAll": Boolean(
-      (eda as any).pcb_LengthGroup?.getAll || (eda as any).pcb_EqualLengthGroup?.getAll
+      (eda as any).pcb_LengthGroup?.getAll ||
+      (eda as any).pcb_EqualLengthGroup?.getAll ||
+      (eda.pcb_Drc as any)?.getAllEqualLengthNetGroups
     ),
     "pcb_LengthGroup.create": Boolean(
-      (eda as any).pcb_LengthGroup?.create || (eda as any).pcb_EqualLengthGroup?.create
+      (eda as any).pcb_LengthGroup?.create ||
+      (eda as any).pcb_EqualLengthGroup?.create ||
+      (eda.pcb_Drc as any)?.createEqualLengthNetGroup
     ),
     "pcb_LengthGroup.modify": Boolean(
-      (eda as any).pcb_LengthGroup?.modify || (eda as any).pcb_EqualLengthGroup?.modify
+      (eda as any).pcb_LengthGroup?.modify ||
+      (eda as any).pcb_EqualLengthGroup?.modify ||
+      (eda.pcb_Drc as any)?.addNetToEqualLengthNetGroup
     ),
     "pcb_LengthGroup.delete": Boolean(
-      (eda as any).pcb_LengthGroup?.delete || (eda as any).pcb_EqualLengthGroup?.delete
+      (eda as any).pcb_LengthGroup?.delete ||
+      (eda as any).pcb_EqualLengthGroup?.delete ||
+      (eda.pcb_Drc as any)?.deleteEqualLengthNetGroup
     ),
     "pcb_Document.get3DView": Boolean((eda.pcb_Document as any)?.get3DView),
     "pcb_Document.export3D": Boolean(
