@@ -1,4 +1,4 @@
-import { apiError, numeric, optionalCall, stringOrUndefined, toArray } from "../helpers.js";
+import { apiError, extractFootprintName, numeric, optionalCall, stringOrUndefined, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { getBoardOutlineSummary } from "../mutation/pcbOutlineMutations.js";
 import { fetchPcbCopperZones } from "../mutation/pcbCopperKeepoutMutations.js";
@@ -477,7 +477,7 @@ export async function generatePcbPlacementReport(
     const comp = item as Record<string, any>;
     const primitiveId = String(getProp(comp, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ?? "");
     const designator = String(getProp(comp, "getState_Designator", ["designator", "name"]) ?? "");
-    const footprint = stringOrUndefined(getProp(comp, "getState_Footprint", ["footprint", "package"]));
+    const footprint = extractFootprintName(getProp(comp, "getState_Footprint", ["footprint", "package"]));
 
     const layerId = comp?.layer ?? comp?.layerId ?? 1;
     const layerStr = String(layerId).toLowerCase();

@@ -175,13 +175,18 @@ export async function fetchPcbNetClasses(
 ): Promise<{ total: number; classes: NormalizedNetClass[] }> {
   const classes: NormalizedNetClass[] = [];
 
-  // 1. Check native pcb_NetClass
-  if (eda.pcb_NetClass?.getAll) {
+  // 1. Check native pcb_NetClass or official eda.pcb_Drc.getAllNetClasses
+  const getNetClassesFn = eda.pcb_NetClass?.getAll
+    ? () => eda.pcb_NetClass.getAll()
+    : (eda.pcb_Drc as any)?.getAllNetClasses
+      ? () => (eda.pcb_Drc as any).getAllNetClasses()
+      : undefined;
+  if (getNetClassesFn) {
     try {
-      const rawList = toArray(await eda.pcb_NetClass.getAll());
+      const rawList = toArray(await getNetClassesFn());
       for (const item of rawList) {
         if (!item || typeof item !== "object") continue;
-        const name = String(getProp(item, ["getState_Name", "getName"], ["name", "className"]) ?? "");
+        const name = String(getProp(item, ["getState_Name", "getName"], ["name", "className", "netClassName"]) ?? "");
         if (!name) continue;
 
         const nets = toArray(getProp(item, ["getState_Nets", "getNets"], ["nets", "netNames"])).map(String);
@@ -281,13 +286,20 @@ export async function fetchPcbDifferentialPairs(
     return fromTracks !== undefined ? Number(fromTracks.toFixed(4)) : undefined;
   };
 
-  // 1. Native differential pair API
-  if (eda.pcb_DifferentialPair?.getAll) {
+  // 1. Native differential pair API (pcb_DifferentialPair.getAll or official eda.pcb_Drc.getAllDifferentialPairs)
+  const getDiffPairsFn = eda.pcb_DifferentialPair?.getAll
+    ? () => eda.pcb_DifferentialPair.getAll()
+    : (eda.pcb_Drc as any)?.getAllDifferentialPairs
+      ? () => (eda.pcb_Drc as any).getAllDifferentialPairs()
+      : undefined;
+  if (getDiffPairsFn) {
     try {
-      const rawList = toArray(await eda.pcb_DifferentialPair.getAll());
+      const rawList = toArray(await getDiffPairsFn());
       for (const item of rawList) {
         if (!item || typeof item !== "object") continue;
-        const name = String(getProp(item, ["getState_Name", "getName"], ["name", "pairName"]) ?? "");
+        const name = String(
+          getProp(item, ["getState_Name", "getName"], ["name", "pairName", "differentialPairName"]) ?? ""
+        );
         const positiveNet = String(
           getProp(item, ["getState_PositiveNet", "getPositiveNet"], ["positiveNet", "posNet", "netP"]) ?? ""
         );
@@ -428,14 +440,22 @@ export async function fetchPcbLengthGroups(
     return fromTracks !== undefined ? Number(fromTracks.toFixed(4)) : 0;
   };
 
-  // 1. Native LengthGroup API
+  // 1. Native LengthGroup API (pcb_LengthGroup.getAll or official eda.pcb_Drc.getAllEqualLengthNetGroups)
   const lengthGroupApi = (eda as any).pcb_LengthGroup ?? (eda as any).pcb_EqualLengthGroup;
-  if (lengthGroupApi && typeof lengthGroupApi.getAll === "function") {
+  const getLengthGroupsFn =
+    lengthGroupApi && typeof lengthGroupApi.getAll === "function"
+      ? () => lengthGroupApi.getAll()
+      : (eda.pcb_Drc as any)?.getAllEqualLengthNetGroups
+        ? () => (eda.pcb_Drc as any).getAllEqualLengthNetGroups()
+        : undefined;
+  if (getLengthGroupsFn) {
     try {
-      const rawList = toArray(await lengthGroupApi.getAll());
+      const rawList = toArray(await getLengthGroupsFn());
       for (const item of rawList) {
         if (!item || typeof item !== "object") continue;
-        const name = String(getProp(item, ["getState_Name", "getName"], ["name", "groupName"]) ?? "");
+        const name = String(
+          getProp(item, ["getState_Name", "getName"], ["name", "groupName", "equalLengthNetGroupName"]) ?? ""
+        );
         const nets = toArray(getProp(item, ["getState_Nets", "getNets"], ["nets", "netNames"])).map(String);
         if (!name || nets.length === 0) continue;
 
@@ -973,6 +993,8 @@ export async function executePcbNetConstraintMutation(
           viaDiameter: op.viaDiameter,
           viaHoleDiameter: op.viaHoleDiameter
         });
+      } else if ((eda.pcb_Drc as any)?.createNetClass) {
+        await (eda.pcb_Drc as any).createNetClass(op.name, op.nets, { r: 0, g: 160, b: 255, alpha: 1 });
       } else if (eda.pcb_Drc?.overwriteNetRules) {
         // Fallback to DRC net rules
         const currentRules = toArray((await optionalCall(() => eda.pcb_Drc.getNetRules?.())) ?? []);
@@ -1010,6 +1032,18 @@ export async function executePcbNetConstraintMutation(
     if (op.action === "modify") {
       if (eda.pcb_NetClass?.modify) {
         await eda.pcb_NetClass.modify(op.name, op.properties);
+      } else if (op.properties.nets && (eda.pcb_Drc as any)?.addNetToNetClass) {
+        const { classes: beforeClasses } = await fetchPcbNetClasses(eda, { name: op.name });
+        const existingNets = new Set(beforeClasses.find((c) => c.name === op.name)?.nets ?? []);
+        const desiredNets = new Set(op.properties.nets);
+        const toRemove = Array.from(existingNets).filter((n) => !desiredNets.has(n));
+        const toAdd = Array.from(desiredNets).filter((n) => !existingNets.has(n));
+        if (toRemove.length > 0 && (eda.pcb_Drc as any)?.removeNetFromNetClass) {
+          await (eda.pcb_Drc as any).removeNetFromNetClass(op.name, toRemove);
+        }
+        if (toAdd.length > 0) {
+          await (eda.pcb_Drc as any).addNetToNetClass(op.name, toAdd);
+        }
       } else {
         ensureApi("pcb_NetClass", "modify", eda);
       }
@@ -1034,6 +1068,8 @@ export async function executePcbNetConstraintMutation(
     if (op.action === "delete") {
       if (eda.pcb_NetClass?.delete) {
         await eda.pcb_NetClass.delete(op.name);
+      } else if ((eda.pcb_Drc as any)?.deleteNetClass) {
+        await (eda.pcb_Drc as any).deleteNetClass(op.name);
       } else {
         ensureApi("pcb_NetClass", "delete", eda);
       }
@@ -1069,6 +1105,8 @@ export async function executePcbNetConstraintMutation(
           differentialGap: op.differentialGap,
           toleranceMm: op.toleranceMm
         });
+      } else if ((eda.pcb_Drc as any)?.createDifferentialPair) {
+        await (eda.pcb_Drc as any).createDifferentialPair(op.name, op.positiveNet, op.negativeNet);
       } else {
         ensureApi("pcb_DifferentialPair", "create", eda);
       }
@@ -1095,6 +1133,23 @@ export async function executePcbNetConstraintMutation(
     if (op.action === "modify") {
       if (eda.pcb_DifferentialPair?.modify) {
         await eda.pcb_DifferentialPair.modify(op.name, op.properties);
+      } else if (
+        (op.properties.positiveNet || op.properties.negativeNet) &&
+        (eda.pcb_Drc as any)?.deleteDifferentialPair &&
+        (eda.pcb_Drc as any)?.createDifferentialPair
+      ) {
+        const { pairs: beforePairs } = await fetchPcbDifferentialPairs(eda, { name: op.name });
+        const existing = beforePairs.find((p) => p.name === op.name);
+        const pos = op.properties.positiveNet ?? existing?.positiveNet;
+        const neg = op.properties.negativeNet ?? existing?.negativeNet;
+        if (!pos || !neg) {
+          throw apiError(
+            "missing_parameters",
+            `Cannot update differential pair '${op.name}' without positive/negative nets.`
+          );
+        }
+        await (eda.pcb_Drc as any).deleteDifferentialPair(op.name);
+        await (eda.pcb_Drc as any).createDifferentialPair(op.name, pos, neg);
       } else {
         ensureApi("pcb_DifferentialPair", "modify", eda);
       }
@@ -1118,6 +1173,8 @@ export async function executePcbNetConstraintMutation(
     if (op.action === "delete") {
       if (eda.pcb_DifferentialPair?.delete) {
         await eda.pcb_DifferentialPair.delete(op.name);
+      } else if ((eda.pcb_Drc as any)?.deleteDifferentialPair) {
+        await (eda.pcb_Drc as any).deleteDifferentialPair(op.name);
       } else {
         ensureApi("pcb_DifferentialPair", "delete", eda);
       }
@@ -1151,6 +1208,8 @@ export async function executePcbNetConstraintMutation(
           toleranceMm: op.toleranceMm,
           targetLengthMm: op.targetLengthMm
         });
+      } else if ((eda.pcb_Drc as any)?.createEqualLengthNetGroup) {
+        await (eda.pcb_Drc as any).createEqualLengthNetGroup(op.name, op.nets, { r: 0, g: 200, b: 100, alpha: 1 });
       } else {
         ensureApi("pcb_LengthGroup", "create", eda);
       }
@@ -1175,6 +1234,18 @@ export async function executePcbNetConstraintMutation(
     if (op.action === "modify") {
       if (lengthGroupApi?.modify) {
         await lengthGroupApi.modify(op.name, op.properties);
+      } else if (op.properties.nets && (eda.pcb_Drc as any)?.addNetToEqualLengthNetGroup) {
+        const { groups: beforeGroups } = await fetchPcbLengthGroups(eda, { name: op.name });
+        const existingNets = new Set(beforeGroups.find((g) => g.name === op.name)?.nets ?? []);
+        const desiredNets = new Set(op.properties.nets);
+        const toRemove = Array.from(existingNets).filter((n) => !desiredNets.has(n));
+        const toAdd = Array.from(desiredNets).filter((n) => !existingNets.has(n));
+        if (toRemove.length > 0 && (eda.pcb_Drc as any)?.removeNetFromEqualLengthNetGroup) {
+          await (eda.pcb_Drc as any).removeNetFromEqualLengthNetGroup(op.name, toRemove);
+        }
+        if (toAdd.length > 0) {
+          await (eda.pcb_Drc as any).addNetToEqualLengthNetGroup(op.name, toAdd);
+        }
       } else {
         ensureApi("pcb_LengthGroup", "modify", eda);
       }
@@ -1198,6 +1269,8 @@ export async function executePcbNetConstraintMutation(
     if (op.action === "delete") {
       if (lengthGroupApi?.delete) {
         await lengthGroupApi.delete(op.name);
+      } else if ((eda.pcb_Drc as any)?.deleteEqualLengthNetGroup) {
+        await (eda.pcb_Drc as any).deleteEqualLengthNetGroup(op.name);
       } else {
         ensureApi("pcb_LengthGroup", "delete", eda);
       }

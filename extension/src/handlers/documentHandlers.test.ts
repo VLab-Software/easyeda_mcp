@@ -306,5 +306,47 @@ describe("Extension Document Handlers", () => {
       const handlers = createDocumentHandlers(api);
       await expect(handlers.renderDocumentView({})).rejects.toThrow(/not supported/);
     });
+
+    it("lists closed schematic and PCB documents via dmt_Schematic and dmt_Pcb when projectInfo.data is absent", async () => {
+      const api = () => ({
+        dmt_SelectControl: {
+          getCurrentDocumentInfo: vi.fn(async () => ({
+            uuid: "sch-open-1",
+            name: "Main.esch",
+            documentType: 1,
+            parentProjectUuid: "proj-1",
+            tabId: "sch-open-1@proj-1"
+          }))
+        },
+        dmt_Project: {
+          getCurrentProjectInfo: vi.fn(async () => ({
+            uuid: "proj-1",
+            name: "BiME"
+          }))
+        },
+        dmt_Schematic: {
+          getAllSchematicsInfo: vi.fn(async () => [{ uuid: "sch-open-1", name: "Main.esch" }])
+        },
+        dmt_Pcb: {
+          getAllPcbsInfo: vi.fn(async () => [{ uuid: "pcb-closed-1", name: "Board.epcb" }])
+        },
+        dmt_EditorControl: {
+          getSplitScreenTree: vi.fn(async () => ({
+            id: "root",
+            tabs: [{ tabId: "sch-open-1@proj-1", documentUuid: "sch-open-1", documentType: 1 }]
+          }))
+        }
+      });
+
+      const handlers = createDocumentHandlers(api);
+      const res = (await handlers.listDocuments({})) as any;
+
+      expect(res.total).toBe(2);
+      expect(res.openCount).toBe(1);
+      const pcbDoc = res.documents.find((d: any) => d.documentId === "pcb-closed-1");
+      expect(pcbDoc).toBeDefined();
+      expect(pcbDoc.documentType).toBe("pcb");
+      expect(pcbDoc.isOpen).toBe(false);
+    });
   });
 });

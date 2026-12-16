@@ -1508,14 +1508,11 @@ export async function executeSchematicBusMutation(
 
   if (op.action === "createBus") {
     ensureApi("sch_PrimitiveBus", "create", eda);
-    const created = await eda.sch_PrimitiveBus.create(op.coordinates, {
-      name: op.name,
-      strokeWidth: op.lineWidth,
-      color: op.color
-    });
+    const created = await eda.sch_PrimitiveBus.create(op.name, op.coordinates, op.color ?? null, op.lineWidth ?? null);
 
     const createdPrimitiveId =
-      created?.primitiveId ?? created?.id ?? created?.uuid ?? (typeof created === "string" ? created : undefined);
+      stringOrUndefined(readSdkState(created, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"])) ??
+      (typeof created === "string" ? created : undefined);
 
     const report = await fetchSchematicPortsBusesReport(api, { includePorts: false, includeBusEntries: false });
     const verifiedBus = report.buses.find((b) => b.name === op.name || b.primitiveId === createdPrimitiveId);
@@ -1535,7 +1532,17 @@ export async function executeSchematicBusMutation(
 
   if (op.action === "modifyBus") {
     ensureApi("sch_PrimitiveBus", "modify", eda);
-    await eda.sch_PrimitiveBus.modify(op.busId, op.properties);
+    const sdkProps: Record<string, unknown> = { ...op.properties };
+    if (sdkProps.name !== undefined && sdkProps.busName === undefined) {
+      sdkProps.busName = sdkProps.name;
+    }
+    if (sdkProps.coordinates !== undefined && sdkProps.line === undefined) {
+      sdkProps.line = sdkProps.coordinates;
+    }
+    if (sdkProps.color !== undefined && sdkProps.strokeColor === undefined) {
+      sdkProps.strokeColor = sdkProps.color;
+    }
+    await eda.sch_PrimitiveBus.modify(op.busId, sdkProps);
 
     const report = await fetchSchematicPortsBusesReport(api, { includePorts: false, includeBusEntries: false });
     const modifiedBus = report.buses.find((b) => b.primitiveId === op.busId);
