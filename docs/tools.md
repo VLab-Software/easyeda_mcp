@@ -325,6 +325,8 @@ Inspects net ports (hierarchical/sheet connectors and global net flags), multi-b
 
 Performs comprehensive cross-domain differential analysis between Schematic and PCB documents. Identifies unplaced schematic components, untracked PCB parts, package/footprint mismatches, pin/pad count discrepancies, unrouted nets, and overall project synchronicity score (`syncScore`, 0–100%). Generates prioritized recommendations for syncing or board generation.
 
+EasyEDA Pro only reads sheets that are open. `warnings` names the others, whose components may show as `pcb_only`. Open every sheet before you act on that result.
+
 **Parameters:**
 - **`schematicTarget`** (`object`, _optional_): Expected schematic document target.
 - **`pcbTarget`** (`object`, _optional_): Expected PCB document target.
