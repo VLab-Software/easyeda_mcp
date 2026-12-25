@@ -24,17 +24,16 @@ describe("pcbAnnotationMutations", () => {
     expect(await layerOf({ action: "createString", text: "A", x: 0, y: 0 })).toBe(3);
   });
 
-  it("passes line width and lock when creating a fill", async () => {
+  it("passes the lock when creating a fill", async () => {
     const { api, create } = setup();
     await executePcbAnnotationMutation(api, {
       action: "createFill",
       layer: 1,
       polygon,
       net: "GND",
-      lineWidth: 8,
       primitiveLock: true
     });
-    expect(create).toHaveBeenCalledWith(1, { source: polygon }, "GND", undefined, 8, true);
+    expect(create).toHaveBeenCalledWith(1, { source: polygon }, "GND", undefined, undefined, true);
   });
 
   it("converts the polygon when modifying a fill", async () => {
@@ -45,5 +44,15 @@ describe("pcbAnnotationMutations", () => {
       properties: { complexPolygon: polygon, net: "GND" }
     });
     expect(modify).toHaveBeenCalledWith("f1", { net: "GND", complexPolygon: { source: polygon } });
+  });
+
+  it("refuses a fill line width, which the editor ignores", async () => {
+    const { api } = setup();
+    await expect(preparePcbAnnotationMutation(api, { action: "createFill", polygon, lineWidth: 8 })).rejects.toThrow(
+      /line width of a fill/
+    );
+    await expect(
+      preparePcbAnnotationMutation(api, { action: "modifyFill", primitiveId: "f1", properties: { lineWidth: 8 } })
+    ).rejects.toThrow(/line width of a fill/);
   });
 });

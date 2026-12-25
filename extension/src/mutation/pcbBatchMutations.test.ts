@@ -148,6 +148,14 @@ describe("pcbBatchMutations", () => {
     await expect(apply()).rejects.toThrow(/left behind: \["seg-1"\]/);
   });
 
+  it("refuses a segment with no length and explains one the editor throws on", async () => {
+    const create = vi.fn().mockRejectedValue(new Error("Cannot read properties of undefined"));
+    const eda = setup({ pcb_PrimitiveLine: { create } });
+    await expect(run(eda, [{ type: "createTrack", points: [0, 0, 10, 0, 10, 0] }])).rejects.toThrow(/no length/);
+    const { apply } = await run(eda, [{ type: "createTrack", points: [0, 0, 10, 0], layer: 99 }]);
+    await expect(apply()).rejects.toThrow(/refused the segment \(0, 0\) to \(10, 0\) on layer 99/);
+  });
+
   it("flips to the named side and refuses an unknown one", async () => {
     const modify = vi.fn().mockResolvedValue({});
     const component = { primitiveId: "c1", designator: "R1", x: 0, y: 0, layer: 1 };

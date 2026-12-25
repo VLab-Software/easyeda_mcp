@@ -71,6 +71,12 @@ function validatePcbOp(raw: unknown, index: number): Record<string, any> {
         `operations[${index}] (createTrack) requires either (startX, startY, endX, endY) or a flat 'points' array [x1,y1,x2,y2,...].`
       );
     }
+    const path = hasPoints ? (raw.points as number[]) : [raw.startX, raw.startY, raw.endX, raw.endY];
+    for (let i = 2; i < path.length; i += 2) {
+      if (path[i] === path[i - 2] && path[i + 1] === path[i - 1]) {
+        throw apiError("invalid_params", `operations[${index}] (createTrack) has a segment with no length.`);
+      }
+    }
   } else if (type === "createVia") {
     if (!isNumber(raw.x) || !isNumber(raw.y) || !isNumber(raw.holeDiameter) || !isNumber(raw.diameter)) {
       throw apiError(
@@ -315,29 +321,38 @@ export async function executePcbBatchMutation(
 
         for (const seg of segments) {
           let created: unknown;
-          if (eda.pcb_PrimitiveLine?.create) {
-            created = await eda.pcb_PrimitiveLine.create(
-              net,
-              layer,
-              seg.startX,
-              seg.startY,
-              seg.endX,
-              seg.endY,
-              lineWidth,
-              Boolean(op.primitiveLock)
+          try {
+            if (eda.pcb_PrimitiveLine?.create) {
+              created = await eda.pcb_PrimitiveLine.create(
+                net,
+                layer,
+                seg.startX,
+                seg.startY,
+                seg.endX,
+                seg.endY,
+                lineWidth,
+                Boolean(op.primitiveLock)
+              );
+            } else if (eda.pcb_PrimitiveTrack?.create) {
+              created = await eda.pcb_PrimitiveTrack.create({
+                net,
+                layer,
+                startX: seg.startX,
+                startY: seg.startY,
+                endX: seg.endX,
+                endY: seg.endY,
+                lineWidth
+              });
+            } else {
+              ensureApi("pcb_PrimitiveLine", "create", eda);
+            }
+          } catch (error) {
+            throw apiError(
+              "creation_failed",
+              `EasyEDA Pro refused the segment (${seg.startX}, ${seg.startY}) to (${seg.endX}, ${seg.endY}) on layer ${layer}: ${
+                error instanceof Error ? error.message : String(error)
+              }`
             );
-          } else if (eda.pcb_PrimitiveTrack?.create) {
-            created = await eda.pcb_PrimitiveTrack.create({
-              net,
-              layer,
-              startX: seg.startX,
-              startY: seg.startY,
-              endX: seg.endX,
-              endY: seg.endY,
-              lineWidth
-            });
-          } else {
-            ensureApi("pcb_PrimitiveLine", "create", eda);
           }
           createdIds.push(requirePrimitiveId(created, op.type));
         }

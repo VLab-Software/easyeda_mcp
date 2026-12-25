@@ -139,6 +139,14 @@ export async function preparePcbAnnotationMutation(
     primitiveId: params.primitiveId
   };
 
+  if (
+    (action === "createFill" || action === "modifyFill") &&
+    (params.lineWidth !== undefined || params.properties?.lineWidth !== undefined)
+  ) {
+    // The editor echoes the value back but keeps its own.
+    throw apiError("invalid_params", "EasyEDA Pro does not let extensions set the line width of a fill.");
+  }
+
   const operation = {
     action,
     primitiveId: params.primitiveId,
@@ -243,7 +251,7 @@ export async function executePcbAnnotationMutation(
         poly,
         operation.net,
         undefined,
-        operation.lineWidth,
+        undefined,
         Boolean(operation.primitiveLock)
       );
       break;
