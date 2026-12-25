@@ -7,7 +7,8 @@ import {
   pickString,
   sanitize,
   stringOrUndefined,
-  toArray
+  toArray,
+  unappliedProperties
 } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -577,11 +578,13 @@ export async function preparePcbCopperKeepoutMutation(
         );
       }
 
-      const clearance = numeric(params.clearance) ?? 0.254;
+      // Copper pours take their clearance from the design rules, so there is no value to set or to show.
+      const clearanceIgnored = Boolean((eda as any).pcb_PrimitivePour?.create);
+      const clearance = clearanceIgnored ? undefined : (numeric(params.clearance) ?? 0.254);
       const fillType = stringOrUndefined(params.fillType) ?? "solid";
       const bounds = computeBounds(points);
 
-      const impact = `Creates copper zone on layer ${layer} (Net: ${net}, fill: ${fillType}, clearance: ${clearance}mm, size: ${bounds.width}x${bounds.height} mil).`;
+      const impact = `Creates copper zone on layer ${layer} (Net: ${net}, fill: ${fillType}, ${clearance === undefined ? "clearance: from the design rules" : `clearance: ${clearance}mm`}, size: ${bounds.width}x${bounds.height} mil).${clearanceIgnored && numeric(params.clearance) !== undefined ? " The requested clearance is not applied: EasyEDA Pro has no per-zone clearance, so set it in the design rules." : ""}`;
       const operation: PcbCopperKeepoutOperation = {
         entity: "copperZone",
         action: "create",
@@ -598,8 +601,8 @@ export async function preparePcbCopperKeepoutMutation(
         target: currentTarget,
         operation,
         before: { exists: false },
-        requestedAfter: { net, layer, points, clearance, fillType, bounds },
-        changedKeys: ["net", "layer", "points", "clearance", "fillType"],
+        requestedAfter: { net, layer, points, ...(clearance === undefined ? {} : { clearance }), fillType, bounds },
+        changedKeys: ["net", "layer", "points", ...(clearance === undefined ? [] : ["clearance"]), "fillType"],
         scope: `copperZone:create:layer=${layer}:net=${net}`,
         impact,
         ttlMs: 5 * 60_000
@@ -896,6 +899,20 @@ export async function preparePcbCopperKeepoutMutation(
   throw apiError("invalid_parameters", `Unsupported copper/keepout mutation operation '${entity}:${action}'.`);
 }
 
+async function readUnapplied(
+  api: Record<string, any> | undefined,
+  primitiveId: string,
+  properties: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const found = await optionalCall(() => api?.get?.(primitiveId));
+  const notApplied = unappliedProperties(Array.isArray(found) ? found[0] : found, properties);
+  if (notApplied.length === 0) return {};
+  if (notApplied.length === Object.keys(properties).length) {
+    throw apiError("mutation_rejected", `EasyEDA Pro ignored the requested change: ${notApplied.join(", ")}.`);
+  }
+  return { notApplied, warning: `EasyEDA Pro did not apply: ${notApplied.join(", ")}.` };
+}
+
 export async function executePcbCopperKeepoutMutation(
   api: () => EasyEdaApi,
   op: PcbCopperKeepoutOperation,
@@ -1003,7 +1020,8 @@ export async function executePcbCopperKeepoutMutation(
           action: "modifyCopperZone",
           primitiveId: op.zoneId,
           before,
-          zone: modifiedZone
+          zone: modifiedZone,
+          ...(await readUnapplied((eda as any).pcb_PrimitivePour, op.zoneId, op.properties))
         }
       };
     }
@@ -1153,7 +1171,8 @@ export async function executePcbCopperKeepoutMutation(
           action: "modifyKeepout",
           primitiveId: op.keepoutId,
           before,
-          keepout: modifiedKeepout
+          keepout: modifiedKeepout,
+          ...(await readUnapplied(eda.pcb_PrimitiveRegion, op.keepoutId, op.properties))
         }
       };
     }

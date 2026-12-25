@@ -605,7 +605,11 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         y: z.number().optional().describe("Shortcut start Y coordinate in mil for rectangular area."),
         width: z.number().positive().optional().describe("Shortcut width in mil for rectangular area."),
         height: z.number().positive().optional().describe("Shortcut height in mil for rectangular area."),
-        clearance: z.number().positive().optional().describe("Clearance spacing in mm (for copper zones)."),
+        clearance: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Clearance in mm. EasyEDA Pro 4.1 ignores it and uses the design rules."),
         fillType: z.string().optional().describe("Fill style for copper zones: 'solid', 'grid', or 'none'."),
         keepoutType: z
           .string()
@@ -759,7 +763,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare PCB net constraint mutation",
       description:
-        "Prepares creating, modifying, or deleting net classes, differential pairs, or equal length groups with safety preview, API capability check, and exact confirmation phrase. Does not modify the PCB until confirmed.",
+        "Prepares creating, modifying, or deleting net classes, differential pairs, or equal length groups with safety preview, API capability check, and exact confirmation phrase. Does not modify the PCB until confirmed. EasyEDA Pro 4.1 stores only the name and the nets: other values come back in notApplied and must be set in the design rules.",
       inputSchema: {
         entity: z
           .enum(["netClass", "differentialPair", "lengthGroup"])

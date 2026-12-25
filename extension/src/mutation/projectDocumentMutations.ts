@@ -143,7 +143,7 @@ export async function prepareProjectDocumentMutation(
     (action === "createProject" && params.openAfterCreate !== false);
   if (opensProject) {
     before.warning =
-      "Opening or switching projects in EasyEDA Pro discards any unsaved changes in the currently open project without prompting. Save open documents first if needed.";
+      "Save the open documents first. With unsaved changes EasyEDA Pro can stop to ask on screen, or drop the changes when it switches projects.";
   }
 
   const projectFriendlyName = params.projectFriendlyName ?? params.name;
@@ -172,9 +172,9 @@ export async function prepareProjectDocumentMutation(
   };
 
   const impactMap: Partial<Record<ProjectDocumentAction, string>> = {
-    createProject: `Creates a new EasyEDA Pro project "${projectFriendlyName}"${params.openAfterCreate !== false ? " and opens it (unsaved changes in the current project will be discarded)" : ""}`,
-    openProject: `Opens EasyEDA Pro project ${params.projectUuid} (unsaved changes in the current project will be discarded)`,
-    bootstrapProject: `Creates a new EasyEDA Pro project "${projectFriendlyName}", initializes schematic${params.createPcb !== false ? ", PCB, and board" : ""}, and opens the schematic ready for AI design (unsaved changes in the current project will be discarded)`
+    createProject: `Creates a new EasyEDA Pro project "${projectFriendlyName}"${params.openAfterCreate !== false ? " and opens it (unsaved changes in the current project can be lost, so save first)" : ""}`,
+    openProject: `Opens EasyEDA Pro project ${params.projectUuid} (unsaved changes in the current project can be lost, so save first)`,
+    bootstrapProject: `Creates a new EasyEDA Pro project "${projectFriendlyName}", initializes schematic${params.createPcb !== false ? ", PCB, and board" : ""}, and opens the schematic ready for AI design (unsaved changes in the current project can be lost, so save first)`
   };
 
   const record = extensionMutations.prepare({
@@ -196,6 +196,61 @@ export async function prepareProjectDocumentMutation(
     preview: record.preview
   };
 }
+
+/**
+ * Right after openProject the editor can still list the documents of the project that was open before.
+ * Without this filter a change meant for the new project could reach the previous one.
+ */
+function ofProject(items: unknown, projectUuid: string): Array<Record<string, any>> {
+  return (toArray(items) as Array<Record<string, any>>).filter(
+    (item) => item?.parentProjectUuid === undefined || item.parentProjectUuid === projectUuid
+  );
+}
+
+async function listBoards(eda: EasyEdaApi, projectUuid: string): Promise<Array<Record<string, any>>> {
+  return ofProject(await optionalCall(() => eda.dmt_Board?.getAllBoardsInfo?.()), projectUuid);
+}
+
+async function isCurrentProject(eda: EasyEdaApi, projectUuid: string): Promise<boolean> {
+  return extractUuid(await optionalCall(() => eda.dmt_Project?.getCurrentProjectInfo?.())) === projectUuid;
+}
+
+/**
+ * openProject resolves before the project tree is loaded, and a new project gets a default board shortly after that.
+ * Returns once the project has a schematic or a PCB, or after the timeout for a project that really is empty.
+ */
+async function waitForProjectTree(eda: EasyEdaApi, projectUuid: string, timeoutMs = 4_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await isCurrentProject(eda, projectUuid)) {
+      const documents = [
+        ...ofProject(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicsInfo?.()), projectUuid),
+        ...ofProject(await optionalCall(() => eda.dmt_Pcb?.getAllPcbsInfo?.()), projectUuid)
+      ];
+      if (documents.length > 0) return;
+    }
+    if (Date.now() >= deadline) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+/** The editor needs the full page items, and dropping one from the list could lose it, so every page must be there. */
+async function resolvePageOrder(eda: EasyEdaApi, schematicUuid: string, pageOrder: unknown[]): Promise<unknown[]> {
+  const pages = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicPagesInfo?.())).filter(
+    (page) => (page as Record<string, unknown>)?.parentSchematicUuid === schematicUuid
+  );
+  const ordered = pageOrder.map((entry) => pages.find((page) => extractUuid(page) === extractUuid(entry)));
+  if (ordered.includes(undefined) || new Set(ordered).size !== pages.length || ordered.length !== pages.length) {
+    throw apiError(
+      "invalid_params",
+      `pageOrder must list each page of the schematic once: ${pages.map((page) => extractUuid(page)).join(", ")}.`
+    );
+  }
+  return ordered;
+}
+
+const PROJECT_NOT_SWITCHED =
+  "The editor did not switch to the project. It may be asking on screen whether to save the current one: answer it, or save first, and try again.";
 
 export async function executeProjectDocumentMutation(
   api: () => EasyEdaApi,
@@ -227,7 +282,10 @@ export async function executeProjectDocumentMutation(
       let opened = false;
       if (operation.openAfterCreate !== false && eda.dmt_Project?.openProject) {
         opened = Boolean(await eda.dmt_Project.openProject(projectUuid));
-        await optionalCall(() => eda.dmt_Project?.waitForReady?.());
+        if (opened) {
+          await waitForProjectTree(eda, projectUuid);
+          opened = await isCurrentProject(eda, projectUuid);
+        }
       }
       return {
         executed: true,
@@ -235,22 +293,26 @@ export async function executeProjectDocumentMutation(
           action,
           projectUuid: sanitize(projectUuid),
           projectFriendlyName: operation.projectFriendlyName,
-          opened
+          opened,
+          ...(operation.openAfterCreate !== false && !opened ? { warning: PROJECT_NOT_SWITCHED } : {})
         }
       };
     }
 
     case "openProject": {
       ensureApi("dmt_Project", "openProject", eda);
-      const opened = await eda.dmt_Project.openProject(operation.projectUuid);
-      await optionalCall(() => eda.dmt_Project?.waitForReady?.());
+      const accepted = await eda.dmt_Project.openProject(operation.projectUuid);
+      if (accepted !== false) await waitForProjectTree(eda, operation.projectUuid);
       const activeProject = await optionalCall(() => eda.dmt_Project?.getCurrentProjectInfo?.());
+      if (accepted === false || extractUuid(activeProject) !== operation.projectUuid) {
+        throw apiError("mutation_rejected", PROJECT_NOT_SWITCHED);
+      }
       return {
-        executed: opened !== false,
+        executed: true,
         readback: {
           action,
           projectUuid: operation.projectUuid,
-          opened: opened !== false,
+          opened: true,
           activeProject: sanitize(activeProject)
         }
       };
@@ -271,54 +333,56 @@ export async function executeProjectDocumentMutation(
         operation.fileFormat
       );
       if (!projectUuid) {
-        return {
-          executed: false,
-          readback: { action, step: "createProject", error: "dmt_Project.createProject returned empty UUID" }
-        };
+        throw apiError("bootstrap_incomplete", "dmt_Project.createProject returned empty UUID");
       }
 
       await optionalCall(() => eda.dmt_Project?.waitForReady?.());
       const openedProject = await eda.dmt_Project.openProject(projectUuid);
-      await optionalCall(() => eda.dmt_Project?.waitForReady?.());
       if (openedProject === false) {
-        return {
-          executed: false,
-          readback: { action, step: "openProject", projectUuid, error: "Failed to open newly created project" }
-        };
+        throw apiError(
+          "bootstrap_incomplete",
+          `Project ${projectUuid} was created, but the setup stopped at openProject. Failed to open newly created project`
+        );
+      }
+      await waitForProjectTree(eda, projectUuid);
+      if (!(await isCurrentProject(eda, projectUuid))) {
+        throw apiError(
+          "bootstrap_incomplete",
+          `Project ${projectUuid} was created, but the setup stopped at openProject. ${PROJECT_NOT_SWITCHED}`
+        );
       }
 
       const boardName = operation.boardName ? String(operation.boardName).trim() : undefined;
-      const schematicUuid = extractUuid(await eda.dmt_Schematic.createSchematic(boardName));
-      await optionalCall(() => eda.dmt_Project?.waitForReady?.());
-
-      let pcbUuid: string | undefined;
-      if (operation.createPcb !== false && eda.dmt_Pcb?.createPcb) {
-        pcbUuid = extractUuid(await eda.dmt_Pcb.createPcb(boardName));
+      // EasyEDA Pro usually adds a default board with a schematic and a PCB, so use it instead of adding a second one.
+      let boards = await listBoards(eda, projectUuid);
+      let schematicUuid = extractUuid(boards[0]?.schematic);
+      let pcbUuid = extractUuid(boards[0]?.pcb);
+      if (!schematicUuid) {
+        schematicUuid = extractUuid(await eda.dmt_Schematic.createSchematic(boards[0]?.name ?? boardName));
+        await optionalCall(() => eda.dmt_Project?.waitForReady?.());
+      }
+      if (!schematicUuid) {
+        throw apiError(
+          "bootstrap_incomplete",
+          `Project ${projectUuid} was created, but the setup stopped at createSchematic. EasyEDA Pro did not create a schematic`
+        );
+      }
+      if (!pcbUuid && operation.createPcb !== false && eda.dmt_Pcb?.createPcb) {
+        pcbUuid = extractUuid(await eda.dmt_Pcb.createPcb(boards[0]?.name ?? boardName));
         await optionalCall(() => eda.dmt_Project?.waitForReady?.());
       }
 
       let boardResult: unknown;
-      const existingBoards = toArray(await optionalCall(() => eda.dmt_Board?.getAllBoardsInfo?.()));
-      if (existingBoards.length === 0 && eda.dmt_Board?.createBoard && (schematicUuid || pcbUuid)) {
+      boards = await listBoards(eda, projectUuid);
+      if (boards.length === 0 && eda.dmt_Board?.createBoard) {
         boardResult = await optionalCall(() => eda.dmt_Board.createBoard(schematicUuid, pcbUuid));
         await optionalCall(() => eda.dmt_Project?.waitForReady?.());
+        boards = await listBoards(eda, projectUuid);
       }
 
-      // The editor names the board itself, so apply the requested name and read back what exists.
-      const listBoards = async () =>
-        toArray(await optionalCall(() => eda.dmt_Board?.getAllBoardsInfo?.())) as Array<Record<string, any>>;
-      let boards = await listBoards();
-      const currentName = boards.length === 1 ? pickString(boards[0], ["name"]) : undefined;
-      if (boardName && currentName && currentName !== boardName && eda.dmt_Board?.modifyBoardName) {
-        await optionalCall(() => eda.dmt_Board.modifyBoardName(currentName, boardName));
-        await optionalCall(() => eda.dmt_Project?.waitForReady?.());
-        boards = await listBoards();
-      }
-      const linkedBoard = boards.find(
-        (board) => extractUuid(board.schematic) === schematicUuid && (!pcbUuid || extractUuid(board.pcb) === pcbUuid)
-      );
-
-      const pages = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicPagesInfo?.()));
+      const pages = (
+        toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicPagesInfo?.())) as Array<Record<string, any>>
+      ).filter((page) => page?.parentSchematicUuid === undefined || page.parentSchematicUuid === schematicUuid);
       let schematicPageUuid = pages.length > 0 ? extractUuid(pages[0]) : undefined;
       if (!schematicPageUuid && schematicUuid && eda.dmt_Schematic?.createSchematicPage) {
         schematicPageUuid = extractUuid(await optionalCall(() => eda.dmt_Schematic.createSchematicPage(schematicUuid)));
@@ -334,6 +398,18 @@ export async function executeProjectDocumentMutation(
           if (tabId) openedDocumentUuid = docToOpen;
         }
       }
+
+      // The editor names the board itself. A rename right after the project opens can be lost, so check that it stayed.
+      for (let attempt = 0; attempt < 4 && boardName && eda.dmt_Board?.modifyBoardName; attempt++) {
+        const currentName = boards.length === 1 ? pickString(boards[0], ["name"]) : undefined;
+        if (!currentName || currentName === boardName) break;
+        await optionalCall(() => eda.dmt_Board.modifyBoardName(currentName, boardName));
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        boards = await listBoards(eda, projectUuid);
+      }
+      const linkedBoard = boards.find(
+        (board) => extractUuid(board.schematic) === schematicUuid && (!pcbUuid || extractUuid(board.pcb) === pcbUuid)
+      );
 
       const currentDocInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
 
@@ -378,7 +454,10 @@ export async function executeProjectDocumentMutation(
       break;
     case "reorderSchematicPages":
       ensureApi("dmt_Schematic", "reorderSchematicPages", eda);
-      result = await eda.dmt_Schematic.reorderSchematicPages(operation.schematicUuid, operation.pageOrder);
+      result = await eda.dmt_Schematic.reorderSchematicPages(
+        operation.schematicUuid,
+        await resolvePageOrder(eda, operation.schematicUuid, operation.pageOrder)
+      );
       break;
     case "deleteSchematicPage":
       ensureApi("dmt_Schematic", "deleteSchematicPage", eda);
@@ -425,6 +504,9 @@ export async function executeProjectDocumentMutation(
     case "modifyProjectDescription":
       ensureApi("dmt_Project", "modifyProjectDescription", eda);
       result = await eda.dmt_Project.modifyProjectDescription(operation.projectUuid, operation.description);
+      if (result === false) {
+        throw apiError("mutation_rejected", "EasyEDA Pro refused to change the project description.");
+      }
       break;
     default:
       throw apiError("invalid_params", `Unsupported project document action: ${action}`);

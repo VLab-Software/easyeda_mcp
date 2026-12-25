@@ -18,7 +18,7 @@ describe("projectDocumentMutations & actionHandlers fixes", () => {
         getCurrentDocumentInfo: vi.fn().mockResolvedValue(undefined)
       },
       dmt_Project: {
-        getCurrentProjectInfo: vi.fn().mockResolvedValue(undefined),
+        getCurrentProjectInfo: vi.fn().mockResolvedValue({ uuid: "proj-new-1" }),
         createProject,
         waitForReady,
         openProject
@@ -84,6 +84,163 @@ describe("projectDocumentMutations & actionHandlers fixes", () => {
       pcbUuid: "pcb-new-1",
       openedDocumentUuid: "page-1"
     });
+  });
+
+  it("waits for the default board of a new project and uses it instead of adding documents", async () => {
+    let boards: Array<Record<string, any>> = [];
+    const defaultBoard = {
+      name: "Board1",
+      schematic: { uuid: "sch-1", page: [{ uuid: "page-1" }] },
+      pcb: { uuid: "pcb-1" }
+    };
+    const createSchematic = vi.fn();
+    const createPcb = vi.fn();
+    const eda: Record<string, any> = {
+      dmt_Project: {
+        createProject: async () => "proj-1",
+        // The editor resolves this call before the project tree has its documents.
+        openProject: async () => {
+          setTimeout(() => (boards = [defaultBoard]), 300);
+          return true;
+        },
+        getCurrentProjectInfo: async () => ({ uuid: "proj-1" })
+      },
+      dmt_Schematic: {
+        createSchematic,
+        getAllSchematicsInfo: async () => boards.map((board) => board.schematic),
+        getAllSchematicPagesInfo: async () => boards.flatMap((board) => board.schematic.page)
+      },
+      dmt_Pcb: { createPcb, getAllPcbsInfo: async () => boards.map((board) => board.pcb) },
+      dmt_Board: {
+        getAllBoardsInfo: async () => boards,
+        modifyBoardName: async (from: string, to: string) => {
+          boards = boards.map((board) => (board.name === from ? { ...board, name: to } : board));
+          return true;
+        }
+      },
+      dmt_EditorControl: { openDocument: async () => "tab-1" }
+    };
+
+    const result = await executeProjectDocumentMutation(() => eda, {
+      action: "bootstrapProject",
+      projectFriendlyName: "New",
+      boardName: "Main"
+    });
+
+    expect(result.executed).toBe(true);
+    expect(result.readback).toMatchObject({
+      boardName: "Main",
+      boardLinked: true,
+      schematicUuid: "sch-1",
+      schematicPageUuid: "page-1",
+      pcbUuid: "pcb-1",
+      openedDocumentUuid: "page-1"
+    });
+    expect(createSchematic).not.toHaveBeenCalled();
+    expect(createPcb).not.toHaveBeenCalled();
+  });
+
+  it("never touches the previous project while the editor still lists its documents", async () => {
+    const board = (project: string) => ({
+      name: "Board1",
+      parentProjectUuid: project,
+      schematic: { uuid: `sch-${project}`, parentProjectUuid: project },
+      pcb: { uuid: `pcb-${project}`, parentProjectUuid: project }
+    });
+    let boards = [board("old")];
+    const renamed: string[] = [];
+    const eda: Record<string, any> = {
+      dmt_Project: {
+        createProject: async () => "new",
+        openProject: async () => {
+          setTimeout(() => (boards = [board("new")]), 300);
+          return true;
+        },
+        getCurrentProjectInfo: async () => ({ uuid: "new" })
+      },
+      dmt_Schematic: {
+        createSchematic: vi.fn(),
+        getAllSchematicsInfo: async () => boards.map((item) => item.schematic),
+        getAllSchematicPagesInfo: async () =>
+          boards.map((item) => ({ uuid: `page-${item.parentProjectUuid}`, parentSchematicUuid: item.schematic.uuid }))
+      },
+      dmt_Pcb: { getAllPcbsInfo: async () => boards.map((item) => item.pcb) },
+      dmt_Board: {
+        getAllBoardsInfo: async () => boards,
+        modifyBoardName: async (_from: string, to: string) => {
+          renamed.push(boards[0]!.parentProjectUuid);
+          boards = boards.map((item) => ({ ...item, name: to }));
+          return true;
+        }
+      },
+      dmt_EditorControl: { openDocument: async () => "tab" }
+    };
+    const { readback } = await executeProjectDocumentMutation(() => eda, {
+      action: "bootstrapProject",
+      projectFriendlyName: "New",
+      boardName: "Main"
+    });
+    expect(renamed).toEqual(["new"]);
+    expect(readback).toMatchObject({ schematicUuid: "sch-new", pcbUuid: "pcb-new", schematicPageUuid: "page-new" });
+  });
+
+  it("does not report a project as open while the editor stays on the previous one", async () => {
+    const eda: Record<string, any> = {
+      dmt_Project: {
+        createProject: async () => "new",
+        openProject: async () => true,
+        getCurrentProjectInfo: async () => ({ uuid: "old" })
+      },
+      dmt_Schematic: { createSchematic: vi.fn(), getAllSchematicsInfo: async () => [{ uuid: "s" }] }
+    };
+    const run = (operation: Record<string, unknown>) => executeProjectDocumentMutation(() => eda, operation);
+    const [opened, created, bootstrapped] = await Promise.allSettled([
+      run({ action: "openProject", projectUuid: "new" }),
+      run({ action: "createProject", projectFriendlyName: "New" }),
+      run({ action: "bootstrapProject", projectFriendlyName: "New" })
+    ]);
+    expect(opened).toMatchObject({ status: "rejected", reason: { message: expect.stringMatching(/did not switch/) } });
+    expect(created).toMatchObject({ value: { executed: true, readback: { projectUuid: "new", opened: false } } });
+    expect(bootstrapped).toMatchObject({
+      status: "rejected",
+      reason: { message: expect.stringMatching(/new was created, but the setup stopped at openProject/) }
+    });
+    expect(eda.dmt_Schematic.createSchematic).not.toHaveBeenCalled();
+  });
+
+  it("does not report success when the new project has no schematic", async () => {
+    const eda: Record<string, any> = {
+      dmt_Project: {
+        createProject: async () => "proj-1",
+        openProject: async () => true,
+        getCurrentProjectInfo: async () => ({ uuid: "proj-1" })
+      },
+      dmt_Schematic: { createSchematic: async () => undefined, getAllSchematicsInfo: async () => [] }
+    };
+    await expect(
+      executeProjectDocumentMutation(() => eda, { action: "bootstrapProject", projectFriendlyName: "New" })
+    ).rejects.toThrow(/proj-1 was created, but the setup stopped at createSchematic/);
+  });
+
+  it("reorders pages by UUID and refuses an incomplete list", async () => {
+    const pages = ["a", "b"].map((uuid) => ({ uuid, name: uuid, parentSchematicUuid: "sch-1" }));
+    const reorderSchematicPages = vi.fn(async (_uuid: string, _pages: unknown[]) => true);
+    const eda: Record<string, any> = {
+      dmt_Schematic: {
+        reorderSchematicPages,
+        getAllSchematicPagesInfo: async () => [...pages, { uuid: "c", parentSchematicUuid: "sch-2" }]
+      }
+    };
+    const reorder = (pageOrder: unknown[]) =>
+      executeProjectDocumentMutation(() => eda, {
+        action: "reorderSchematicPages",
+        schematicUuid: "sch-1",
+        pageOrder
+      });
+    expect((await reorder(["b", pages[0]])).executed).toBe(true);
+    expect(reorderSchematicPages).toHaveBeenCalledWith("sch-1", [pages[1], pages[0]]);
+    await expect(reorder(["b"])).rejects.toThrow(/each page of the schematic once/);
+    await expect(reorder(["b", "b"])).rejects.toThrow(/each page/);
   });
 
   it("names what a deletion removes and refuses an unknown document", async () => {

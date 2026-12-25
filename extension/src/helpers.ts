@@ -172,6 +172,26 @@ export function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/**
+ * Lists the requested scalar properties that a primitive read back from the editor does not have.
+ * EasyEDA Pro accepts some properties without an error and then ignores them.
+ */
+export function unappliedProperties(primitive: unknown, requested: Record<string, unknown>): string[] {
+  if (!primitive || typeof primitive !== "object") return [];
+  const source = primitive as Record<string, any>;
+  return Object.entries(requested)
+    .filter(([key, value]) => {
+      if (value === undefined || value === null || typeof value === "object") return false;
+      const getter = source[`getState_${key.charAt(0).toUpperCase()}${key.slice(1)}`];
+      if (typeof getter !== "function") return !(key in source) || source[key] !== value;
+      const actual = getter.call(source);
+      return typeof value === "number" && typeof actual === "number"
+        ? Math.abs(actual - value) > 0.01
+        : actual !== value;
+    })
+    .map(([key]) => key);
+}
+
 export function numeric(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
