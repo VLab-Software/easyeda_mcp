@@ -1,5 +1,6 @@
 import { collectModifyProperties, same } from "./modifyProperties.js";
 import {
+  paginate,
   apiError,
   ensureApi,
   numeric,
@@ -185,8 +186,15 @@ export function normalizePcbVia(raw: unknown, includeRaw = false): NormalizedPcb
 
 export async function fetchPcbTracks(
   eda: EasyEdaApi,
-  filters: { net?: string; layer?: string | number; primitiveId?: string; limit?: number; includeRaw?: boolean } = {}
-): Promise<{ total: number; count: number; tracks: NormalizedPcbTrack[] }> {
+  filters: {
+    net?: string;
+    layer?: string | number;
+    primitiveId?: string;
+    limit?: number;
+    offset?: number;
+    includeRaw?: boolean;
+  } = {}
+): Promise<{ total: number; count: number; tracks: NormalizedPcbTrack[]; nextOffset?: number }> {
   let rawList: unknown[] = [];
   if (eda.pcb_PrimitiveTrack?.getAll) {
     rawList = toArray(await eda.pcb_PrimitiveTrack.getAll());
@@ -215,15 +223,15 @@ export async function fetchPcbTracks(
 
   const limit = filters.limit && filters.limit > 0 ? Math.min(filters.limit, 500) : 100;
   const count = tracks.length;
-  const limitedTracks = tracks.slice(0, limit);
+  const { page, nextOffset } = paginate(tracks, limit, filters.offset);
 
-  return { total, count, tracks: limitedTracks };
+  return { total, count, tracks: page, nextOffset };
 }
 
 export async function fetchPcbVias(
   eda: EasyEdaApi,
-  filters: { net?: string; primitiveId?: string; limit?: number; includeRaw?: boolean } = {}
-): Promise<{ total: number; count: number; vias: NormalizedPcbVia[] }> {
+  filters: { net?: string; primitiveId?: string; limit?: number; offset?: number; includeRaw?: boolean } = {}
+): Promise<{ total: number; count: number; vias: NormalizedPcbVia[]; nextOffset?: number }> {
   let rawList: unknown[] = [];
   if (eda.pcb_PrimitiveVia?.getAll) {
     rawList = toArray(await eda.pcb_PrimitiveVia.getAll());
@@ -246,9 +254,9 @@ export async function fetchPcbVias(
 
   const limit = filters.limit && filters.limit > 0 ? Math.min(filters.limit, 500) : 100;
   const count = vias.length;
-  const limitedVias = vias.slice(0, limit);
+  const { page, nextOffset } = paginate(vias, limit, filters.offset);
 
-  return { total, count, vias: limitedVias };
+  return { total, count, vias: page, nextOffset };
 }
 
 export async function preparePcbTrackViaMutation(

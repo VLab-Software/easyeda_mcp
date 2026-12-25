@@ -182,7 +182,7 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
         rotation: z.number().optional(),
         padShape: z.unknown().optional(),
         net: z.string().optional(),
-        hole: z.unknown().optional(),
+        hole: z.unknown().optional().describe('["ROUND", diameter], in mil'),
         properties: z.record(z.string(), z.unknown()).optional(),
         target: DocumentTargetSchema.optional(),
         timeoutMs: DefaultTimeoutSchema.default(30_000)

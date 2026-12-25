@@ -536,6 +536,7 @@ Executes the native EasyEDA Pro PCB Design Rule Check (DRC) against the active b
 - **`severity`** (`"all" | "error" | "warning"`, _optional_, default: `"all"`): Filter reported violations by severity.
 - **`rule`** (`string`, _optional_): Filter violations by rule code or name (e.g. `Clearance`, `ShortCircuit`, `UnroutedNet`, `TrackWidth`, `HoleSize`, `KeepoutViolation`).
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum detailed violation records returned.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`compareWithEditor`** (`boolean`, _optional_, default: `true`): Compare check results with editor-side live DRC error list when supported.
 - **`target`** (`object`, _optional_): Asserts execution against the expected PCB document (`documentId`, `projectId`, `tabId`, etc.).
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
@@ -618,6 +619,7 @@ Inspects PCB pads across the board or for specific devices. Inspects pad number,
 - **`includeComponentPads`** (`boolean`, _optional_, default: `true`): Include pads belonging to footprint devices.
 - **`includeStandalonePads`** (`boolean`, _optional_, default: `true`): Include standalone / free canvas pads.
 - **`limit`** (`number`, _optional_, default: `200`, max: `1000`): Maximum pads returned.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw primitive fields.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -743,6 +745,7 @@ Lists and inspects copper tracks and traces on the active PCB layout with net, l
 - **`layer`** (`string | number`, _optional_): Filter tracks by placement layer name or ID (e.g. `1`, `"TopLayer"`, `2`, `"BottomLayer"`).
 - **`primitiveId`** (`string`, _optional_): Query a single track by its primitive ID.
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum number of tracks to return.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw underlying primitive data.
 - **`target`** (`object`, _optional_): Asserts execution against the expected active PCB document.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -759,6 +762,7 @@ Lists and inspects vias on the active PCB layout with net, center coordinates (`
 - **`net`** (`string`, _optional_): Filter vias by connected electrical net name (e.g. `"GND"`, `"VCC"`).
 - **`primitiveId`** (`string`, _optional_): Query a single via by its primitive ID.
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum number of vias to return.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw underlying primitive data.
 - **`target`** (`object`, _optional_): Asserts execution against the expected active PCB document.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
