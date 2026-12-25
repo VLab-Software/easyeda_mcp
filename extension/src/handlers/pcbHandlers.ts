@@ -186,6 +186,10 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
 
     const startedAt = Date.now();
     let rawResult: unknown;
+    // Starting the ratline calculation recalculates it, so tracks drawn by the API stop counting as disconnected.
+    const ratlineStatus = await optionalCall(() => eda.pcb_Document?.getCalculatingRatlineStatus?.());
+    const connectivityRefreshed =
+      ratlineStatus === "active" && (await optionalCall(() => eda.pcb_Document.startCalculatingRatline?.())) === true;
     try {
       // Request verbose violation details without popping up the EasyEDA Pro DRC UI panel.
       rawResult = await eda.pcb_Drc.check(strict, false, true);
@@ -328,6 +332,7 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
     return {
       executionId,
       executedAt,
+      connectivityRefreshed,
       status: passed ? "passed" : "violations_found",
       passed,
       violationsCount: normalizedViolations.length,

@@ -172,4 +172,70 @@ describe("pcbBatchMutations", () => {
       /diameter > holeDiameter/
     );
   });
+
+  /** A PCB with one designator text whose getters read the live state, as in the editor. */
+  function withText(apply: (state: Record<string, any>, change: Record<string, any>) => void = Object.assign) {
+    const state: Record<string, any> = { X: 10, Y: 20, Rotation: 180, FontSize: 31.5, ValueVisible: true };
+    const text = {
+      getState_PrimitiveId: () => "t1",
+      getState_ParentPrimitiveId: () => "c1",
+      getState_Key: () => "Designator",
+      getState_Value: () => "R1",
+      ...Object.fromEntries(Object.keys(state).map((key) => [`getState_${key}`, () => state[key]]))
+    };
+    const names: Record<string, string> = { x: "X", y: "Y", rotation: "Rotation", fontSize: "FontSize" };
+    const modify = vi.fn(async (_id: string, change: Record<string, any>) => {
+      apply(state, Object.fromEntries(Object.entries(change).map(([key, value]) => [names[key], value])));
+    });
+    const value = { ...text, getState_PrimitiveId: () => "t2", getState_Key: () => "Value" };
+    const eda = setup({
+      pcb_PrimitiveComponent: { getAll: async () => [{ primitiveId: "c1", designator: "R1", x: 0, y: 0, layer: 1 }] },
+      pcb_PrimitiveAttribute: { getAll: vi.fn().mockResolvedValue([value, text]), modify }
+    });
+    return { eda, modify };
+  }
+
+  it("turns and resizes a designator text, showing the old values first and reading the new ones back", async () => {
+    const { eda, modify } = withText();
+    const { prepared, apply } = await run(eda, [
+      { type: "modifyComponentText", component: "R1", x: 50, rotation: 0, fontSize: 39.37 }
+    ]);
+    expect(prepared.preview.before.componentTexts).toMatchObject([{ component: "R1", text: "R1", rotation: 180 }]);
+    const applied = await apply();
+    expect(modify).toHaveBeenCalledWith("t1", { x: 50, rotation: 0, fontSize: 39.37 });
+    expect(applied.after.results[0]).toMatchObject({
+      designator: "R1",
+      before: { x: 10, rotation: 180 },
+      after: { x: 50, y: 20, rotation: 0, fontSize: 39.37 }
+    });
+    expect(applied.progress).toEqual({ completed: 1, total: 1 });
+  });
+
+  it("fails when the editor ignores a text change, and refuses one without fields", async () => {
+    const { apply } = await run(withText(() => undefined).eda, [
+      { type: "modifyComponentText", component: "R1", rotation: 0 }
+    ]);
+    await expect(apply()).rejects.toThrow(/did not apply rotation/);
+    await expect(run(withText().eda, [{ type: "modifyComponentText", component: "R1" }])).rejects.toThrow(
+      /at least one/
+    );
+  });
+
+  it("closes a zone outline given as points and fills in what the editor requires", async () => {
+    const create = vi.fn().mockResolvedValue({ getState_PrimitiveId: () => "pour-1" });
+    const eda = setup({
+      pcb_PrimitivePour: { create },
+      pcb_MathPolygon: { createPolygon: (source: unknown[]) => ({ source }) }
+    });
+    const zone = { type: "createCopperZone", net: "GND", polygon: [0, 0, 10, 0, 10, 10] };
+    await (await run(eda, [zone])).apply();
+    expect(create.mock.calls[0].slice(0, 5)).toEqual([
+      "GND",
+      1,
+      { source: [0, 0, "L", 10, 0, 10, 10, 0, 0] },
+      "solid",
+      false
+    ]);
+    await expect(run(eda, [{ ...zone, net: "" }])).rejects.toThrow(/existing 'net'/);
+  });
 });

@@ -1,16 +1,19 @@
 import { runInCommandGroup } from "../commandGroup.js";
+import { componentTextProperties, findComponentText, modifyComponentText } from "../pcbComponentTexts.js";
 import { createPcbSegment, toComponentLayer } from "../pcbNative.js";
 import { apiError, ensureApi, isNumber, isRecord, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
-import { pcbStringStyleArgs, toPcbPolygon } from "./pcbAnnotationMutations.js";
+import { pcbStringStyleArgs } from "./pcbAnnotationMutations.js";
 import { findComponentInPcb } from "./pcbComponentMutations.js";
+import { toOutlinePolygon } from "./pcbCopperKeepoutMutations.js";
 import type { EasyEdaApi } from "../types.js";
 
 const VALID_OP_TYPES = [
   "moveComponent",
   "rotateComponent",
   "flipComponent",
+  "modifyComponentText",
   "createTrack",
   "createVia",
   "createPad",
@@ -59,6 +62,11 @@ function validatePcbOp(raw: unknown, index: number): Record<string, any> {
       throw apiError("invalid_params", `operations[${index}] (flipComponent) requires 'component'.`);
     }
     if (raw.layer !== undefined) toComponentLayer(raw.layer);
+  } else if (type === "modifyComponentText") {
+    if (!raw.component) {
+      throw apiError("invalid_params", `operations[${index}] (modifyComponentText) requires 'component'.`);
+    }
+    componentTextProperties(raw);
   } else if (type === "createTrack") {
     const hasEndpoints = isNumber(raw.startX) && isNumber(raw.startY) && isNumber(raw.endX) && isNumber(raw.endY);
     const hasPoints =
@@ -117,6 +125,12 @@ function validatePcbOp(raw: unknown, index: number): Record<string, any> {
     if (!raw.polygon) {
       throw apiError("invalid_params", `operations[${index}] (${type}) requires 'polygon'.`);
     }
+    if (type === "createCopperZone" && (typeof raw.net !== "string" || !raw.net.trim())) {
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (createCopperZone) requires the name of an existing 'net'.`
+      );
+    }
   }
 
   return raw;
@@ -155,9 +169,17 @@ export async function preparePcbBatchMutation(
     countsByType[op.type] = (countsByType[op.type] ?? 0) + 1;
   }
 
+  const componentTexts: Array<Record<string, unknown>> = [];
+  for (const op of validatedOps) {
+    if (op.type !== "modifyComponentText") continue;
+    const component = await findComponentInPcb(api, String(op.component));
+    componentTexts.push({ component: component.designator, ...(await findComponentText(eda, component, op.key)) });
+  }
+
   const before = {
     componentCount: toArray(await optionalCall(() => eda.pcb_PrimitiveComponent?.getAll?.())).length,
-    viaCount: toArray(await optionalCall(() => eda.pcb_PrimitiveVia?.getAll?.())).length
+    viaCount: toArray(await optionalCall(() => eda.pcb_PrimitiveVia?.getAll?.())).length,
+    ...(componentTexts.length > 0 ? { componentTexts } : {})
   };
 
   const operation = {
@@ -266,6 +288,7 @@ async function runPcbBatch(
 
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
+    extensionMutations.reportProgress(i, ops.length);
     // What this operation has already created, so that a failure halfway can report it.
     const createdIds: string[] = [];
     try {
@@ -316,6 +339,11 @@ async function runPcbBatch(
           designator: comp.designator,
           layer: toLayer
         });
+        succeeded++;
+      } else if (op.type === "modifyComponentText") {
+        const comp = await findComponentInPcb(api, String(op.component));
+        const { before, after } = await modifyComponentText(eda, comp, op);
+        results.push({ index: i, type: op.type, ok: true, designator: comp.designator, before, after });
         succeeded++;
       } else if (op.type === "createTrack") {
         const segments: Array<{ startX: number; startY: number; endX: number; endY: number }> = [];
@@ -470,13 +498,13 @@ async function runPcbBatch(
         succeeded++;
       } else if (op.type === "createCopperZone") {
         ensureApi("pcb_PrimitivePour", "create", eda);
-        const poly = toPcbPolygon(eda, op.polygon);
+        const poly = toOutlinePolygon(eda, op.polygon);
         const created = await eda.pcb_PrimitivePour.create(
-          String(op.net ?? ""),
+          String(op.net).trim(),
           op.layer ?? 1,
           poly,
-          op.pourFillMethod,
-          op.preserveSilos,
+          op.pourFillMethod ?? "solid",
+          Boolean(op.preserveSilos),
           op.pourName,
           undefined,
           op.lineWidth,
@@ -486,7 +514,7 @@ async function runPcbBatch(
         succeeded++;
       } else if (op.type === "createKeepout") {
         ensureApi("pcb_PrimitiveRegion", "create", eda);
-        const poly = toPcbPolygon(eda, op.polygon);
+        const poly = toOutlinePolygon(eda, op.polygon);
         const created = await eda.pcb_PrimitiveRegion.create(
           op.layer ?? 1,
           poly,
@@ -527,6 +555,7 @@ async function runPcbBatch(
     }
   }
 
+  extensionMutations.reportProgress(ops.length, ops.length);
   return {
     executed: failed === 0 || succeeded > 0,
     readback: {

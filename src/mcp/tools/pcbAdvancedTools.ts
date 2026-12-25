@@ -39,7 +39,7 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
     name: "easyeda_get_pcb_annotations",
     title: "Get PCB Silkscreen Strings, Dimensions & Fills",
     description:
-      "Inspect PCB silkscreen/copper text strings (eda.pcb_PrimitiveString), mechanical dimensions (eda.pcb_PrimitiveDimension), solid fills (eda.pcb_PrimitiveFill), and images (eda.pcb_PrimitiveImage).",
+      "Inspect PCB silkscreen/copper text strings (eda.pcb_PrimitiveString), mechanical dimensions (eda.pcb_PrimitiveDimension), solid fills (eda.pcb_PrimitiveFill), and images (eda.pcb_PrimitiveImage). Set includeComponentTexts to list the designator texts of the components with position, rotation, size and bounds; change them with modifyComponentText in easyeda_prepare_pcb_batch.",
     method: "getPcbAnnotations",
     inputSchema: {
       layer: z.union([z.number(), z.string()]).optional(),
@@ -48,6 +48,9 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
       includeDimensions: z.boolean().default(true),
       includeFills: z.boolean().default(true),
       includeImages: z.boolean().default(true),
+      includeComponentTexts: z.boolean().default(false),
+      component: z.string().optional().describe("Only the texts of this component"),
+      textKey: z.string().optional().describe("Attribute name, default Designator"),
       includeRaw: z.boolean().default(false),
       limit: z.number().int().min(1).max(1000).default(200),
       target: DocumentTargetSchema.optional(),
@@ -207,7 +210,7 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
     {
       title: "Prepare PCB Batch Layout & Routing Mutation",
       description:
-        "Stage up to 100 ordered PCB operations (moveComponent, rotateComponent, flipComponent, createTrack, createVia, createPad, createArc, createLine, createString, createCopperZone, createKeepout, rebuildCopper) in a single preview and single confirmation. Requires confirmation via easyeda_confirmed_action.",
+        "Stage up to 100 ordered PCB operations (moveComponent, rotateComponent, flipComponent, modifyComponentText, createTrack, createVia, createPad, createArc, createLine, createString, createCopperZone, createKeepout, rebuildCopper) in a single preview and single confirmation. Requires confirmation via easyeda_confirmed_action.",
       inputSchema: {
         operations: z
           .array(
@@ -216,6 +219,7 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
                 "moveComponent",
                 "rotateComponent",
                 "flipComponent",
+                "modifyComponentText",
                 "createTrack",
                 "createVia",
                 "createPad",
@@ -250,7 +254,9 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
               text: z.string().optional(),
               fontName: z.string().optional(),
               fontSize: z.number().positive().optional(),
-              polygon: z.unknown().optional(),
+              polygon: z.unknown().optional().describe("Outline as [x1,y1,x2,y2,...]; closed automatically"),
+              key: z.string().optional().describe("Text to change in modifyComponentText, default Designator"),
+              visible: z.boolean().optional(),
               pourName: z.string().optional(),
               preserveSilos: z.boolean().optional(),
               pourFillMethod: z.union([z.string(), z.number()]).optional(),

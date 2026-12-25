@@ -48,6 +48,17 @@ export class MutationLifecycle {
   }
   private generation = 0;
 
+  /** Refuses work that would disturb a mutation that is still writing, even after its caller stopped waiting. */
+  assertIdle(): void {
+    if (this.busy) throw this.busyError();
+  }
+
+  /** Lets a caller that polls a long mutation see how far it is. */
+  reportProgress(completed: number, total: number): void {
+    const active = this.activeMutationId ? this.mutations.get(this.activeMutationId) : undefined;
+    if (active) active.progress = { completed, total };
+  }
+
   getGeneration(): number {
     return this.generation;
   }

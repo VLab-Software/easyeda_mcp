@@ -198,7 +198,7 @@ export async function prepareSchematicBatchMutation(
     },
     changedKeys: Object.keys(countsByType),
     scope: `document:${currentTarget.documentId ?? "active"}`,
-    impact: `Executes ${validatedOps.length} schematic operation(s) in a single batch: ${summaryParts.join(", ")}.`,
+    impact: `Executes ${validatedOps.length} schematic operation(s) in a single batch: ${summaryParts.join(", ")}.${slowBatchNote(countsByType.createComponent)}`,
     ttlMs: 10 * 60_000
   });
 
@@ -210,6 +210,15 @@ export async function prepareSchematicBatchMutation(
     preview: record.preview,
     expiresAt: record.expiresAt
   };
+}
+
+/** The editor takes up to 2 s to place a component, and a call stops waiting after 45 s. */
+function slowBatchNote(components = 0): string {
+  if (components * 2 < 45) return "";
+  return (
+    ` Placing ${components} components can take about ${components * 2} s. If the call returns "unknown", the batch is ` +
+    "still running: poll easyeda_get_mutation_result until lockHeld is false, and do not open another document."
+  );
 }
 
 async function resolveDeviceForCreate(eda: EasyEdaApi, op: Record<string, any>): Promise<unknown> {
@@ -324,6 +333,7 @@ export async function executeSchematicBatchMutation(
 
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
+    extensionMutations.reportProgress(i, ops.length);
     // What this operation has already created, so that a failure halfway can report it.
     const createdIds: string[] = [];
     try {
@@ -513,7 +523,16 @@ export async function executeSchematicBatchMutation(
           y = resolved.y + (isNumber(op.offsetY) ? Number(op.offsetY) : 0);
         }
         ensureApi("sch_PrimitiveAttribute", "createNetLabel", eda);
-        const created = await eda.sch_PrimitiveAttribute.createNetLabel(x, y, String(op.net).trim());
+        const net = String(op.net).trim();
+        const labelsBefore = new Set(
+          toArray(await optionalCall(() => eda.sch_PrimitiveAttribute.getAllPrimitiveId?.()))
+        );
+        // Some editor versions draw the label but return nothing, so look for the new attribute before failing.
+        const created =
+          (await eda.sch_PrimitiveAttribute.createNetLabel(x, y, net)) ??
+          toArray(await optionalCall(() => eda.sch_PrimitiveAttribute.getAllPrimitiveId?.())).find(
+            (id) => !labelsBefore.has(id)
+          );
         results.push({
           index: i,
           type: op.type,
@@ -578,6 +597,7 @@ export async function executeSchematicBatchMutation(
     }
   }
 
+  extensionMutations.reportProgress(ops.length, ops.length);
   return {
     executed: failed === 0 || succeeded > 0,
     readback: {

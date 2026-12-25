@@ -223,6 +223,7 @@ export function createActionHandlers(
       });
     }
 
+    mutations.assertIdle();
     const documentInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
     const documentIdentity = extractDocumentIdentity(documentInfo);
     const documentUuid = pickString(documentInfo, ["uuid", "documentUuid", "id"]);

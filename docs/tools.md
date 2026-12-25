@@ -1518,6 +1518,10 @@ Stages up to **100 ordered schematic operations** in a single preview and single
 - `createNetFlag` (`Power`, `Ground`, `AnalogGround`, `ProtectGround` — supports `attachToPin` with optional `offsetX`/`offsetY` stub wire)
 - `createPort`, `addNetLabel`, `createText`, `createRectangle`
 
+Pin references and designators are looked up on the active sheet. A component that is only on another sheet is refused with `component_on_other_page`, because writing to it makes the editor change sheets.
+
+The editor needs up to 2 s per component, and a call waits 45 s. After that the result is `unknown` while the batch goes on. Poll `easyeda_get_mutation_result`, which shows `progress`, until `lockHeld` is false. Opening or closing documents is refused with `mutation_busy` until then.
+
 ---
 
 ### `easyeda_prepare_pcb_batch`
@@ -1526,8 +1530,9 @@ Stages up to **100 ordered schematic operations** in a single preview and single
 
 Stages up to **100 ordered PCB operations** in a single preview and single confirmation:
 - `moveComponent` (supports `x`, `y`, `rotation`, `layer`), `rotateComponent`, `flipComponent`
+- `modifyComponentText`: changes the designator text of a `component` (`x`, `y`, `rotation`, `layer`, `fontName`, `fontSize`, `lineWidth`, `visible`, `primitiveLock`). `x`, `y`, `fontSize` and `lineWidth` are in mil, so 1.0 mm is 39.37. `rotation` is the absolute angle, and 0 keeps the text upright. Set `key` to change another attribute text. The preview shows the current values, and each text is read back after the change. `easyeda_get_pcb_annotations` with `includeComponentTexts: true` lists the texts with their bounds
 - `createTrack` (supports `startX`/`startY`/`endX`/`endY` or multi-segment `points: [x1, y1, x2, y2, ...]`)
-- `createVia` (requires `holeDiameter` and a larger `diameter`), `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone`, `createKeepout`, `rebuildCopper`
+- `createVia` (requires `holeDiameter` and a larger `diameter`), `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone` (needs an existing `net`), `createKeepout`, `rebuildCopper`. The `polygon` of a zone or keepout is `[x1, y1, x2, y2, ...]`, `[{x, y}, ...]` or the editor's own source such as `["R", x, y, width, height, 0, 0]`
 
 On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back, and the error says whether the editor confirmed the rollback. On older versions the error lists what was already applied.
 

@@ -1,5 +1,6 @@
 import { apiError, inferDocumentType, isRecord, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity, type DocumentIdentity } from "../identity.js";
+import { extensionMutations } from "../mutation/mutationManager.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
 export type NormalizedDocumentItem = {
@@ -315,6 +316,7 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
   }
 
   async function openDocument(params: Record<string, any>): Promise<Record<string, unknown>> {
+    extensionMutations.assertIdle();
     const eda = api();
     const targetDocId = String(params.documentId ?? params.target?.documentId ?? params.uuid ?? "");
     const targetTabId = String(params.tabId ?? params.target?.tabId ?? "");
@@ -430,6 +432,7 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
   }
 
   async function closeDocument(params: Record<string, any>): Promise<Record<string, unknown>> {
+    extensionMutations.assertIdle();
     if (params.discardUnsavedChanges !== true) {
       throw apiError(
         "confirmation_required",

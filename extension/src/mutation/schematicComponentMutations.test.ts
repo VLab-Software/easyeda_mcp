@@ -14,6 +14,16 @@ describe("Schematic Component Mutations", () => {
   });
 
   describe("findComponentInSchematic", () => {
+    it("prefers the active sheet and refuses a component that is only on another one", async () => {
+      const here = { primitiveId: "here", designator: "R1" };
+      const there = { primitiveId: "there", designator: "R1" };
+      const other = { primitiveId: "other", designator: "R2" };
+      const getAll = async (_type: unknown, allPages: boolean) => (allPages ? [there, other, here] : [here]);
+      const api = () => ({ sch_PrimitiveComponent: { getAll } }) as any;
+      expect((await findComponentInSchematic(api, "R1")).primitiveId).toBe("here");
+      await expect(findComponentInSchematic(api, "R2")).rejects.toMatchObject({ code: "component_on_other_page" });
+    });
+
     it("resolves component by primitiveId and by designator case-insensitively", async () => {
       const api = () => ({
         sch_PrimitiveComponent: {

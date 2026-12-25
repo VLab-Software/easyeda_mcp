@@ -1,5 +1,7 @@
 import { apiError, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
+import { findComponentInPcb } from "../mutation/pcbComponentMutations.js";
+import { readComponentTexts } from "../pcbComponentTexts.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
 function normalizeItem(raw: any, kind: string): Record<string, unknown> {
@@ -160,9 +162,23 @@ export function createPcbAdvancedHandlers(api: () => EasyEdaApi): Record<string,
           .map((item) => stripRaw(normalizeItem(item, "image")))
       : [];
 
+    const componentTexts =
+      params.includeComponentTexts === true || params.component
+        ? await readComponentTexts(eda, {
+            componentId: params.component
+              ? (await findComponentInPcb(api, String(params.component))).primitiveId
+              : undefined,
+            key: params.textKey,
+            bounds: true,
+            limit
+          })
+        : undefined;
+
     return {
       target,
+      ...(componentTexts ? { componentTexts } : {}),
       counts: {
+        ...(componentTexts ? { componentTexts: componentTexts.length } : {}),
         strings: strings.length,
         dimensions: dimensions.length,
         fills: fills.length,

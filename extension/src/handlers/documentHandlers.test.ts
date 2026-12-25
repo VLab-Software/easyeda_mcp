@@ -1,3 +1,4 @@
+import { extensionMutations } from "../mutation/mutationManager.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectTabsFromTree,
@@ -375,5 +376,34 @@ describe("Extension Document Handlers", () => {
       expect(pcbDoc.documentType).toBe("pcb");
       expect(pcbDoc.isOpen).toBe(false);
     });
+  });
+
+  it("refuses to change documents while a mutation is still writing", async () => {
+    const target = { documentId: "d1", documentType: "schematic" } as any;
+    const record = extensionMutations.prepare({
+      domain: "schematic",
+      action: "batchSchematic",
+      target,
+      operation: {},
+      before: null,
+      requestedAfter: null,
+      scope: "test"
+    });
+    let finish = () => {};
+    const running = extensionMutations.apply({
+      mutationId: record.mutationId,
+      confirmation: record.confirmation,
+      currentTarget: target,
+      currentBefore: null,
+      execute: () => new Promise<void>((resolve) => (finish = resolve)),
+      readback: async () => null
+    });
+    const activateDocument = vi.fn();
+    const handlers = createDocumentHandlers(() => ({ dmt_EditorControl: { activateDocument } }) as any);
+    await expect(handlers.openDocument({ documentId: "d2" })).rejects.toMatchObject({ code: "mutation_busy" });
+    await expect(handlers.closeDocument({ tabId: "d1" })).rejects.toMatchObject({ code: "mutation_busy" });
+    expect(activateDocument).not.toHaveBeenCalled();
+    finish();
+    await running;
   });
 });

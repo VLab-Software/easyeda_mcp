@@ -57,6 +57,7 @@ export type MutationRecord<TOperation = Record<string, unknown>, TData = unknown
   startedAt?: string;
   timedOutAt?: string;
   settledAt?: string;
+  progress?: { completed: number; total: number };
   phase?: "execute" | "readback" | "settled";
   execution?: { timeoutMs: number; elapsedMs: number; lockHeld: boolean; recovery: string };
   documentSaved: false;
