@@ -301,20 +301,16 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare PCB Auto-routing or Unrouting",
       description:
-        "Prepares native auto-routing or destructive unrouting of tracks/vias on the active PCB canvas with explicit nets scope, safety preview, and exact confirmation phrase. Does not modify the PCB until confirmed.",
+        "Prepares native auto-routing or destructive unrouting of tracks/vias on the active PCB, with a preview and an exact confirmation phrase. Once confirmed, autorouting runs in the background: follow it with easyeda_get_mutation_result, stop it with easyeda_cancel_mutation.",
       inputSchema: {
-        action: z
-          .enum(["autoroute", "unroute"])
-          .describe("Routing operation: autoroute to route traces, or unroute to destructively clear tracks/vias."),
-        nets: z
-          .array(z.string())
+        action: z.enum(["autoroute", "unroute"]).describe("unroute deletes tracks and vias."),
+        nets: z.array(z.string()).optional().describe("Net names to target. If omitted, all nets."),
+        ignoreNets: z.array(z.string()).optional().describe("Net names to leave out of autorouting."),
+        keepExistingRoutes: z.boolean().default(true).describe("Keep existing tracks during autorouting."),
+        optimization: z
+          .enum(["completion", "speed", "ultra_fast"])
           .optional()
-          .describe("Explicit array of net names to target (e.g. ['GND', 'VCC']). If omitted, targets all nets."),
-        ignoreNets: z.array(z.string()).optional().describe("Array of net names to exclude from autorouting."),
-        keepExistingRoutes: z
-          .boolean()
-          .default(true)
-          .describe("Whether to preserve existing tracks during autorouting."),
+          .describe("Autorouting goal, default completion. ultra_fast routes every net and takes no net lists."),
         target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
@@ -325,11 +321,11 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         openWorldHint: false
       }
     },
-    async ({ action, nets, ignoreNets, keepExistingRoutes, target, timeoutMs }) => {
+    async ({ action, nets, ignoreNets, keepExistingRoutes, optimization, target, timeoutMs }) => {
       try {
         const result = (await bridge.call(
           "preparePcbRouting",
-          { action, nets, ignoreNets, keepExistingRoutes, target },
+          { action, nets, ignoreNets, keepExistingRoutes, optimization, target },
           timeoutMs
         )) as Record<string, unknown>;
 
@@ -356,15 +352,13 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare PCB Auto-layout",
       description:
-        "Prepares native component auto-placement/auto-layout on the active PCB canvas within the board outline with safety preview and exact confirmation phrase. Does not modify the PCB until confirmed.",
+        "Prepares native auto-placement of the whole active PCB, with a preview and an exact confirmation phrase.",
       inputSchema: {
         action: z.literal("autolayout").default("autolayout").describe("Layout operation to perform."),
         components: z
           .array(z.string())
           .optional()
-          .describe(
-            "Explicit array of component designators to arrange (e.g. ['U1', 'R1']). If omitted, arranges all unlocked components."
-          ),
+          .describe("Not supported by EasyEDA Pro: omit it, and lock the parts that must not move."),
         target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
@@ -456,35 +450,13 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
           .union([z.string(), z.number()])
           .optional()
           .describe("Placement layer for created track (default: 1 / TopLayer)."),
-        startX: z
-          .number()
-          .optional()
-          .describe(
-            "Start X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."
-          ),
-        startY: z
-          .number()
-          .optional()
-          .describe(
-            "Start Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."
-          ),
-        endX: z
-          .number()
-          .optional()
-          .describe("End X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."),
-        endY: z
-          .number()
-          .optional()
-          .describe("End Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."),
+        startX: z.number().optional().describe("Start X in mil (1 mm ≈ 39.37 mil)."),
+        startY: z.number().optional().describe("Start Y in mil (1 mm ≈ 39.37 mil)."),
+        endX: z.number().optional().describe("End X in mil (1 mm ≈ 39.37 mil)."),
+        endY: z.number().optional().describe("End Y in mil (1 mm ≈ 39.37 mil)."),
         lineWidth: z.number().positive().optional().describe("Track line width in mil (default: 10 mil ≈ 0.254 mm)."),
-        x: z
-          .number()
-          .optional()
-          .describe("Center X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for via creation)."),
-        y: z
-          .number()
-          .optional()
-          .describe("Center Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for via creation)."),
+        x: z.number().optional().describe("Center X in mil (1 mm ≈ 39.37 mil)."),
+        y: z.number().optional().describe("Center Y in mil (1 mm ≈ 39.37 mil)."),
         diameter: z
           .number()
           .positive()

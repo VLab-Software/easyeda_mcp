@@ -63,12 +63,18 @@ export function registerActionTools(server: McpServer, bridge: EditorClient): vo
           );
         }
         const result = await bridge.call("confirmedAction", { action, confirmation, params }, timeoutMs);
-        const response = ok(`EasyEDA Pro action result: ${action}.`, {
+        const running = action === "mutation" && (result as { status?: string }).status === "running";
+        const summary = running
+          ? "The job started and goes on in the background. Follow it with easyeda_get_mutation_result; stop it with easyeda_cancel_mutation."
+          : `EasyEDA Pro action result: ${action}.`;
+        const response = ok(summary, {
           action,
           result
         });
         if (action === "editDrcRules" && (result as { status?: string }).status !== "applied") response.isError = true;
-        if (action === "mutation" && (result as { status?: string }).status !== "applied") response.isError = true;
+        const status = (result as { status?: string }).status;
+        // A long job answers "running" once it has started; its outcome is read later.
+        if (action === "mutation" && status !== "applied" && status !== "running") response.isError = true;
         return response;
       } catch (error) {
         if (mutationDispatched && (error instanceof BridgeTimeoutError || error instanceof BridgeUnavailableError)) {

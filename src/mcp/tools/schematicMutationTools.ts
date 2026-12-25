@@ -471,8 +471,32 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
         const status = String(result.status ?? "unknown");
         const domain = String(result.domain ?? "");
         const action = String(result.action ?? "");
-        const summary = `Mutation ${mutationId} (${domain}:${action}) status: ${status}.`;
+        const progress = result.progress as { completed?: number; total?: number } | undefined;
+        const done = status === "running" && progress ? ` Progress: ${progress.completed}/${progress.total}.` : "";
+        const summary = `Mutation ${mutationId} (${domain}:${action}) status: ${status}.${done}`;
         return ok(summary, result);
+      } catch (error) {
+        return fail(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "easyeda_cancel_mutation",
+    {
+      title: "Cancel Background Mutation",
+      description:
+        "Stops a background mutation, such as autorouting. Its partial result is discarded and the board stays as it was. easyeda_get_mutation_result gives the final status.",
+      inputSchema: {
+        mutationId: z.string().min(1),
+        timeoutMs: DefaultTimeoutSchema.default(10_000)
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    },
+    async ({ mutationId, timeoutMs }) => {
+      try {
+        const result = (await bridge.call("cancelMutation", { mutationId }, timeoutMs)) as Record<string, unknown>;
+        return ok(`Asked EasyEDA Pro to stop mutation ${mutationId}. Query its result to see that it ended.`, result);
       } catch (error) {
         return fail(error);
       }

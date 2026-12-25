@@ -1,7 +1,8 @@
-import { apiError, isRecord, optionalCall, sanitize, toArray } from "../helpers.js";
+import { apiError, isRecord, numeric, optionalCall, sanitize, toArray } from "../helpers.js";
 import { readRatlines } from "../pcbNative.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
+import type { MutationJob } from "../../../src/mutation/MutationLifecycle.js";
 import type { EasyEdaApi } from "../types.js";
 
 export type RoutingSummary = {
@@ -72,9 +73,10 @@ export function countRoutedNets(
   return { routedCount: names.length - unroutedNetNames.length, unroutedNetNames };
 }
 
-/** Called as a method: the SDK implementation relies on `this`. */
-export async function runAutoRouting(eda: EasyEdaApi, options: Record<string, any>): Promise<any> {
-  const { nets, ignoreNets, keepExistingRoutes, action: _action, ...rest } = options;
+const OPTIMIZATION: Record<string, number> = { speed: 0, completion: 1, ultra_fast: 2 };
+
+function autoRoutingProps(options: Record<string, any>): Record<string, any> {
+  const { nets, ignoreNets, keepExistingRoutes, optimization, action: _action, ...rest } = options;
   const props = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
   if (Array.isArray(nets) && nets.length > 0) props.RoutingNets = nets;
   if (Array.isArray(ignoreNets) && ignoreNets.length > 0) {
@@ -88,6 +90,13 @@ export async function runAutoRouting(eda: EasyEdaApi, options: Record<string, an
     }
   }
   if (keepExistingRoutes === false) props.existingPrimitiveMode = "remove";
+  if (optimization !== undefined) props.optimization = OPTIMIZATION[optimization] ?? optimization;
+  return props;
+}
+
+/** Called as a method: the SDK implementation relies on `this`. */
+export async function runAutoRouting(eda: EasyEdaApi, options: Record<string, any>): Promise<any> {
+  const props = autoRoutingProps(options);
   const result = eda.pcb_Document.autoRouting
     ? await eda.pcb_Document.autoRouting(props)
     : await eda.pcb_Document.autoRoute(props);
@@ -97,6 +106,114 @@ export async function runAutoRouting(eda: EasyEdaApi, options: Record<string, an
     });
   }
   return result;
+}
+
+/** EasyEDA Pro 4.1.79 and later run the autorouter as a job that can be followed and canceled. */
+const hasRoutingJobs = (eda: EasyEdaApi): boolean =>
+  ["startAutoRouting", "getAutoJobStatus", "cancelAutoJob"].every(
+    (method) => typeof eda.pcb_Document?.[method] === "function"
+  );
+
+const JOB_POLL_MS = 1_000;
+/** A job whose state cannot be read this many times in a row is given up as lost. */
+const MAX_MISSED_READS = 10;
+/** How long to wait for the PCB to be opened again. */
+const MAX_AWAY_MS = 30 * 60_000;
+
+const activeDocumentId = async (eda: EasyEdaApi): Promise<string | undefined> =>
+  extractDocumentIdentity(await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.())).documentId;
+
+async function countRoutes(eda: EasyEdaApi): Promise<{ tracks: number; vias: number }> {
+  const count = async (name: string): Promise<number> =>
+    toArray(await optionalCall(() => eda[name]?.getAll?.())).length;
+  return { tracks: await count("pcb_PrimitiveLine"), vias: await count("pcb_PrimitiveVia") };
+}
+
+/** The last warnings and errors of a job, which say why it failed. */
+async function readJobProblems(eda: EasyEdaApi, jobId: string): Promise<string[]> {
+  const log = (await optionalCall(() => eda.pcb_Document.getAutoJobLog?.(jobId))) as any;
+  return toArray(log?.logs)
+    .filter((entry: any) => entry?.level === "warn" || entry?.level === "error")
+    .slice(-5)
+    .map((entry: any) => String(entry.message));
+}
+
+/** Follows the job until it ends. The tracks that the editor shows meanwhile are temporary. */
+async function runRoutingJob(
+  eda: EasyEdaApi,
+  options: Record<string, any>,
+  job: MutationJob
+): Promise<Record<string, unknown>> {
+  const documentId = await activeDocumentId(eda);
+  const before = await countRoutes(eda);
+  let jobId: string;
+  try {
+    jobId = String((await eda.pcb_Document.startAutoRouting(autoRoutingProps(options)))?.jobId ?? "");
+  } catch (error) {
+    if ((error as { code?: string })?.code === "invalid_params") throw error;
+    throw apiError(
+      "autoroute_failed",
+      `EasyEDA Pro did not start the autorouter: ${error instanceof Error ? error.message : String(error)}. Check that the board has a closed outline and that no other autorouting is running.`
+    );
+  }
+  if (!jobId) throw apiError("autoroute_failed", "EasyEDA Pro did not start the autorouter.");
+
+  extensionMutations.reportProgress(0, 100, { jobId, state: "queued" });
+  job.onCancel(async () => {
+    if ((await eda.pcb_Document.cancelAutoJob(jobId)) === false) {
+      throw apiError(
+        "cancel_rejected",
+        "EasyEDA Pro did not cancel the autorouter. Open its PCB in the editor, if another document is open, and try again."
+      );
+    }
+  });
+  job.detach();
+
+  let missed = 0;
+  let lastProgress = 0;
+  let awayMs = 0;
+  for (;;) {
+    // The job is still alive, but the editor reports it only while its PCB is the open document.
+    if ((await activeDocumentId(eda)) !== documentId) {
+      if (awayMs >= MAX_AWAY_MS) {
+        throw apiError(
+          "write_readback_unknown",
+          `The PCB was not opened again, so the end of the autorouting job ${jobId} was not seen. Check its routing.`
+        );
+      }
+      extensionMutations.reportProgress(lastProgress, 100, { jobId, state: "waiting_for_pcb" });
+      awayMs += JOB_POLL_MS;
+      await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
+      continue;
+    }
+    awayMs = 0;
+    const status = (await optionalCall(() => eda.pcb_Document.getAutoJobStatus(jobId))) as any;
+    if (!status) {
+      if (++missed >= MAX_MISSED_READS) {
+        throw apiError(
+          "write_readback_unknown",
+          `EasyEDA Pro no longer reports the autorouting job ${jobId}. Check the routing before trying again.`
+        );
+      }
+    } else {
+      missed = 0;
+      const state = String(status.state);
+      lastProgress = numeric(status.progress) ?? lastProgress;
+      extensionMutations.reportProgress(lastProgress, 100, { jobId, state });
+      if (state === "canceled") {
+        throw apiError("mutation_canceled", "The autorouting was canceled. EasyEDA Pro discarded its result.");
+      }
+      if (state === "failed") {
+        const reasons = [status.error?.message, ...(await readJobProblems(eda, jobId))].filter(Boolean);
+        throw apiError("autoroute_failed", `The autorouter failed: ${reasons.join("; ") || "no reason given"}.`);
+      }
+      if (state === "completed") {
+        const after = await countRoutes(eda);
+        return { jobId, tracksAdded: after.tracks - before.tracks, viasAdded: after.vias - before.vias };
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
+  }
 }
 
 function wholeBoardLayoutOnly(): Error {
@@ -229,13 +346,27 @@ export async function preparePcbRoutingMutation(
   const nets = Array.isArray(params.nets) ? params.nets.map(String).filter(Boolean) : undefined;
   const ignoreNets = Array.isArray(params.ignoreNets) ? params.ignoreNets.map(String).filter(Boolean) : undefined;
   const keepExistingRoutes = params.keepExistingRoutes !== false;
+  const optimization = params.optimization === undefined ? undefined : String(params.optimization);
+  if (optimization !== undefined && !(optimization in OPTIMIZATION)) {
+    throw apiError("invalid_params", `'optimization' must be one of: ${Object.keys(OPTIMIZATION).join(", ")}.`);
+  }
+  if (optimization === "ultra_fast" && (nets?.length || ignoreNets?.length)) {
+    throw apiError(
+      "invalid_params",
+      "The ultra_fast autorouter always routes every net. Omit 'nets' and 'ignoreNets'."
+    );
+  }
 
   const currentSummary = await fetchRoutingSummary(api);
 
   if (action === "autoroute") {
     const targetDesc =
       nets && nets.length > 0 ? `${nets.length} specified nets (${nets.join(", ")})` : "all unrouted nets";
-    const impact = `Executes native PCB auto-routing for ${targetDesc} (preserving existing routes: ${keepExistingRoutes}).`;
+    const impact = `Executes native PCB auto-routing for ${targetDesc} (preserving existing routes: ${keepExistingRoutes}).${
+      hasRoutingJobs(eda)
+        ? " Runs in the background: the confirmation returns at once, easyeda_get_mutation_result shows the progress, and easyeda_cancel_mutation stops it. Keep this PCB as the open document until it ends."
+        : ""
+    }`;
 
     const preview = {
       impact,
@@ -251,6 +382,7 @@ export async function preparePcbRoutingMutation(
         targetNets: nets ?? "all",
         ignoreNets,
         keepExistingRoutes,
+        optimization,
         targetCompletionPercent: 100
       },
       changedKeys: ["routing", "routedNets", "completionPercent"]
@@ -264,7 +396,8 @@ export async function preparePcbRoutingMutation(
         action: "autoroute",
         nets,
         ignoreNets,
-        keepExistingRoutes
+        keepExistingRoutes,
+        optimization
       },
       before: preview.before,
       requestedAfter: preview.requestedAfter,
@@ -338,19 +471,23 @@ export async function preparePcbRoutingMutation(
 export async function executePcbRoutingMutation(
   api: () => EasyEdaApi,
   op: Record<string, any>,
-  _expectedBefore?: unknown
+  job: MutationJob = { detach: () => {}, onCancel: () => {} }
 ): Promise<{ executed: true; readback: Record<string, unknown> }> {
   const eda = api();
 
   if (op.action === "autoroute") {
-    if (!eda.pcb_Document?.autoRouting && !eda.pcb_Document?.autoRoute) {
+    const background = hasRoutingJobs(eda);
+    if (!background && op.optimization === "ultra_fast") {
+      throw apiError("unsupported_api", "This version of EasyEDA Pro does not offer the ultra_fast autorouter.");
+    }
+    if (!background && !eda.pcb_Document?.autoRouting && !eda.pcb_Document?.autoRoute) {
       throw apiError(
         "unsupported_api",
         "EasyEDA Pro native autoRouting API method is unavailable on the current platform."
       );
     }
 
-    const nativeResult = await runAutoRouting(eda, op);
+    const nativeResult = background ? await runRoutingJob(eda, op, job) : await runAutoRouting(eda, op);
 
     const readback = await fetchRoutingSummary(api);
     return {
@@ -358,6 +495,7 @@ export async function executePcbRoutingMutation(
       readback: {
         method: "native",
         nativeResult: sanitize(nativeResult),
+        unroutedNetNames: readback.unroutedNetNames.slice(0, 50),
         totalNets: readback.totalNets,
         routedNets: readback.routedNets,
         unroutedNets: readback.unroutedNets,

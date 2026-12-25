@@ -210,7 +210,7 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
     {
       title: "Prepare PCB Batch Layout & Routing Mutation",
       description:
-        "Stage up to 100 ordered PCB operations (moveComponent, rotateComponent, flipComponent, modifyComponentText, createTrack, createVia, createPad, createArc, createLine, createString, createCopperZone, createKeepout, rebuildCopper) in a single preview and single confirmation. Requires confirmation via easyeda_confirmed_action.",
+        "Stage up to 100 ordered PCB operations (place parts, create, edit or delete tracks and vias, zones, texts) in one preview and one confirmation. The result's 'check' lists spacing violations, open nets and loose copper before anything is drawn. Requires easyeda_confirmed_action.",
       inputSchema: {
         operations: z
           .array(
@@ -221,7 +221,11 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
                 "flipComponent",
                 "modifyComponentText",
                 "createTrack",
+                "modifyTrack",
+                "deleteTrack",
                 "createVia",
+                "modifyVia",
+                "deleteVia",
                 "createPad",
                 "createArc",
                 "createLine",
@@ -231,6 +235,8 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
                 "rebuildCopper"
               ]),
               component: z.string().optional().describe("Component designator or primitiveId"),
+              primitiveId: z.string().optional().describe("Track or via to modify"),
+              primitiveIds: z.array(z.string()).optional().describe("Tracks, arcs or vias to delete"),
               x: z.number().optional(),
               y: z.number().optional(),
               rotation: z.number().optional(),

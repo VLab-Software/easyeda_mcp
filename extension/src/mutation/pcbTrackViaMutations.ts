@@ -12,6 +12,7 @@ import {
 } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
+import { checkPcbPlan, describePlanCheck } from "../pcbPlanBoard.js";
 import type { EasyEdaApi } from "../types.js";
 
 export interface NormalizedPcbTrack {
@@ -259,7 +260,20 @@ export async function fetchPcbVias(
   return { total, count, vias: page, nextOffset };
 }
 
+/** Adds the routing check to the preview, as the batch does. */
 export async function preparePcbTrackViaMutation(
+  api: () => EasyEdaApi,
+  params: Record<string, any>
+): Promise<Record<string, unknown>> {
+  const prepared = await prepareTrackViaChange(api, params);
+  const after = (prepared.preview as { requestedAfter: Record<string, any> }).requestedAfter;
+  const id = pickString(params, ["trackId", "viaId", "primitiveId", "id"]);
+  const type = String(prepared.action);
+  const check = await checkPcbPlan(api(), [{ ...after, type, primitiveId: id, primitiveIds: [id] }]);
+  return check ? { ...prepared, check, checkSummary: describePlanCheck(check).trim() } : prepared;
+}
+
+async function prepareTrackViaChange(
   api: () => EasyEdaApi,
   params: Record<string, any>
 ): Promise<Record<string, unknown>> {
