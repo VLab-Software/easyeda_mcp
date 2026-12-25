@@ -29,10 +29,10 @@ If you cloned the repository to contribute or test local changes, run `npm insta
 
 ## 2. Install the EasyEDA Pro Extension
 
-1. In EasyEDA Pro, open **Extensions -> Extensions Manager** and import the exported `easyeda_mcp_bridge.eext` (or download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Software/easyeda_mcp/releases/latest/download/easyeda_mcp_bridge.eext) from the latest release).
+1. In EasyEDA Pro, open **Advanced -> Extensions Manager** and import the exported `easyeda_mcp_bridge.eext` (or download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Software/easyeda_mcp/releases/latest/download/easyeda_mcp_bridge.eext) from the latest release).
 2. Enable **Allow interactive with external** for **EasyEDA MCP Bridge** (required for local WebSocket access on `ws://127.0.0.1:8765`).
 3. Open a schematic or PCB document.
-4. Click **MCP Bridge -> Reconnect** in the top menu if the server was started after EasyEDA Pro.
+4. Click **Advanced -> MCP Bridge -> Reconnect**. Do this each time you open EasyEDA Pro: the extension does not connect by itself.
 
 ## 3. Manual / 1-Click Client Setup (Optional)
 

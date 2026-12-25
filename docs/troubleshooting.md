@@ -7,7 +7,7 @@ Quick diagnostics and fixes organized by symptom and error code.
 Before diving into specific errors, run these two checks:
 
 1. **From your AI client**: ask the agent to run [`easyeda_doctor`](./tools.md#easyeda_doctor) and inspect `extension.connected`, `compatibility.compatible`, and `activeDocument`.
-2. **Inside EasyEDA Pro**: click **MCP Bridge -> Run Diagnostics** (or **MCP Bridge -> Show Status**) in the top toolbar to see whether the extension is connected to `ws://127.0.0.1:8765`.
+2. **Inside EasyEDA Pro**: click **Advanced -> MCP Bridge -> Run Diagnostics** (or **Advanced -> MCP Bridge -> Show Status**) to see whether the extension is connected to `ws://127.0.0.1:8765`.
 
 ---
 
@@ -16,8 +16,8 @@ Before diving into specific errors, run these two checks:
 ### `connected: false` in `easyeda_doctor`
 
 1. Confirm EasyEDA Pro (`>= 2.3.0`) is open with a schematic or PCB tab loaded.
-2. Open **Extensions -> Extensions Manager** and verify **EasyEDA MCP Bridge** is imported and **Allow interactive with external** is enabled.
-3. Click **MCP Bridge -> Reconnect** in the EasyEDA Pro top toolbar.
+2. Open **Advanced -> Extensions Manager** and verify **EasyEDA MCP Bridge** is imported and **Allow interactive with external** is enabled.
+3. Click **Advanced -> MCP Bridge -> Reconnect**.
 4. Run `easyeda_doctor` again.
 
 ### No `easyeda_*` Tools Appear in the AI Client
@@ -47,7 +47,7 @@ Rebuilding the repository does not automatically update an extension already imp
 
 1. Import the updated `build/dist/easyeda_mcp_bridge.eext` in **Extensions Manager**.
 2. Re-enable **Allow interactive with external** if EasyEDA Pro reset the toggle.
-3. Click **MCP Bridge -> Reconnect** (or restart EasyEDA Pro if old callbacks remain cached).
+3. Click **Advanced -> MCP Bridge -> Reconnect** (or restart EasyEDA Pro if old callbacks remain cached).
 
 ### DRC Tool Returns `wrong_document` or `stale_edit`
 

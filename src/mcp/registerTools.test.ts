@@ -342,6 +342,22 @@ describe("mutation confirmation guard", () => {
     });
   });
 
+  it("asks the editor which document is open instead of trusting the last heartbeat", async () => {
+    const base: EditorStatus = { connected: true, connectionState: "connected", updatedAt: "2026-11-01T00:00:00.000Z" };
+    const call = vi.fn(async (): Promise<unknown> => ({
+      status: { ...base, activeDocumentType: "pcb", documentInfo: { uuid: "p" } }
+    }));
+    const client = await makeClient({ endpoint: "ws://127.0.0.1:8765", getStatus: () => base, call });
+    const doctor = () => client.callTool({ name: "easyeda_doctor", arguments: {} });
+    expect((await doctor()).structuredContent).toMatchObject({
+      doctor: { activeDocument: { available: true, type: "pcb" } }
+    });
+    call.mockRejectedValue(new BridgeTimeoutError("getContext", 3000));
+    expect((await doctor()).structuredContent).toMatchObject({
+      doctor: { extension: { connected: true }, activeDocument: { available: false } }
+    });
+  });
+
   it("exposes Phase 1 tools and forwards calls to the bridge", async () => {
     const bridge = {
       endpoint: "ws://127.0.0.1:8765",
