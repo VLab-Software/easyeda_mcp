@@ -178,6 +178,23 @@ describe("pcbExternalImportMutations", () => {
       expect(parsed.boundingBox.maxY).toBe(30.0);
     });
 
+    it("maps inner layers to copper and not to the silkscreen", () => {
+      expect(resolveLayerId("inner1")).toBe(15);
+      expect(resolveLayerId("In2.Cu")).toBe(16);
+    });
+
+    it("honours the unit given for JSON and the one a DXF declares", () => {
+      const router = JSON.stringify({ routes: [{ net: "A", layer: 1, startX: 0, startY: 0, endX: 1000, endY: 0 }] });
+      const track = validateAndParseExternalContent("easyeda_router_json", router, { unit: "mil" }).tracks[0];
+      expect(track.endX).toBeCloseTo(25.4);
+      expect(track.width).toBeCloseTo(0.25);
+
+      const dxf = (unit: number) =>
+        `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n${unit}\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n2\n21\n0\n`;
+      expect(validateAndParseExternalContent("dxf", dxf(1)).lines[0].endX).toBeCloseTo(50.8);
+      expect(validateAndParseExternalContent("dxf", dxf(4)).lines[0].endX).toBe(2);
+    });
+
     it("validates and rejects corrupt or unsupported formats", () => {
       expect(() => validateAndParseExternalContent("specctra_ses", "not a ses file")).toThrow(
         "Invalid Specctra SES content"
@@ -366,27 +383,15 @@ describe("pcbExternalImportMutations", () => {
       );
       expect(sesRes.executed).toBe(true);
       // Positional: (net, layer, startX, startY, endX, endY, lineWidth, false)
-      expect(lineCalls[0]).toEqual([
-        "GND",
-        parsedSes.tracks[0].layer,
-        parsedSes.tracks[0].startX,
-        parsedSes.tracks[0].startY,
-        parsedSes.tracks[0].endX,
-        parsedSes.tracks[0].endY,
-        parsedSes.tracks[0].width,
-        false
-      ]);
+      // The file is in mm (10,20 to 15,20) and the canvas works in mil.
+      const mil = (mm: number) => expect.closeTo(mm / 0.0254, 5);
+      expect(lineCalls[0]).toEqual(["GND", 1, mil(10), mil(20), mil(15), mil(20), mil(0.25), false]);
       // Positional: (net, x, y, holeDiameter, diameter)
-      expect(viaCalls[0]).toEqual([
-        "GND",
-        parsedSes.vias[0].x,
-        parsedSes.vias[0].y,
-        parsedSes.vias[0].hole,
-        parsedSes.vias[0].diameter
-      ]);
+      expect(viaCalls[0]).toEqual(["GND", mil(15), mil(30), mil(0.3), mil(0.6)]);
 
       lineCalls.length = 0;
-      const parsedDxf = parseDxf(sampleDxf, 10);
+      const parsedDxf = parseDxf(sampleDxf, 1);
+      for (const line of parsedDxf.lines) line.layer = 1;
       const dxfRes = await executePcbExternalImportMutation(api, { action: "import_external", parsedData: parsedDxf });
       expect(dxfRes.executed).toBe(true);
       expect(lineCalls[0][0]).toBe("");
@@ -416,7 +421,9 @@ describe("pcbExternalImportMutations", () => {
       const res = await executePcbExternalImportMutation(api, { action: "import_external", parsedData: parsed });
       expect(res.executed).toBe(true);
       expect(res.readback.modifiedComponentsCount).toBe(1);
-      expect(modifyCalls).toEqual([["comp-u1", { x: 25.4, y: 30.0, rotation: 90, layer: 1 }]]);
+      expect(modifyCalls).toEqual([
+        ["comp-u1", { x: expect.closeTo(1000, 5), y: expect.closeTo(30 / 0.0254, 5), rotation: 90, layer: 1 }]
+      ]);
     });
 
     it("throws api_unavailable if track create method is not available", async () => {

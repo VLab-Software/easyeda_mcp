@@ -1401,6 +1401,10 @@ export async function executeSchematicPortMutation(
           );
         }
         await (target[setterName] as (v: unknown) => unknown)(value);
+        // A net port keeps its name both as the net and as the component name.
+        if (key === "name" && setterName !== "setState_Name" && typeof target.setState_Name === "function") {
+          await (target.setState_Name as (v: unknown) => unknown)(value);
+        }
       }
       const committed = await (target.done as () => unknown)();
       if (committed === false) {

@@ -34,7 +34,13 @@ export function collectTabsFromTree(node: unknown, splitScreenId?: string): Open
       if (isRecord(tab)) {
         const tabId = typeof tab.tabId === "string" ? tab.tabId : typeof tab.id === "string" ? tab.id : "";
         const documentUuid =
-          typeof tab.documentUuid === "string" ? tab.documentUuid : typeof tab.uuid === "string" ? tab.uuid : "";
+          typeof tab.documentUuid === "string"
+            ? tab.documentUuid
+            : typeof tab.uuid === "string"
+              ? tab.uuid
+              : tabId.includes("@")
+                ? tabId.split("@")[0]
+                : "";
         tabs.push({
           tabId,
           documentUuid,
@@ -369,9 +375,63 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
     };
   }
 
+  async function closeDocument(params: Record<string, any>): Promise<Record<string, unknown>> {
+    if (params.discardUnsavedChanges !== true) {
+      throw apiError(
+        "confirmation_required",
+        "Closing a document discards its unsaved changes. Save first, then pass discardUnsavedChanges=true."
+      );
+    }
+    const eda = api();
+    const currentDocInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+    const currentTarget = extractDocumentIdentity(currentDocInfo);
+
+    let tabId = String(params.tabId ?? "").trim();
+    const documentId = String(params.documentId ?? "").trim();
+
+    if (!tabId && documentId) {
+      const splitScreenTree = await optionalCall(() => eda.dmt_EditorControl?.getSplitScreenTree?.());
+      const openTabs = collectTabsFromTree(splitScreenTree);
+      const matched = openTabs.find((t) => t.documentUuid === documentId);
+      if (matched?.tabId) {
+        tabId = matched.tabId;
+      }
+    }
+
+    if (!tabId && !documentId) {
+      tabId = currentTarget.tabId ?? "";
+    }
+
+    if (!tabId) {
+      throw apiError(
+        "invalid_params",
+        "Provide tabId or an open documentId (or have an active tab open) to close a document tab."
+      );
+    }
+
+    if (!eda.dmt_EditorControl?.closeDocument) {
+      throw apiError(
+        "capability_unavailable",
+        "Document closing (dmt_EditorControl.closeDocument) is not available in the connected EasyEDA Pro version."
+      );
+    }
+
+    const closed = await eda.dmt_EditorControl.closeDocument(tabId);
+    const afterDocInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+    const afterTarget = extractDocumentIdentity(afterDocInfo);
+
+    return {
+      closed: closed !== false,
+      tabId,
+      previousTarget: currentTarget,
+      currentTarget: afterTarget
+    };
+  }
+
   return {
     listDocuments,
     openDocument,
+    closeDocument,
     renderDocumentView
   };
 }

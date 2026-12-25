@@ -1,0 +1,518 @@
+import { createPcbSegment, toComponentLayer } from "../pcbNative.js";
+import { apiError, ensureApi, isNumber, isRecord, optionalCall, toArray } from "../helpers.js";
+import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
+import { extensionMutations } from "./mutationManager.js";
+import { pcbStringStyleArgs, toPcbPolygon } from "./pcbAnnotationMutations.js";
+import { findComponentInPcb } from "./pcbComponentMutations.js";
+import type { EasyEdaApi } from "../types.js";
+
+const VALID_OP_TYPES = [
+  "moveComponent",
+  "rotateComponent",
+  "flipComponent",
+  "createTrack",
+  "createVia",
+  "createPad",
+  "createArc",
+  "createLine",
+  "createString",
+  "createCopperZone",
+  "createKeepout",
+  "rebuildCopper"
+] as const;
+
+type PcbBatchOpType = (typeof VALID_OP_TYPES)[number];
+
+function validatePcbOp(raw: unknown, index: number): Record<string, any> {
+  if (!isRecord(raw)) {
+    throw apiError("invalid_params", `operations[${index}] must be an object.`);
+  }
+  const type = String(raw.type ?? "") as PcbBatchOpType;
+  if (!VALID_OP_TYPES.includes(type)) {
+    throw apiError(
+      "invalid_params",
+      `operations[${index}]: unsupported type "${type}". Allowed: ${VALID_OP_TYPES.join(", ")}.`
+    );
+  }
+
+  if (type === "moveComponent") {
+    if (!raw.component) {
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (moveComponent) requires 'component' (designator or primitiveId).`
+      );
+    }
+    if (!isNumber(raw.x) || !isNumber(raw.y)) {
+      throw apiError("invalid_params", `operations[${index}] (moveComponent) requires numeric 'x' and 'y'.`);
+    }
+    if (raw.layer !== undefined) toComponentLayer(raw.layer);
+  } else if (type === "rotateComponent") {
+    if (!raw.component || !isNumber(raw.rotation)) {
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (rotateComponent) requires 'component' and numeric 'rotation'.`
+      );
+    }
+  } else if (type === "flipComponent") {
+    if (!raw.component) {
+      throw apiError("invalid_params", `operations[${index}] (flipComponent) requires 'component'.`);
+    }
+    if (raw.layer !== undefined) toComponentLayer(raw.layer);
+  } else if (type === "createTrack") {
+    const hasEndpoints = isNumber(raw.startX) && isNumber(raw.startY) && isNumber(raw.endX) && isNumber(raw.endY);
+    const hasPoints =
+      Array.isArray(raw.points) &&
+      raw.points.length >= 4 &&
+      raw.points.length % 2 === 0 &&
+      raw.points.every((n) => typeof n === "number" && Number.isFinite(n));
+    if (!hasEndpoints && !hasPoints) {
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (createTrack) requires either (startX, startY, endX, endY) or a flat 'points' array [x1,y1,x2,y2,...].`
+      );
+    }
+    const path = hasPoints ? (raw.points as number[]) : [raw.startX, raw.startY, raw.endX, raw.endY];
+    for (let i = 2; i < path.length; i += 2) {
+      if (path[i] === path[i - 2] && path[i + 1] === path[i - 1]) {
+        throw apiError("invalid_params", `operations[${index}] (createTrack) has a segment with no length.`);
+      }
+    }
+  } else if (type === "createVia") {
+    if (!isNumber(raw.x) || !isNumber(raw.y) || !isNumber(raw.holeDiameter) || !isNumber(raw.diameter)) {
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (createVia) requires numeric 'x', 'y', 'holeDiameter', and 'diameter'.`
+      );
+    }
+    if (Number(raw.holeDiameter) <= 0 || Number(raw.diameter) <= Number(raw.holeDiameter)) {
+      throw apiError("invalid_params", `operations[${index}] (createVia) requires diameter > holeDiameter > 0.`);
+    }
+  } else if (type === "createPad") {
+    if (!isNumber(raw.x) || !isNumber(raw.y)) {
+      throw apiError("invalid_params", `operations[${index}] (createPad) requires numeric 'x' and 'y'.`);
+    }
+  } else if (type === "createArc") {
+    if (
+      !isNumber(raw.startX) ||
+      !isNumber(raw.startY) ||
+      !isNumber(raw.endX) ||
+      !isNumber(raw.endY) ||
+      !isNumber(raw.arcAngle)
+    ) {
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (createArc) requires startX, startY, endX, endY, arcAngle.`
+      );
+    }
+  } else if (type === "createLine") {
+    if (!isNumber(raw.startX) || !isNumber(raw.startY) || !isNumber(raw.endX) || !isNumber(raw.endY)) {
+      throw apiError("invalid_params", `operations[${index}] (createLine) requires startX, startY, endX, endY.`);
+    }
+  } else if (type === "createString") {
+    if (typeof raw.text !== "string" || !raw.text.trim() || !isNumber(raw.x) || !isNumber(raw.y)) {
+      throw apiError("invalid_params", `operations[${index}] (createString) requires 'text', 'x', and 'y'.`);
+    }
+  } else if (type === "createCopperZone" || type === "createKeepout") {
+    if (!raw.polygon) {
+      throw apiError("invalid_params", `operations[${index}] (${type}) requires 'polygon'.`);
+    }
+  }
+
+  return raw;
+}
+
+export async function preparePcbBatchMutation(
+  api: () => EasyEdaApi,
+  params: Record<string, any>
+): Promise<Record<string, unknown>> {
+  const eda = api();
+  const documentInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+  const currentTarget = extractDocumentIdentity(documentInfo);
+
+  if (params.target) {
+    assertDocumentTargetMatch(params.target, currentTarget);
+  }
+  if (currentTarget.documentType !== "pcb") {
+    throw apiError(
+      "invalid_target_type",
+      `Active document is '${currentTarget.documentType}'. PCB batch mutations require an active PCB document.`
+    );
+  }
+
+  if (!Array.isArray(params.operations) || params.operations.length === 0) {
+    throw apiError("invalid_params", "Field 'operations' must be a non-empty array of PCB operations.");
+  }
+  if (params.operations.length > 100) {
+    throw apiError("invalid_params", "PCB batch supports at most 100 operations per confirmation.");
+  }
+
+  const validatedOps = params.operations.map((op: unknown, idx: number) => validatePcbOp(op, idx));
+  const stopOnError = params.stopOnError !== false;
+
+  const countsByType: Record<string, number> = {};
+  for (const op of validatedOps) {
+    countsByType[op.type] = (countsByType[op.type] ?? 0) + 1;
+  }
+
+  const before = {
+    componentCount: toArray(await optionalCall(() => eda.pcb_PrimitiveComponent?.getAll?.())).length,
+    viaCount: toArray(await optionalCall(() => eda.pcb_PrimitiveVia?.getAll?.())).length
+  };
+
+  const operation = {
+    action: "batchPcb",
+    stopOnError,
+    operations: validatedOps
+  };
+
+  const summaryParts = Object.entries(countsByType).map(([k, v]) => `${v}× ${k}`);
+  const record = extensionMutations.prepare({
+    domain: "pcb",
+    action: "batchPcb",
+    target: currentTarget,
+    operation,
+    before,
+    requestedAfter: {
+      operationCount: validatedOps.length,
+      stopOnError,
+      countsByType,
+      operations: validatedOps
+    },
+    changedKeys: Object.keys(countsByType),
+    scope: `document:${currentTarget.documentId ?? "active_pcb"}`,
+    impact: `Executes ${validatedOps.length} PCB operation(s) in a single batch: ${summaryParts.join(", ")}.`,
+    ttlMs: 10 * 60_000
+  });
+
+  return {
+    mutationId: record.mutationId,
+    confirmation: record.confirmation,
+    action: record.action,
+    target: record.target,
+    preview: record.preview,
+    expiresAt: record.expiresAt
+  };
+}
+
+function extractPrimitiveId(res: unknown): string | undefined {
+  if (typeof res === "string" && res.trim()) return res.trim();
+  if (isRecord(res)) {
+    const fn = res.getState_PrimitiveId;
+    if (typeof fn === "function") {
+      try {
+        const val = fn.call(res);
+        if (typeof val === "string" && val.trim()) return val.trim();
+      } catch {
+        // ignore
+      }
+    }
+    for (const key of ["primitiveId", "id", "uuid"]) {
+      if (typeof res[key] === "string" && (res[key] as string).trim()) return (res[key] as string).trim();
+    }
+  }
+  return undefined;
+}
+
+function requirePrimitiveId(created: unknown, type: string): string {
+  const id = extractPrimitiveId(created);
+  if (!id) {
+    throw apiError(
+      "creation_failed",
+      `${type} did not return a created primitive; EasyEDA Pro rejected the operation.`
+    );
+  }
+  return id;
+}
+
+function assertModified(result: unknown, type: string): void {
+  if (result === undefined || result === null || result === false) {
+    throw apiError("modification_failed", `${type} was rejected by EasyEDA Pro.`);
+  }
+}
+
+export async function executePcbBatchMutation(
+  api: () => EasyEdaApi,
+  operation: Record<string, any>
+): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
+  const eda = api();
+  const ops = Array.isArray(operation.operations) ? (operation.operations as Array<Record<string, any>>) : [];
+  const stopOnError = operation.stopOnError !== false;
+
+  const results: Array<Record<string, unknown>> = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    // What this operation has already created, so that a failure halfway can report it.
+    const createdIds: string[] = [];
+    try {
+      if (op.type === "moveComponent") {
+        const comp = await findComponentInPcb(api, String(op.component));
+        const mod: Record<string, unknown> = { x: Number(op.x), y: Number(op.y) };
+        if (isNumber(op.rotation)) mod.rotation = Number(op.rotation);
+        if (op.layer !== undefined) {
+          mod.layer = toComponentLayer(op.layer);
+        }
+        ensureApi("pcb_PrimitiveComponent", "modify", eda);
+        assertModified(await eda.pcb_PrimitiveComponent.modify(comp.primitiveId, mod), op.type);
+        results.push({
+          index: i,
+          type: op.type,
+          ok: true,
+          primitiveId: comp.primitiveId,
+          designator: comp.designator,
+          ...mod
+        });
+        succeeded++;
+      } else if (op.type === "rotateComponent") {
+        const comp = await findComponentInPcb(api, String(op.component));
+        ensureApi("pcb_PrimitiveComponent", "modify", eda);
+        assertModified(
+          await eda.pcb_PrimitiveComponent.modify(comp.primitiveId, { rotation: Number(op.rotation) }),
+          op.type
+        );
+        results.push({
+          index: i,
+          type: op.type,
+          ok: true,
+          primitiveId: comp.primitiveId,
+          designator: comp.designator,
+          rotation: Number(op.rotation)
+        });
+        succeeded++;
+      } else if (op.type === "flipComponent") {
+        const comp = await findComponentInPcb(api, String(op.component));
+        const toLayer = op.layer !== undefined ? toComponentLayer(op.layer) : comp.side === "top" ? 2 : 1;
+        ensureApi("pcb_PrimitiveComponent", "modify", eda);
+        assertModified(await eda.pcb_PrimitiveComponent.modify(comp.primitiveId, { layer: toLayer }), op.type);
+        results.push({
+          index: i,
+          type: op.type,
+          ok: true,
+          primitiveId: comp.primitiveId,
+          designator: comp.designator,
+          layer: toLayer
+        });
+        succeeded++;
+      } else if (op.type === "createTrack") {
+        const segments: Array<{ startX: number; startY: number; endX: number; endY: number }> = [];
+        if (Array.isArray(op.points) && op.points.length >= 4) {
+          for (let j = 0; j + 2 < op.points.length; j += 2) {
+            segments.push({
+              startX: op.points[j],
+              startY: op.points[j + 1],
+              endX: op.points[j + 2],
+              endY: op.points[j + 3]
+            });
+          }
+        } else {
+          segments.push({
+            startX: Number(op.startX),
+            startY: Number(op.startY),
+            endX: Number(op.endX),
+            endY: Number(op.endY)
+          });
+        }
+
+        const net = String(op.net ?? "");
+        const layer = op.layer ?? 1;
+        const lineWidth = isNumber(op.lineWidth) ? Number(op.lineWidth) : 10;
+
+        for (const seg of segments) {
+          let created: unknown;
+          try {
+            if (eda.pcb_PrimitiveLine?.create) {
+              created = await eda.pcb_PrimitiveLine.create(
+                net,
+                layer,
+                seg.startX,
+                seg.startY,
+                seg.endX,
+                seg.endY,
+                lineWidth,
+                Boolean(op.primitiveLock)
+              );
+            } else if (eda.pcb_PrimitiveTrack?.create) {
+              created = await eda.pcb_PrimitiveTrack.create({
+                net,
+                layer,
+                startX: seg.startX,
+                startY: seg.startY,
+                endX: seg.endX,
+                endY: seg.endY,
+                lineWidth
+              });
+            } else {
+              ensureApi("pcb_PrimitiveLine", "create", eda);
+            }
+          } catch (error) {
+            throw apiError(
+              "creation_failed",
+              `EasyEDA Pro refused the segment (${seg.startX}, ${seg.startY}) to (${seg.endX}, ${seg.endY}) on layer ${layer}: ${
+                error instanceof Error ? error.message : String(error)
+              }`
+            );
+          }
+          createdIds.push(requirePrimitiveId(created, op.type));
+        }
+
+        results.push({
+          index: i,
+          type: op.type,
+          ok: true,
+          net,
+          layer,
+          segmentCount: segments.length,
+          primitiveIds: createdIds
+        });
+        succeeded++;
+      } else if (op.type === "createVia") {
+        ensureApi("pcb_PrimitiveVia", "create", eda);
+        const created = await eda.pcb_PrimitiveVia.create(
+          String(op.net ?? ""),
+          Number(op.x),
+          Number(op.y),
+          op.holeDiameter,
+          op.diameter
+        );
+        results.push({
+          index: i,
+          type: op.type,
+          ok: true,
+          primitiveId: requirePrimitiveId(created, op.type),
+          net: String(op.net ?? ""),
+          x: Number(op.x),
+          y: Number(op.y)
+        });
+        succeeded++;
+      } else if (op.type === "createPad") {
+        ensureApi("pcb_PrimitivePad", "create", eda);
+        const created = await eda.pcb_PrimitivePad.create(
+          op.layer ?? 12,
+          String(op.padNumber ?? "1"),
+          Number(op.x),
+          Number(op.y),
+          op.rotation ?? 0,
+          op.padShape,
+          String(op.net ?? ""),
+          op.hole
+        );
+        results.push({
+          index: i,
+          type: op.type,
+          ok: true,
+          primitiveId: requirePrimitiveId(created, op.type),
+          x: Number(op.x),
+          y: Number(op.y)
+        });
+        succeeded++;
+      } else if (op.type === "createArc") {
+        const created = await createPcbSegment(eda, {
+          net: String(op.net ?? ""),
+          layer: Number(op.layer ?? 1),
+          startX: Number(op.startX),
+          startY: Number(op.startY),
+          endX: Number(op.endX),
+          endY: Number(op.endY),
+          arcAngle: Number(op.arcAngle),
+          lineWidth: op.lineWidth,
+          primitiveLock: Boolean(op.primitiveLock)
+        });
+        results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
+        succeeded++;
+      } else if (op.type === "createLine") {
+        const created = await createPcbSegment(eda, {
+          net: String(op.net ?? ""),
+          layer: Number(op.layer ?? 3),
+          startX: Number(op.startX),
+          startY: Number(op.startY),
+          endX: Number(op.endX),
+          endY: Number(op.endY),
+          arcAngle: undefined,
+          lineWidth: op.lineWidth,
+          primitiveLock: Boolean(op.primitiveLock)
+        });
+        results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
+        succeeded++;
+      } else if (op.type === "createString") {
+        ensureApi("pcb_PrimitiveString", "create", eda);
+        const created = await eda.pcb_PrimitiveString.create(
+          op.layer ?? 3,
+          Number(op.x),
+          Number(op.y),
+          String(op.text),
+          ...pcbStringStyleArgs(op)
+        );
+        results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
+        succeeded++;
+      } else if (op.type === "createCopperZone") {
+        ensureApi("pcb_PrimitivePour", "create", eda);
+        const poly = toPcbPolygon(eda, op.polygon);
+        const created = await eda.pcb_PrimitivePour.create(
+          String(op.net ?? ""),
+          op.layer ?? 1,
+          poly,
+          op.pourFillMethod,
+          op.preserveSilos,
+          op.pourName,
+          undefined,
+          op.lineWidth,
+          Boolean(op.primitiveLock)
+        );
+        results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
+        succeeded++;
+      } else if (op.type === "createKeepout") {
+        ensureApi("pcb_PrimitiveRegion", "create", eda);
+        const poly = toPcbPolygon(eda, op.polygon);
+        const created = await eda.pcb_PrimitiveRegion.create(
+          op.layer ?? 1,
+          poly,
+          op.ruleType,
+          op.regionName,
+          op.lineWidth,
+          Boolean(op.primitiveLock)
+        );
+        results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
+        succeeded++;
+      } else if (op.type === "rebuildCopper") {
+        ensureApi("pcb_PrimitivePour", "rebuildAllCopperRegions", eda);
+        await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+        results.push({ index: i, type: op.type, ok: true });
+        succeeded++;
+      }
+    } catch (error) {
+      failed++;
+      const message = error instanceof Error ? error.message : String(error);
+      results.push({
+        index: i,
+        type: op.type,
+        ok: false,
+        error: message,
+        ...(createdIds.length > 0 ? { leftoverIds: createdIds } : {})
+      });
+      if (stopOnError) {
+        const applied = results.filter((entry) => entry.ok);
+        throw apiError(
+          "batch_aborted",
+          `Batch stopped at operations[${i}] (${String(op.type)}): ${message}. ` +
+            `${applied.length} earlier operation(s) were already applied and were NOT rolled back: ${JSON.stringify(
+              applied.map(({ index, type, primitiveId, primitiveIds }) => ({ index, type, primitiveId, primitiveIds }))
+            )}` +
+            (createdIds.length > 0 ? `. The failed operation also left behind: ${JSON.stringify(createdIds)}` : "")
+        );
+      }
+    }
+  }
+
+  return {
+    executed: failed === 0 || succeeded > 0,
+    readback: {
+      action: "batchPcb",
+      totalOperations: ops.length,
+      succeeded,
+      failed,
+      results
+    }
+  };
+}

@@ -313,6 +313,25 @@ export async function resolveDeviceOrComponent(
         }
       }
 
+      // Library items carry no pad list; the pads are in the footprint geometry.
+      if (pads.length === 0 && eda.lib_Footprint?.getGeometry) {
+        let geometryRef = footprintRef;
+        if (lcsc && eda.lib_Device?.getByLcscIds) {
+          const [libraryDevice] = toArray(await optionalCall(() => eda.lib_Device.getByLcscIds([lcsc]))) as any[];
+          const ref = libraryDevice?.footprint ?? {
+            uuid: libraryDevice?.footprintUuid,
+            libraryUuid: libraryDevice?.libraryUuid
+          };
+          if (ref?.uuid && ref?.libraryUuid) geometryRef = ref;
+        }
+        if (geometryRef.uuid && geometryRef.libraryUuid) {
+          const geometry: any = await optionalCall(() =>
+            eda.lib_Footprint.getGeometry(geometryRef.uuid, geometryRef.libraryUuid)
+          );
+          pads = toArray(geometry?.pads).map(normalizeFootprintPad);
+        }
+      }
+
       return {
         device: {
           uuid,

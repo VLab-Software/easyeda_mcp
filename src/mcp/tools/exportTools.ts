@@ -53,6 +53,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
       fileName: z.string().min(1).optional(),
       format: z.enum(["csv", "xlsx", "json"]).default("csv"),
       scope: z.enum(["pcb", "schematic", "auto"]).default("auto"),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
     summary: "Requested EasyEDA Pro BOM export."
@@ -66,6 +73,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
     inputSchema: {
       fileName: z.string().min(1).optional(),
       scope: z.enum(["pcb", "schematic", "auto"]).default("auto"),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
     summary: "Requested EasyEDA Pro netlist export."
@@ -78,6 +92,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
     method: "exportGerber",
     inputSchema: {
       fileName: z.string().min(1).optional(),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(60_000)
     },
     summary: "Requested EasyEDA Pro Gerber export."
@@ -91,6 +112,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
     inputSchema: {
       fileName: z.string().min(1).optional(),
       scope: z.enum(["pcb", "schematic", "auto"]).default("auto"),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(60_000)
     },
     summary: "Requested EasyEDA Pro PDF export."
@@ -106,7 +134,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
       fileName: z.string().min(1).optional().describe("Optional output file name without extension."),
       format: z.enum(["csv", "xlsx", "txt"]).default("csv").describe("File format for the pick and place report."),
       unit: z.enum(["mm", "mil"]).default("mm").describe("Coordinate unit for component positions."),
-      destinationPath: z.string().min(1).optional().describe("Optional destination directory / target path."),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
     summary: "Requested EasyEDA Pro CPL / Pick and Place export."
@@ -129,7 +163,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .array(z.string())
         .optional()
         .describe("Specific PCB layers to include (e.g. ['TopLayer', 'TopSilkLayer'])."),
-      destinationPath: z.string().min(1).optional().describe("Optional destination directory / target path."),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
     summary: "Requested EasyEDA Pro canvas image export."
@@ -151,7 +191,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
       includeCopper: z.boolean().default(true).describe("Include copper layers in 3D geometry."),
       includeSilkscreen: z.boolean().default(true).describe("Include silkscreen legends in 3D geometry."),
       quality: z.enum(["low", "medium", "high"]).default("high").describe("Tessellation/mesh export quality."),
-      destinationPath: z.string().min(1).optional().describe("Optional destination directory / target path."),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(60_000)
     },
     summary: "Requested EasyEDA Pro 3D mechanical CAD export."
@@ -168,7 +214,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
       format: z.enum(["epro", "zip", "json"]).default("epro").describe("Archive bundle format (epro, zip, json)."),
       includeLibraries: z.boolean().default(true).describe("Bundle custom library symbols and footprints."),
       includeHistory: z.boolean().default(false).describe("Include revision and change history."),
-      destinationPath: z.string().min(1).optional().describe("Optional destination directory / target path."),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(60_000)
     },
     summary: "Requested EasyEDA Pro project archive export."
@@ -189,7 +241,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .enum(["R12", "R14", "2000", "2004", "2007", "2018"])
         .default("2004")
         .describe("AutoCAD DXF format version."),
-      destinationPath: z.string().min(1).optional().describe("Optional destination directory / target path."),
+      destinationPath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+        ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
     summary: "Requested EasyEDA Pro 2D CAD DXF export."

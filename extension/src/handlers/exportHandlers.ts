@@ -75,7 +75,9 @@ export async function saveApiFile(
     return {
       saved: false,
       file: sanitize(file),
-      reason: "EasyEDA returned a non-File value; returning it without saving.",
+      reason: file
+        ? "EasyEDA returned a non-File value; returning it without saving."
+        : "EasyEDA Pro returned no file for this export.",
       betaApi,
       validation: sanitize(validation)
     };
@@ -86,11 +88,35 @@ export async function saveApiFile(
   const hasExtension = /\.[^./\\]+$/.test(rawName);
   const fileName = !hasExtension && ext ? `${rawName}.${ext}` : rawName;
   const validation = validateExportContent(format, normalizedFile, fileName, destinationPath);
-  const saveResult = await eda.sys_FileSystem.saveFile(normalizedFile, fileName);
+  const directory = destinationPath?.trim();
+  if (directory) {
+    if (!eda.sys_FileSystem.saveFileToFileSystem) {
+      throw apiError(
+        "capability_unavailable",
+        "This EasyEDA Pro version cannot save to destinationPath. Omit it to use the save dialog."
+      );
+    }
+    if (!validation.checks.every((check) => check.check !== "destination_hygiene" || check.passed)) {
+      throw apiError("invalid_params", `destinationPath or file name is not valid: ${directory}`);
+    }
+    const uri = /[\\/]$/.test(directory) ? directory : `${directory}/`;
+    const written = await eda.sys_FileSystem.saveFileToFileSystem(uri, normalizedFile, fileName);
+    return {
+      saved: written === true,
+      fileName,
+      ...(written === true
+        ? { savedPath: `${uri}${fileName}` }
+        : { reason: "EasyEDA Pro refused to write the file. It may already exist, or the folder may not be allowed." }),
+      betaApi,
+      validation: sanitize(validation)
+    };
+  }
+  await eda.sys_FileSystem.saveFile(normalizedFile, fileName);
   return {
-    saved: true,
+    // saveFile returns nothing, and the desktop app shows a save dialog the user can still cancel.
+    saved: "unconfirmed",
     fileName,
-    saveResult: sanitize(saveResult),
+    note: "Handed to EasyEDA Pro for saving. The desktop app may show a save dialog that must be accepted. Pass destinationPath to save without a dialog.",
     betaApi,
     validation: sanitize(validation)
   };
@@ -136,7 +162,7 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
       if (eda.sch_ManufactureData?.getPdfFile) {
         file = await eda.sch_ManufactureData.getPdfFile(fileName);
       } else if (eda.sch_ManufactureData?.getExportDocumentFile) {
-        file = await eda.sch_ManufactureData.getExportDocumentFile(fileName, "pdf");
+        file = await eda.sch_ManufactureData.getExportDocumentFile(fileName, "PDF");
       } else {
         throw apiError(
           "capability_unavailable",

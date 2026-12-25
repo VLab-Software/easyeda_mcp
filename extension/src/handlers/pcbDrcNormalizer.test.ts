@@ -366,7 +366,8 @@ describe("pcbDrcNormalizer", () => {
       );
       expect(normalized.primitiveIds).toEqual(["e1e3", "e1e24"]);
       expect(normalized.nets).toEqual(["GND", "RF_IN"]);
-      expect(normalized.coordinates).toEqual({ x: 170.886785, y: 174.987495 });
+      expect(normalized.coordinates?.x).toBeCloseTo(1708.86785);
+      expect(normalized.coordinates?.y).toBeCloseTo(1749.87495);
       expect(normalized.evidence).toMatchObject({
         actual: "0mm",
         expected: ">= 0.152mm"

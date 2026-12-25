@@ -120,4 +120,43 @@ export function registerDocumentTools(server: McpServer, bridge: EditorClient): 
       }
     }
   );
+
+  server.registerTool(
+    "easyeda_close_document",
+    {
+      title: "Close EasyEDA Pro Document Tab",
+      description:
+        "Closes an open document tab in EasyEDA Pro via eda.dmt_EditorControl.closeDocument. Provide tabId, documentId, or omit both to close the active tab. Unsaved changes are lost, so save first and pass discardUnsavedChanges=true.",
+      inputSchema: {
+        tabId: z.string().optional().describe("Open tab ID to close"),
+        documentId: z.string().optional().describe("Open document UUID whose tab should be closed"),
+        discardUnsavedChanges: z
+          .boolean()
+          .optional()
+          .describe("Must be true to close a tab. EasyEDA Pro drops unsaved changes without asking."),
+        timeoutMs: DefaultTimeoutSchema.default(20_000)
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false
+      }
+    },
+    async ({ tabId, documentId, discardUnsavedChanges, timeoutMs }) => {
+      try {
+        const result = (await bridge.call(
+          "closeDocument",
+          { tabId, documentId, discardUnsavedChanges },
+          timeoutMs
+        )) as Record<string, unknown>;
+        const closed = Boolean(result.closed);
+        const closedTabId = String(result.tabId ?? "");
+        const summary = `Document tab ${closedTabId} close result: ${closed}.`;
+        return ok(summary, result);
+      } catch (error) {
+        return fail(error);
+      }
+    }
+  );
 }

@@ -567,7 +567,7 @@ describe("pcbCopperKeepoutMutations", () => {
       });
       expect(pourRes.executed).toBe(true);
       expect(pourRes.readback.primitiveId).toBe("pour-real-1");
-      expect(createPolygonSpy).toHaveBeenCalledWith([0, 0, "L", 100, 0, 100, 100, 0, 100]);
+      expect(createPolygonSpy).toHaveBeenCalledWith([0, 0, "L", 100, 0, 100, 100, 0, 100, 0, 0]);
       expect(rebuildSpy).toHaveBeenCalledTimes(1);
 
       const keepoutRes = await executePcbCopperKeepoutMutation(() => proApi, {

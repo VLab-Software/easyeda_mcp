@@ -1,7 +1,7 @@
+import { collectModifyProperties, same } from "./modifyProperties.js";
 import {
   apiError,
   ensureApi,
-  isRecord,
   numeric,
   optionalCall,
   pickString,
@@ -338,11 +338,12 @@ export async function preparePcbTrackViaMutation(
       if (!trackId) {
         throw apiError("missing_parameters", "Track modification requires 'trackId'.");
       }
-      const properties = isRecord(params.properties) ? (params.properties as Record<string, any>) : {};
+      const properties: Record<string, any> = collectModifyProperties(
+        "Track modification",
+        params,
+        same("net", "layer", "startX", "startY", "endX", "endY", "lineWidth")
+      );
       const changedKeys = Object.keys(properties);
-      if (changedKeys.length === 0) {
-        throw apiError("missing_parameters", "Track modification requires non-empty 'properties' object.");
-      }
 
       const { tracks } = await fetchPcbTracks(eda, { primitiveId: trackId, limit: 1 });
       const currentTrack = tracks[0];
@@ -490,11 +491,12 @@ export async function preparePcbTrackViaMutation(
       if (!viaId) {
         throw apiError("missing_parameters", "Via modification requires 'viaId'.");
       }
-      const properties = isRecord(params.properties) ? (params.properties as Record<string, any>) : {};
+      const properties: Record<string, any> = collectModifyProperties(
+        "Via modification",
+        params,
+        same("net", "x", "y", "diameter", "holeDiameter")
+      );
       const changedKeys = Object.keys(properties);
-      if (changedKeys.length === 0) {
-        throw apiError("missing_parameters", "Via modification requires non-empty 'properties' object.");
-      }
 
       const { vias } = await fetchPcbVias(eda, { primitiveId: viaId, limit: 1 });
       const currentVia = vias[0];

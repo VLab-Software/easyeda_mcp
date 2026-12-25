@@ -69,7 +69,7 @@ describe("exportHandlers", () => {
       );
 
       const res = (await handlers.exportPdf({ fileName: "sheet-out" })) as Record<string, unknown>;
-      expect(res.saved).toBe(true);
+      expect(res.saved).toBe("unconfirmed");
       expect(res.fileName).toBe("sheet-out.pdf");
       expect(getPdfFile).toHaveBeenCalledWith("sheet-out");
       expect(getExportDocumentFile).not.toHaveBeenCalled();

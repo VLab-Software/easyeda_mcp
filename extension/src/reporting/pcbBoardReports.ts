@@ -1,4 +1,5 @@
-import { apiError, extractFootprintName, numeric, optionalCall, stringOrUndefined, toArray } from "../helpers.js";
+import { MM_PER_MIL, milToMm, mmToMil, readPrimitiveBounds, readRatlines, withoutKnownPads } from "../pcbNative.js";
+import { apiError, extractFootprintName, numeric, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { getBoardOutlineSummary } from "../mutation/pcbOutlineMutations.js";
 import { fetchPcbCopperZones } from "../mutation/pcbCopperKeepoutMutations.js";
@@ -62,6 +63,8 @@ export interface AirwireReport {
     from: AirwireEndpoint;
     to: AirwireEndpoint;
   };
+  /** Unit of the coordinates and of each airwire's length. */
+  coordinateUnit: "mil";
   airwires: Airwire[];
 }
 
@@ -118,6 +121,7 @@ export interface PlacementReport {
   collisionWarningsCount: number;
   collisions: PlacementCollision[];
   unplacedComponents: Array<{ primitiveId: string; designator: string; reason: string }>;
+  coordinateUnit: "mil";
   components: ComponentBoundingBox[];
 }
 
@@ -260,44 +264,23 @@ export async function generatePcbAirwiresReport(
   let airwires: Airwire[] = [];
   let method: "native_ratsnest" | "inferred_topology" = "inferred_topology";
 
-  // Check if native ratsnest primitive exists
-  const ratsnestApi = (eda as any).pcb_PrimitiveRatsnest ?? (eda as any).pcb_PrimitiveAirwire;
-  if (ratsnestApi && typeof ratsnestApi.getAll === "function") {
-    try {
-      const rawRatsnest = toArray(await ratsnestApi.getAll());
-      if (rawRatsnest.length > 0) {
-        method = "native_ratsnest";
-        for (let i = 0; i < rawRatsnest.length; i++) {
-          const item = rawRatsnest[i];
-          const net = String(getProp(item, ["getState_Net", "getState_NetName"], ["net", "netName"]) ?? "");
-          if (netFilter && net.toLowerCase() !== netFilter) continue;
-
-          const startX = numeric(getProp(item, ["getState_StartX", "getState_X1"], ["startX", "x1", "x"])) ?? 0;
-          const startY = numeric(getProp(item, ["getState_StartY", "getState_Y1"], ["startY", "y1", "y"])) ?? 0;
-          const endX = numeric(getProp(item, ["getState_EndX", "getState_X2"], ["endX", "x2"])) ?? 0;
-          const endY = numeric(getProp(item, ["getState_EndY", "getState_Y2"], ["endY", "y2"])) ?? 0;
-          const id = String(getProp(item, "getState_PrimitiveId", ["primitiveId", "id"]) ?? `airwire-${i + 1}`);
-
-          const d = distance({ x: startX, y: startY }, { x: endX, y: endY });
-          const m = manhattanDist({ x: startX, y: startY }, { x: endX, y: endY });
-
-          airwires.push({
-            id,
-            net,
-            from: { x: startX, y: startY },
-            to: { x: endX, y: endY },
-            length: Number(d.toFixed(4)),
-            manhattanLength: Number(m.toFixed(4))
-          });
-        }
-      }
-    } catch {
-      // Fallback to inferred topology
-    }
+  const ratlines = await readRatlines(eda);
+  if (ratlines) {
+    method = "native_ratsnest";
+    airwires = ratlines
+      .filter((ratline) => !netFilter || ratline.net.toLowerCase() === netFilter)
+      .map((ratline) => ({
+        id: ratline.primitiveId,
+        net: ratline.net,
+        from: { ...ratline.start, primitiveId: ratline.startId },
+        to: { ...ratline.end, primitiveId: ratline.endId },
+        length: Number(ratline.length.toFixed(4)),
+        manhattanLength: Number(manhattanDist(ratline.start, ratline.end).toFixed(4))
+      }));
   }
 
   // Fallback: Inferred topology via unrouted pads
-  if (airwires.length === 0) {
+  if (!ratlines) {
     method = "inferred_topology";
 
     // Gather pads from all components and standalone pads
@@ -339,7 +322,10 @@ export async function generatePcbAirwiresReport(
 
     // Also collect standalone pads
     if (eda.pcb_PrimitivePad?.getAll) {
-      const rawStandalone = toArray(await eda.pcb_PrimitivePad.getAll());
+      const rawStandalone = withoutKnownPads(
+        toArray(await eda.pcb_PrimitivePad.getAll()),
+        [...padsByNet.values()].flat().map((pad) => pad.primitiveId)
+      );
       for (const pad of rawStandalone) {
         const net = String(getProp(pad, ["getState_Net", "getState_NetName"], ["net", "netName"]) ?? "");
         if (!net || (netFilter && net.toLowerCase() !== netFilter)) continue;
@@ -400,7 +386,7 @@ export async function generatePcbAirwiresReport(
   // Sort airwires by length descending (longest / hardest routes first)
   airwires.sort((a, b) => b.length - a.length);
 
-  const totalAirwireLengthMm = Number(airwires.reduce((sum, item) => sum + item.length, 0).toFixed(3));
+  const totalAirwireLengthMm = Number(milToMm(airwires.reduce((sum, item) => sum + item.length, 0)).toFixed(3));
 
   const airwiresByNet: Record<string, number> = {};
   for (const item of airwires) {
@@ -437,6 +423,7 @@ export async function generatePcbAirwiresReport(
           }
         }
       : {}),
+    coordinateUnit: "mil",
     airwires: limitedAirwires
   };
 }
@@ -457,14 +444,17 @@ export async function generatePcbPlacementReport(
     throw apiError("wrong_document", "Generating PCB placement report requires an active PCB document.");
   }
 
-  const collisionTolerance = numeric(params.collisionTolerance) ?? 0.2;
-  const boardMarginTolerance = numeric(params.boardMarginTolerance) ?? 1.0;
+  // Tolerances come in mm; the canvas works in mil.
+  const collisionToleranceMm = numeric(params.collisionTolerance) ?? 0.2;
+  const boardMarginToleranceMm = numeric(params.boardMarginTolerance) ?? 1.0;
+  const collisionTolerance = mmToMil(collisionToleranceMm);
+  const boardMarginTolerance = mmToMil(boardMarginToleranceMm);
 
   // Board outline for density and boundary check
   const outlineSummary = await getBoardOutlineSummary(api);
   const boardAreaMm2 =
     outlineSummary.exists && (outlineSummary.estimatedArea || (outlineSummary as any).area)
-      ? outlineSummary.estimatedArea || (outlineSummary as any).area
+      ? Number(((outlineSummary.estimatedArea || (outlineSummary as any).area) * MM_PER_MIL * MM_PER_MIL).toFixed(2))
       : undefined;
   const boardBounds = outlineSummary.exists && outlineSummary.bounds ? outlineSummary.bounds : undefined;
 
@@ -515,13 +505,13 @@ export async function generatePcbPlacementReport(
         const maxPx = Math.max(...xs);
         const minPy = Math.min(...ys);
         const maxPy = Math.max(...ys);
-        width = Math.max(1.0, maxPx - minPx + 1.0);
-        height = Math.max(1.0, maxPy - minPy + 1.0);
+        width = maxPx - minPx + mmToMil(1);
+        height = maxPy - minPy + mmToMil(1);
       }
     }
 
-    if (!width) width = 2.0;
-    if (!height) height = 2.0;
+    if (!width) width = mmToMil(2);
+    if (!height) height = mmToMil(2);
 
     // Check if placed
     if (x === undefined || y === undefined) {
@@ -552,7 +542,12 @@ export async function generatePcbPlacementReport(
 
     const halfW = width / 2;
     const halfH = height / 2;
-    const bounds = {
+    const nativeBounds = await readPrimitiveBounds(eda, primitiveId);
+    if (nativeBounds) {
+      width = nativeBounds.maxX - nativeBounds.minX;
+      height = nativeBounds.maxY - nativeBounds.minY;
+    }
+    const bounds = nativeBounds ?? {
       minX: Number((x - halfW).toFixed(4)),
       minY: Number((y - halfH).toFixed(4)),
       maxX: Number((x + halfW).toFixed(4)),
@@ -598,7 +593,7 @@ export async function generatePcbPlacementReport(
           componentB: c2.designator,
           layer: c1.layer,
           side: c1.side,
-          clearanceMm: -Number(overlapDistance.toFixed(4)),
+          clearanceMm: -Number(milToMm(overlapDistance).toFixed(4)),
           isOverlap: true
         });
       } else {
@@ -613,7 +608,7 @@ export async function generatePcbPlacementReport(
             componentB: c2.designator,
             layer: c1.layer,
             side: c1.side,
-            clearanceMm: Number(clearance.toFixed(4)),
+            clearanceMm: Number(milToMm(clearance).toFixed(4)),
             isOverlap: false
           });
         }
@@ -628,7 +623,9 @@ export async function generatePcbPlacementReport(
     unknown: components.filter((c) => c.side === "unknown").length
   };
 
-  const totalComponentAreaMm2 = Number(components.reduce((sum, c) => sum + c.width * c.height, 0).toFixed(2));
+  const totalComponentAreaMm2 = Number(
+    (components.reduce((sum, c) => sum + c.width * c.height, 0) * MM_PER_MIL * MM_PER_MIL).toFixed(2)
+  );
 
   const densityPercent =
     boardAreaMm2 && boardAreaMm2 > 0 ? Number(((totalComponentAreaMm2 / boardAreaMm2) * 100).toFixed(1)) : undefined;
@@ -637,8 +634,8 @@ export async function generatePcbPlacementReport(
     target: currentTarget,
     method: "geometry_bounding_box",
     tolerances: {
-      collisionTolerance,
-      boardMarginTolerance,
+      collisionTolerance: collisionToleranceMm,
+      boardMarginTolerance: boardMarginToleranceMm,
       unit: "mm"
     },
     inferenceLimits:
@@ -653,6 +650,7 @@ export async function generatePcbPlacementReport(
     collisionWarningsCount: collisions.length,
     collisions,
     unplacedComponents,
+    coordinateUnit: "mil",
     components
   };
 }
@@ -718,6 +716,7 @@ export async function generatePcbNetReport(
 
   // Map pads by net
   const padsByNet = new Map<string, number>();
+  const componentPadIds: unknown[] = [];
   if (eda.pcb_PrimitiveComponent?.getAll) {
     const rawComps = toArray(await eda.pcb_PrimitiveComponent.getAll());
     for (const comp of rawComps) {
@@ -727,6 +726,7 @@ export async function generatePcbNetReport(
           : ((comp as any).pins ?? (comp as any).pads ?? [])
       );
       for (const pin of pins) {
+        componentPadIds.push(getProp(pin, "getState_PrimitiveId", ["primitiveId", "id"]));
         const net = String(getProp(pin, ["getState_Net", "getState_NetName"], ["net", "netName"]) ?? "");
         if (net) {
           padsByNet.set(net, (padsByNet.get(net) ?? 0) + 1);
@@ -739,7 +739,7 @@ export async function generatePcbNetReport(
   }
 
   if (eda.pcb_PrimitivePad?.getAll) {
-    const rawStandalone = toArray(await eda.pcb_PrimitivePad.getAll());
+    const rawStandalone = withoutKnownPads(toArray(await eda.pcb_PrimitivePad.getAll()), componentPadIds);
     for (const pad of rawStandalone) {
       const net = String(getProp(pad, ["getState_Net", "getState_NetName"], ["net", "netName"]) ?? "");
       if (net) {
@@ -754,8 +754,9 @@ export async function generatePcbNetReport(
   // Filter out empty net names
   netNames = [...new Set(netNames.filter(Boolean))];
 
+  const ratlines = await readRatlines(eda);
   const items: NetSummaryItem[] = [];
-  let totalTrackLengthMm = 0;
+  let totalTrackLength = 0;
   let totalViasCount = 0;
   let totalCopperZonesCount = zones.length;
 
@@ -765,14 +766,19 @@ export async function generatePcbNetReport(
     const viaCount = viasByNet.get(net) ?? 0;
     const zoneCount = zonesByNet.get(net) ?? 0;
 
-    totalTrackLengthMm += trkData.length;
+    totalTrackLength += trkData.length;
     totalViasCount += viaCount;
 
     // Routing status calculation
     let routingStatus: "routed" | "partially_routed" | "unrouted";
     let completionPercent: number;
 
-    if (padCount <= 1) {
+    const missing = ratlines?.filter((ratline) => ratline.net === net).length;
+    if (missing !== undefined) {
+      const required = Math.max(1, padCount - 1, missing);
+      completionPercent = Math.round(((required - missing) / required) * 100);
+      routingStatus = missing === 0 ? "routed" : trkData.count > 0 ? "partially_routed" : "unrouted";
+    } else if (padCount <= 1) {
       routingStatus = "routed";
       completionPercent = 100;
     } else {
@@ -794,14 +800,14 @@ export async function generatePcbNetReport(
       }
     }
 
-    const airwireCount = routingStatus === "routed" ? 0 : Math.max(0, padCount - 1 - trkData.count);
+    const airwireCount = missing ?? (routingStatus === "routed" ? 0 : Math.max(0, padCount - 1 - trkData.count));
 
     items.push({
       net,
       category: categorizeNet(net),
       padCount,
       trackSegmentCount: trkData.count,
-      trackLengthMm: Number(trkData.length.toFixed(3)),
+      trackLengthMm: Number(milToMm(trkData.length).toFixed(3)),
       viaCount,
       copperZoneCount: zoneCount,
       airwireCount,
@@ -856,7 +862,7 @@ export async function generatePcbNetReport(
     partiallyRoutedNetsCount,
     unroutedNetsCount,
     overallRoutingCompletionPercent,
-    totalTrackLengthMm: Number(totalTrackLengthMm.toFixed(3)),
+    totalTrackLengthMm: Number(milToMm(totalTrackLength).toFixed(3)),
     totalViasCount,
     totalCopperZonesCount,
     categoryCounts,

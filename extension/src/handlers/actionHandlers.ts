@@ -2,22 +2,34 @@ import type { DrcRules } from "../drcRules.js";
 import { apiError, ensureApi, optionalCall, pickString } from "../helpers.js";
 import { extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "../mutation/mutationManager.js";
+import { executeLibraryItemMutation } from "../mutation/libraryItemMutations.js";
+import { executeLibraryWizardMutation } from "../mutation/libraryMutations.js";
+import { executePcbAnnotationMutation } from "../mutation/pcbAnnotationMutations.js";
+import { executePcbBatchMutation } from "../mutation/pcbBatchMutations.js";
 import { executeBoardOutlineMutation } from "../mutation/pcbOutlineMutations.js";
 import { executePcbComponentMutation } from "../mutation/pcbComponentMutations.js";
 import { executePcbCopperKeepoutMutation } from "../mutation/pcbCopperKeepoutMutations.js";
 import { executePcbExternalImportMutation } from "../mutation/pcbExternalImportMutations.js";
 import { executePcbNetConstraintMutation } from "../mutation/pcbNetConstraintMutations.js";
+import { executePcbLayerMutation, executePcbPadMutation } from "../mutation/pcbPadLayerMutations.js";
 import {
   executePcbLayoutMutation,
   executePcbRoutingMutation,
   fetchLayoutSummary,
-  fetchRoutingSummary
+  fetchRoutingSummary,
+  clearRouting,
+  runAutoLayout,
+  runAutoRouting
 } from "../mutation/pcbRoutingMutations.js";
 import { executePcbTrackViaMutation } from "../mutation/pcbTrackViaMutations.js";
+import { executeProjectDocumentMutation } from "../mutation/projectDocumentMutations.js";
+import { executeSchematicAnnotationMutation } from "../mutation/schematicAnnotationMutations.js";
+import { executeSchematicBatchMutation } from "../mutation/schematicBatchMutations.js";
 import { executeSchematicComponentMutation } from "../mutation/schematicComponentMutations.js";
 import { executeSchematicPcbSyncMutation } from "../mutation/schematicPcbSyncMutations.js";
 import { executeSchematicBusMutation, executeSchematicPortMutation } from "../mutation/schematicPortBusMutations.js";
 import { executeSchematicWireMutation } from "../mutation/schematicWireMutations.js";
+import { executeSymbolPinMutation } from "../mutation/symbolPinMutations.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
 export function createActionHandlers(
@@ -50,9 +62,53 @@ export function createActionHandlers(
             ["createBus", "modifyBus", "deleteBus", "createBusEntry", "deleteBusEntry"].includes(record.action)
           ) {
             res = await executeSchematicBusMutation(record, api);
+          } else if (record.action === "batchSchematic") {
+            res = await executeSchematicBatchMutation(api, (record as any).operation ?? record);
+          } else if (
+            [
+              "createText",
+              "modifyText",
+              "deleteText",
+              "createRectangle",
+              "modifyRectangle",
+              "deleteRectangle",
+              "createPolygon",
+              "modifyPolygon",
+              "deletePolygon",
+              "createArc",
+              "deleteArc",
+              "createCircle",
+              "deleteCircle",
+              "modifyTitleBlock"
+            ].includes(record.action)
+          ) {
+            res = await executeSchematicAnnotationMutation(api, (record as any).operation ?? record);
           } else {
             res = await executeSchematicComponentMutation(record, api);
           }
+          resultReadback = res.readback;
+          return res.executed;
+        };
+        readbackFn = async () => resultReadback;
+      } else if (record.domain === "library") {
+        let resultReadback: Record<string, unknown> = {};
+        executeFn = async () => {
+          let res: { executed: boolean; readback: Record<string, unknown> };
+          if (["createSymbol", "createFootprint", "createDevice"].includes(record.action)) {
+            res = await executeLibraryItemMutation(api, (record as any).operation ?? record);
+          } else if (["createPin", "createPins", "modifyPin", "deletePin"].includes(record.action)) {
+            res = await executeSymbolPinMutation(api, (record as any).operation ?? record);
+          } else {
+            res = await executeLibraryWizardMutation(api, (record as any).operation ?? record);
+          }
+          resultReadback = res.readback;
+          return res.executed;
+        };
+        readbackFn = async () => resultReadback;
+      } else if (record.domain === "project") {
+        let resultReadback: Record<string, unknown> = {};
+        executeFn = async () => {
+          const res = await executeProjectDocumentMutation(api, (record as any).operation ?? record);
           resultReadback = res.readback;
           return res.executed;
         };
@@ -107,6 +163,32 @@ export function createActionHandlers(
             ["createTrack", "modifyTrack", "deleteTrack", "createVia", "modifyVia", "deleteVia"].includes(record.action)
           ) {
             res = await executePcbTrackViaMutation(api, (record as any).operation ?? record, record.before);
+          } else if (record.action === "batchPcb") {
+            res = await executePcbBatchMutation(api, (record as any).operation ?? record);
+          } else if (
+            [
+              "createString",
+              "modifyString",
+              "deleteString",
+              "createDimension",
+              "modifyDimension",
+              "deleteDimension",
+              "createFill",
+              "modifyFill",
+              "deleteFill",
+              "createArc",
+              "modifyArc",
+              "deleteArc",
+              "createLine",
+              "modifyLine",
+              "deleteLine"
+            ].includes(record.action)
+          ) {
+            res = await executePcbAnnotationMutation(api, (record as any).operation ?? record);
+          } else if (["createPad", "modifyPad", "deletePad"].includes(record.action)) {
+            res = await executePcbPadMutation(api, (record as any).operation ?? record);
+          } else if (record.action === "configureLayer") {
+            res = await executePcbLayerMutation(api, (record as any).operation ?? record);
           } else {
             res = await executePcbComponentMutation(api, (record as any).operation ?? record, record.before);
           }
@@ -128,27 +210,60 @@ export function createActionHandlers(
     }
 
     const documentInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+    const documentIdentity = extractDocumentIdentity(documentInfo);
     const documentUuid = pickString(documentInfo, ["uuid", "documentUuid", "id"]);
 
     if (action === "save") {
+      const docType = documentIdentity.documentType;
+      if ((docType === "schematic" || docType === "symbol") && eda.sch_Document?.save) {
+        const saved = await eda.sch_Document.save(documentUuid);
+        return {
+          action,
+          saved: saved !== false,
+          documentType: docType,
+          documentUuid,
+          target: documentIdentity
+        };
+      }
+      if ((docType === "pcb" || docType === "footprint") && eda.pcb_Document?.save) {
+        const saved = await eda.pcb_Document.save(documentUuid);
+        return {
+          action,
+          saved: saved !== false,
+          documentType: docType,
+          documentUuid,
+          target: documentIdentity
+        };
+      }
+      if (String(docType) === "panel" && eda.pnl_Document?.save) {
+        const saved = await eda.pnl_Document.save(documentUuid);
+        return {
+          action,
+          saved: saved !== false,
+          documentType: docType,
+          documentUuid,
+          target: documentIdentity
+        };
+      }
       if (eda.pcb_Document?.save) {
-        await eda.pcb_Document.save(documentUuid);
-        return { action, saved: true, documentUuid, target: extractDocumentIdentity(documentInfo) };
+        const saved = await eda.pcb_Document.save(documentUuid);
+        return { action, saved: saved !== false, documentType: docType, documentUuid, target: documentIdentity };
       }
       if (eda.sch_Document?.save) {
-        await eda.sch_Document.save(documentUuid);
-        return { action, saved: true, documentUuid, target: extractDocumentIdentity(documentInfo) };
+        const saved = await eda.sch_Document.save(documentUuid);
+        return { action, saved: saved !== false, documentType: docType, documentUuid, target: documentIdentity };
       }
     }
 
     if (action === "importChanges") {
       ensureApi("pcb_Document", "importChanges", eda);
-      await eda.pcb_Document.importChanges(params.uuid ?? documentUuid);
+      const targetUuid = params.params?.uuid ?? params.uuid ?? documentUuid;
+      const imported = await eda.pcb_Document.importChanges(targetUuid, true);
       return {
         action,
-        imported: true,
-        documentUuid: params.uuid ?? documentUuid,
-        target: extractDocumentIdentity(documentInfo)
+        imported: imported !== false,
+        documentUuid: targetUuid,
+        target: documentIdentity
       };
     }
 
@@ -168,8 +283,7 @@ export function createActionHandlers(
       if (!eda.pcb_Document?.autoRouting && !eda.pcb_Document?.autoRoute) {
         ensureApi("pcb_Document", "autoRouting", eda);
       }
-      const routeFn = eda.pcb_Document.autoRouting ?? eda.pcb_Document.autoRoute;
-      await routeFn(params.params ?? {});
+      await runAutoRouting(eda, params.params ?? {});
       const routingStatus = await fetchRoutingSummary(api);
       return {
         action: "autoroute",
@@ -193,11 +307,7 @@ export function createActionHandlers(
         };
       }
 
-      const layoutFn = eda.pcb_Document?.autoLayout ?? eda.pcb_Document?.autoPlace;
-      if (!layoutFn) {
-        ensureApi("pcb_Document", "autoLayout", eda);
-      }
-      await layoutFn(params.params ?? {});
+      await runAutoLayout(eda, params.params?.components);
       const layoutStatus = await fetchLayoutSummary(api);
       return {
         action: "autolayout",
@@ -209,11 +319,7 @@ export function createActionHandlers(
     }
 
     if (action === "unroute") {
-      const unrouteFn = eda.pcb_Document?.unRoute ?? eda.pcb_Document?.unroute ?? eda.pcb_Document?.clearRouting;
-      if (!unrouteFn) {
-        ensureApi("pcb_Document", "unRoute", eda);
-      }
-      await unrouteFn(params.params ?? {});
+      await clearRouting(eda, params.params?.nets);
       const routingStatus = await fetchRoutingSummary(api);
       return {
         action: "unroute",

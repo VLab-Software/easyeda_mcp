@@ -1,3 +1,4 @@
+import { createPcbPolyline, milToMm } from "../pcbNative.js";
 import { apiError, isNumber, isRecord, numeric, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -183,7 +184,7 @@ export async function resolveBoardOutlineLayer(eda: EasyEdaApi): Promise<{ id: n
 function checkSegmentsClosed(segments: BoardOutlineSegment[]): boolean {
   if (segments.length < 3) return false;
 
-  const tolerance = 0.5; // 0.5 mm tolerance
+  const tolerance = 0.5; // mil
   const pointsMatch = (x1: number, y1: number, x2: number, y2: number) =>
     Math.abs(x1 - x2) <= tolerance && Math.abs(y1 - y2) <= tolerance;
 
@@ -458,7 +459,7 @@ export async function prepareBoardOutlineMutation(
       throw apiError("missing_parameters", "Board outline rectangle requires positive 'height'.");
     }
 
-    const lineWidth = isNumber(params.lineWidth) ? Number(params.lineWidth) : 0.2;
+    const lineWidth = isNumber(params.lineWidth) ? Number(params.lineWidth) : 10;
     const clearExisting = params.clearExisting !== false;
 
     const requestedBounds = {
@@ -470,7 +471,7 @@ export async function prepareBoardOutlineMutation(
       height
     };
 
-    const impact = `Sets rectangular board outline ${width}x${height}mm at (${x}, ${y}) on layer ${outlineLayer.name} (clearing existing: ${clearExisting}).`;
+    const impact = `Sets rectangular board outline ${width}x${height} mil (${milToMm(width).toFixed(2)}x${milToMm(height).toFixed(2)} mm) at (${x}, ${y}) on layer ${outlineLayer.name} (clearing existing: ${clearExisting}).`;
     const preview = {
       impact,
       scope: `document:${currentTarget.documentId ?? "active_pcb"}`,
@@ -532,7 +533,7 @@ export async function prepareBoardOutlineMutation(
       y: numeric(p?.y) ?? 0
     }));
 
-    const lineWidth = isNumber(params.lineWidth) ? Number(params.lineWidth) : 0.2;
+    const lineWidth = isNumber(params.lineWidth) ? Number(params.lineWidth) : 10;
     const clearExisting = params.clearExisting !== false;
 
     const minX = Math.min(...points.map((p) => p.x));
@@ -784,14 +785,6 @@ export async function executeBoardOutlineMutation(
   }
 
   if (op.action === "set_rectangle" || op.action === "set_polygon") {
-    // 1. Clear existing segments if requested
-    if (op.clearExisting) {
-      const existing = await getBoardOutlineSummary(api);
-      if (existing.segments.length > 0) {
-        await deleteOutlineSegments(eda, existing.segments);
-      }
-    }
-
     // 2. Build vertices
     let points: { x: number; y: number }[];
     if (op.action === "set_rectangle") {
@@ -806,18 +799,20 @@ export async function executeBoardOutlineMutation(
       points = op.points;
     }
 
-    // 3. Create lines connecting consecutive vertices
-    if (!eda.pcb_PrimitiveLine?.create) {
-      throw apiError("unsupported_api", "EasyEDA Pro API method pcb_PrimitiveLine.create is unavailable.");
+    // Create the new outline before removing the old one, so that a failure never leaves the board without one.
+    const existing = op.clearExisting ? await getBoardOutlineSummary(api) : undefined;
+    const source: Array<number | string> = [points[0].x, points[0].y, "L"];
+    for (const point of [...points.slice(1), points[0]]) source.push(point.x, point.y);
+    const created = await createPcbPolyline(eda, {
+      layer: op.layerId ?? outlineLayer.id,
+      source,
+      lineWidth: op.lineWidth ?? 10
+    });
+    if (!created) {
+      throw apiError("mutation_rejected", "EasyEDA Pro did not create the board outline. The previous one was kept.");
     }
-
-    const layerId = op.layerId ?? outlineLayer.id;
-    const lineWidth = op.lineWidth ?? 0.2;
-
-    for (let i = 0; i < points.length; i++) {
-      const p1 = points[i];
-      const p2 = points[(i + 1) % points.length];
-      await eda.pcb_PrimitiveLine.create("", layerId, p1.x, p1.y, p2.x, p2.y, lineWidth, false);
+    if (existing && existing.segments.length > 0) {
+      await deleteOutlineSegments(eda, existing.segments);
     }
 
     // 4. Zoom to board outline if supported
@@ -840,7 +835,7 @@ export async function executeBoardOutlineMutation(
       if (!widthMatch || !heightMatch) {
         throw apiError(
           "readback_verification_failed",
-          `Board outline dimensions mismatch. Expected ${op.width}x${op.height}mm, got ${readback.bounds.width}x${readback.bounds.height}mm.`
+          `Board outline dimensions mismatch. Expected ${op.width}x${op.height} mil, got ${readback.bounds.width}x${readback.bounds.height} mil.`
         );
       }
     }
@@ -858,6 +853,17 @@ export async function executeBoardOutlineMutation(
   }
 
   if (op.action === "modify_segment") {
+    if (eda.pcb_PrimitivePolyline?.get && (await optionalCall(() => eda.pcb_PrimitivePolyline.get(op.primitiveId)))) {
+      const { startX, startY, endX, endY, ...style } = op.updates;
+      if ([startX, startY, endX, endY].some((value) => value !== undefined)) {
+        throw apiError(
+          "invalid_params",
+          "This outline is one closed polyline. To change its shape, use set_rectangle or set_polygon."
+        );
+      }
+      await eda.pcb_PrimitivePolyline.modify(op.primitiveId, style);
+      return { executed: true, readback: { primitiveId: op.primitiveId, updates: style, verified: true } };
+    }
     if (!eda.pcb_PrimitiveLine?.modify) {
       throw apiError("unsupported_api", "EasyEDA Pro API method pcb_PrimitiveLine.modify is unavailable.");
     }

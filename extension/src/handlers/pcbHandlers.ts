@@ -1,3 +1,5 @@
+import { countRoutedNets } from "../mutation/pcbRoutingMutations.js";
+import { readRatlines, withoutKnownPads } from "../pcbNative.js";
 import {
   apiError,
   ensureApi,
@@ -389,7 +391,9 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
     return {
       target: extractDocumentIdentity(documentInfo),
       layerCount: layers.length,
-      copperLayerCount: copperLayers.length,
+      // The list holds every layer the editor could use; ask how many copper layers this board has.
+      copperLayerCount:
+        numeric(await optionalCall(() => eda.pcb_Layer?.getTheNumberOfCopperLayers?.())) ?? copperLayers.length,
       layers: sanitize(layers),
       rawLayers: sanitize(rawLayers)
     };
@@ -417,39 +421,12 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       allNetsDetails = toArray(await optionalCall(() => eda.pcb_Net.getAllNets()));
     }
 
-    const unroutedNetNames: string[] = [];
-    let routedCount = 0;
-
-    if (allNetsDetails.length > 0) {
-      for (const net of allNetsDetails) {
-        const name = typeof net === "string" ? net.trim() : String(net?.name ?? net?.netName ?? net?.net ?? "").trim();
-        const isRouted = Boolean(
-          typeof net === "object" &&
-          net !== null &&
-          (net.isRouted === true ||
-            (net.unroutedCount === 0 && (net.trackCount > 0 || net.routedCount > 0)) ||
-            (netLengths && (netLengths[name] ?? 0) > 0))
-        );
-        if (isRouted) {
-          routedCount++;
-        } else if (name) {
-          unroutedNetNames.push(name);
-        }
-      }
-      if (unroutedNetNames.length === 0 && routedCount === 0 && names.length > 0) {
-        unroutedNetNames.push(...names);
-      }
-    } else if (netLengths) {
-      for (const [name, len] of Object.entries(netLengths)) {
-        if (len > 0) {
-          routedCount++;
-        } else {
-          unroutedNetNames.push(name);
-        }
-      }
-    } else {
-      routedCount = names.length;
+    if (allNetsDetails.length === 0 && netLengths) {
+      // Older versions: a net without any track length is not routed yet.
+      const lengths = netLengths;
+      allNetsDetails = names.map((name) => ({ name, isRouted: (lengths[name] ?? 0) > 0 }));
     }
+    const { routedCount, unroutedNetNames } = countRoutedNets(names, allNetsDetails, await readRatlines(eda));
 
     const totalNets = names.length;
     const completionPercent = totalNets > 0 ? Math.round((routedCount / totalNets) * 1000) / 10 : 100;
@@ -463,7 +440,7 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
       completionPercent,
       unroutedNetNames: sanitize(unroutedNetNames),
       netNames: sanitize(names),
-      ...(netLengths ? { netLengths } : {})
+      ...(netLengths ? { netLengths, netLengthUnit: "mil" } : {})
     };
   }
 
@@ -608,7 +585,14 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
 
     // Collect standalone pads
     if (includeStandalonePads && !componentFilter && eda.pcb_PrimitivePad?.getAll) {
-      const rawStandalone = toArray(await optionalCall(() => eda.pcb_PrimitivePad.getAll()));
+      const componentPads: any[] = [];
+      for (const comp of toArray(await getPcbComponents(api))) {
+        componentPads.push(...toArray(await getComponentPads(comp, api)));
+      }
+      const rawStandalone = withoutKnownPads(
+        toArray(await optionalCall(() => eda.pcb_PrimitivePad.getAll())),
+        componentPads.map((pad) => normalizePcbPad(pad, undefined, false).primitiveId)
+      );
       for (const pad of rawStandalone) {
         pads.push(normalizePcbPad(pad, undefined, includeRaw));
       }

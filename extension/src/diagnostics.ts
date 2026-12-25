@@ -28,7 +28,27 @@ export function detectCapabilities(
     schDocument: Boolean(eda.sch_Document),
     pcbManufactureData: Boolean(eda.pcb_ManufactureData),
     schManufactureData: Boolean(eda.sch_ManufactureData),
-    fileSystem: Boolean(eda.sys_FileSystem?.saveFile)
+    fileSystem: Boolean(eda.sys_FileSystem?.saveFile),
+    pcbDfm: Boolean(eda.pcb_Dfm?.getDfmAvailability || eda.pcb_Dfm?.checkDfm),
+    pcbStackup: Boolean(eda.pcb_Layer?.getStackup || eda.pcb_Layer?.getCurrentPhysicalStackingConfiguration),
+    indicatorMarkers: Boolean(eda.dmt_EditorControl?.generateIndicatorMarkers),
+    crossProbe: Boolean(eda.pcb_SelectControl?.doCrossProbeSelect || eda.sch_SelectControl?.doCrossProbeSelect),
+    pcb3dPreview: Boolean(eda.pcb_3DPreview?.getCamera),
+    libraryWizards: Boolean(eda.lib_Footprint?.generateFootprintByWizard || eda.lib_Symbol?.generateSymbolByWizard),
+    libraryCreation: Boolean(eda.lib_Device?.create || eda.lib_Symbol?.create || eda.lib_Footprint?.create),
+    symbolPinEdit: Boolean(eda.sch_PrimitivePin?.create),
+    projectCreation: Boolean(eda.dmt_Project?.createProject && eda.dmt_Schematic?.createSchematic),
+    schematicBatch: Boolean(eda.sch_PrimitiveComponent?.create && eda.sch_PrimitiveWire?.create),
+    pcbBatch: Boolean(
+      eda.pcb_PrimitiveComponent?.modify && (eda.pcb_PrimitiveLine?.create || eda.pcb_PrimitiveTrack?.create)
+    ),
+    batchDeviceLookup: Boolean(eda.lib_Device?.getByLcscIds || eda.lib_Device?.batchSearchDevices),
+    advancedExports: Boolean(
+      eda.pcb_ManufactureData?.getOpenDatabaseDoublePlusFile ||
+      eda.pcb_ManufactureData?.getIpc2581CFile ||
+      eda.pcb_ManufactureData?.getInteractiveBomFile
+    ),
+    panelEditor: Boolean(eda.pnl_Document || eda.dmt_Panel)
   };
 }
 

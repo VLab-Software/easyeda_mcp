@@ -181,26 +181,24 @@ describe("pcbBoardReports", () => {
     });
 
     it("uses native ratsnest primitives when available in API", async () => {
-      const nativeRatsnest = [
-        {
-          getState_PrimitiveId: () => "ratsnest-1",
-          getState_Net: () => "RESET",
-          getState_StartX: () => 22,
-          getState_StartY: () => 18,
-          getState_EndX: () => 41,
-          getState_EndY: () => 20
-        }
-      ];
-
-      const api = createMockApi({
-        pcb_PrimitiveRatsnest: {
-          getAll: vi.fn(async () => nativeRatsnest)
-        }
+      const ratline = (id: string, net: string) => ({
+        primitiveId: id,
+        net,
+        start: { x: 0, y: 0 },
+        end: { x: 1000, y: 0 },
+        length: 1000
       });
+      const getRatlines = vi.fn(async ({ cursor }: any) =>
+        cursor
+          ? { items: [ratline("ratsnest-2", "VCC_3V3")], hasMore: false }
+          : { items: [ratline("ratsnest-1", "RESET")], hasMore: true, nextCursor: "next" }
+      );
+      const api = createMockApi({ pcb_Document: { getRatlines } });
 
       const report = await generatePcbAirwiresReport(() => api as any);
       expect(report.method).toBe("native_ratsnest");
-      expect(report.totalAirwires).toBe(1);
+      expect(report.totalAirwires).toBe(2);
+      expect(report.totalAirwireLengthMm).toBe(50.8);
       expect(report.airwires[0].net).toBe("RESET");
       expect(report.airwires[0].id).toBe("ratsnest-1");
     });
@@ -248,8 +246,8 @@ describe("pcbBoardReports", () => {
       expect(report.layerDistribution.top).toBe(3);
       expect(report.layerDistribution.bottom).toBe(0);
 
-      // Density calculation against 100x100mm board (10000mm²)
-      expect(report.boardAreaMm2).toBe(10000);
+      // The board is 100x100 mil
+      expect(report.boardAreaMm2).toBeCloseTo(6.45);
       expect(report.densityPercent).toBeGreaterThan(0);
     });
   });
@@ -284,7 +282,7 @@ describe("pcbBoardReports", () => {
       // Summary
       expect(report.totalViasCount).toBe(1);
       expect(report.totalCopperZonesCount).toBe(1);
-      expect(report.totalTrackLengthMm).toBeGreaterThan(10);
+      expect(report.totalTrackLengthMm).toBeCloseTo(12 * 0.0254);
     });
 
     it("filters nets by category and status", async () => {

@@ -12,7 +12,9 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
       description:
         "Prepares a create, move, update, or delete operation on a schematic component with full preview, ID/designator resolution, and exact confirmation phrase. Does not modify the schematic until confirmed via easyeda_confirmed_action.",
       inputSchema: {
-        action: z.enum(["create", "move", "update", "delete"]).describe("Component mutation action to perform"),
+        action: z
+          .enum(["create", "move", "update", "delete", "createShortCircuitFlag", "createCbbSymbol"])
+          .describe("Component mutation action to perform"),
         component: z
           .string()
           .optional()
@@ -22,6 +24,10 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
           .union([z.string(), z.record(z.string(), z.unknown())])
           .optional()
           .describe("Device name, LCSC code, or device query to create (e.g. '10k 0603', 'C1523', 'ESP32')"),
+        cbb: z
+          .union([z.string(), z.record(z.string(), z.unknown())])
+          .optional()
+          .describe("Circuit Building Block (CBB) object or UUID for createCbbSymbol"),
         x: z.number().optional().describe("X coordinate for placement or absolute move"),
         y: z.number().optional().describe("Y coordinate for placement or absolute move"),
         dx: z.number().optional().describe("Relative delta X for move"),
@@ -52,6 +58,7 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
       component,
       target,
       device,
+      cbb,
       x,
       y,
       dx,
@@ -75,6 +82,7 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
             component,
             target,
             device,
+            cbb,
             x,
             y,
             dx,
@@ -129,8 +137,9 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
         x: z.number().optional().describe("X coordinate for net label"),
         y: z.number().optional().describe("Y coordinate for net label"),
         kind: z.enum(["label", "flag"]).optional().describe("Kind of net label (label or power/ground flag)"),
-        flagType: z.string().optional().describe("Flag type for net flag (Power, Ground, NetPort)"),
+        flagType: z.string().optional().describe("Flag type for net flag (Power, Ground, AnalogGround, ProtectGround)"),
         rotation: z.number().optional().describe("Rotation angle for net label or flag"),
+        mirror: z.boolean().optional().describe("Mirror state for net flag"),
         color: z.string().optional().describe("Wire color string"),
         lineWidth: z.number().optional().describe("Wire line width"),
         target: DocumentTargetSchema.optional().describe("Expected active schematic target"),
@@ -153,6 +162,7 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
       kind,
       flagType,
       rotation,
+      mirror,
       color,
       lineWidth,
       target,
@@ -171,6 +181,7 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
             kind,
             flagType,
             rotation,
+            mirror,
             color,
             lineWidth,
             target
@@ -444,6 +455,95 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
         const domain = String(result.domain ?? "");
         const action = String(result.action ?? "");
         const summary = `Mutation ${mutationId} (${domain}:${action}) status: ${status}.`;
+        return ok(summary, result);
+      } catch (error) {
+        return fail(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "easyeda_prepare_schematic_batch",
+    {
+      title: "Prepare Schematic Batch Builder Mutation",
+      description:
+        "Stage up to 100 ordered schematic operations (createComponent, createNetFlag, createPort, createWire, addNetLabel, createText, createRectangle) in a single preview and single confirmation. Supports automatic pin coordinate resolution: createWire can specify fromPin/toPin (e.g. 'R1.2' -> 'LED1.1') with orthogonal routing, and createNetFlag/createPort/addNetLabel can specify attachToPin (e.g. 'C1.2'), including components created earlier in the same batch. Does not modify the schematic until confirmed via easyeda_confirmed_action.",
+      inputSchema: {
+        operations: z
+          .array(
+            z.object({
+              type: z.enum([
+                "createComponent",
+                "createNetFlag",
+                "createPort",
+                "createWire",
+                "addNetLabel",
+                "createText",
+                "createRectangle"
+              ]),
+              device: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+              lcscId: z.string().optional().describe("Optional LCSC part number (e.g. 'C1523') for createComponent"),
+              designator: z.string().optional(),
+              value: z.string().optional(),
+              subPartName: z.string().optional(),
+              addIntoBom: z.boolean().optional(),
+              addIntoPcb: z.boolean().optional(),
+              x: z.number().optional(),
+              y: z.number().optional(),
+              offsetX: z.number().optional(),
+              offsetY: z.number().optional(),
+              rotation: z.number().optional(),
+              mirror: z.boolean().optional(),
+              net: z.string().optional(),
+              flagType: z.string().optional().describe("Power, Ground, AnalogGround, or ProtectGround"),
+              name: z.string().optional(),
+              portType: z.string().optional(),
+              direction: z.string().optional(),
+              attachToPin: z.string().optional().describe("Pin reference like 'U1.GND' or 'C1.2'"),
+              fromPin: z.string().optional().describe("Source pin reference like 'R1.2' for createWire"),
+              toPin: z.string().optional().describe("Destination pin reference like 'LED1.1' for createWire"),
+              routing: z.enum(["direct", "orthogonal_h", "orthogonal_v"]).optional(),
+              coordinates: z.array(z.number()).optional(),
+              content: z.string().optional(),
+              width: z.number().positive().optional(),
+              height: z.number().positive().optional(),
+              color: z.string().optional(),
+              fillColor: z.string().optional(),
+              textColor: z.string().optional(),
+              fontName: z.string().optional(),
+              fontSize: z.number().positive().optional(),
+              lineWidth: z.number().positive().optional()
+            })
+          )
+          .min(1)
+          .max(100),
+        stopOnError: z.boolean().default(true).describe("Abort remaining batch operations on first failure"),
+        target: DocumentTargetSchema.optional(),
+        timeoutMs: DefaultTimeoutSchema.default(60_000)
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false
+      }
+    },
+    async ({ operations, stopOnError, target, timeoutMs }) => {
+      try {
+        const result = (await bridge.call(
+          "prepareSchematicBatch",
+          { operations, stopOnError, target },
+          timeoutMs
+        )) as Record<string, unknown>;
+        const mutationId = String(result.mutationId ?? "");
+        const confirmation = String(result.confirmation ?? "");
+        const preview = (result.preview as { impact?: string; scope?: string }) ?? {};
+        const summary = [
+          `Prepared schematic batch (${operations.length} operations):`,
+          `Impact: ${preview.impact ?? "none"}`,
+          `Confirmation phrase required: "${confirmation}"`,
+          `Run easyeda_confirmed_action with action="mutation", params={ mutationId: "${mutationId}" }, and the exact confirmation string.`
+        ].join("\n");
         return ok(summary, result);
       } catch (error) {
         return fail(error);

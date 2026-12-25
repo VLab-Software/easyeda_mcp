@@ -63,6 +63,45 @@ function assertRegularComponentSubtype(comp: ResolvedComponent, action: "move" |
   );
 }
 
+export type ResolvedComponentPin = {
+  primitiveId?: string;
+  pinNumber: string;
+  pinName: string;
+  x: number;
+  y: number;
+  net?: string;
+};
+
+export async function readComponentPins(api: () => EasyEdaApi, primitiveId: string): Promise<ResolvedComponentPin[]> {
+  const eda = api();
+  if (!eda.sch_PrimitiveComponent?.getAllPinsByPrimitiveId || !primitiveId) return [];
+  const rawPins = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)));
+  const pins: ResolvedComponentPin[] = [];
+  for (const raw of rawPins) {
+    if (!isRecord(raw)) continue;
+    const x = numeric(readComponentState(raw, ["getState_X"], ["x"]));
+    const y = numeric(readComponentState(raw, ["getState_Y"], ["y"]));
+    if (x === undefined || y === undefined) continue;
+    const pinNumber = String(
+      readComponentState(raw, ["getState_PinNumber", "getState_Number"], ["pinNumber", "number", "pin"]) ?? ""
+    ).trim();
+    const pinName = String(
+      readComponentState(raw, ["getState_PinName", "getState_Name"], ["pinName", "name"]) ?? ""
+    ).trim();
+    const pinId = readComponentState(raw, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"]);
+    const net = readComponentState(raw, ["getState_Net"], ["net"]);
+    pins.push({
+      ...(pinId ? { primitiveId: String(pinId) } : {}),
+      pinNumber: pinNumber || pinName,
+      pinName: pinName || pinNumber,
+      x,
+      y,
+      ...(net ? { net: String(net) } : {})
+    });
+  }
+  return pins;
+}
+
 export async function findComponentInSchematic(api: () => EasyEdaApi, identifier: string): Promise<ResolvedComponent> {
   const eda = api();
   ensureApi("sch_PrimitiveComponent", "getAll", eda);
@@ -417,9 +456,90 @@ export async function prepareSchematicComponentMutation(
     };
   }
 
+  if (action === "createshortcircuitflag" || action === "create_short_circuit_flag") {
+    if (!isNumber(params.x) || !isNumber(params.y)) {
+      throw apiError("invalid_params", "Numeric coordinates 'x' and 'y' are required for createShortCircuitFlag.");
+    }
+    const x = Number(params.x);
+    const y = Number(params.y);
+    const rotation = isNumber(params.rotation) ? Number(params.rotation) : 0;
+    const mirror = Boolean(params.mirror);
+
+    const operation = {
+      action: "createShortCircuitFlag",
+      x,
+      y,
+      rotation,
+      mirror
+    };
+    const record = extensionMutations.prepare({
+      domain: "schematic",
+      action: "createShortCircuitFlag",
+      target: currentTarget,
+      operation,
+      before: { target: currentTarget, timestamp: new Date().toISOString() },
+      requestedAfter: { x, y, rotation, mirror },
+      changedKeys: ["x", "y", "rotation", "mirror"],
+      scope: `document:${currentTarget.documentId ?? "active"}`,
+      impact: `Places a short-circuit flag at (${x}, ${y}).`,
+      ttlMs: 5 * 60_000
+    });
+    return {
+      mutationId: record.mutationId,
+      confirmation: record.confirmation,
+      action: record.action,
+      target: record.target,
+      preview: record.preview,
+      expiresAt: record.expiresAt
+    };
+  }
+
+  if (action === "createcbbsymbol" || action === "create_cbb_symbol") {
+    const cbb = params.cbb ?? params.device;
+    if (!cbb) {
+      throw apiError("invalid_params", "Field 'cbb' (or 'device') is required for createCbbSymbol.");
+    }
+    if (!isNumber(params.x) || !isNumber(params.y)) {
+      throw apiError("invalid_params", "Numeric coordinates 'x' and 'y' are required for createCbbSymbol.");
+    }
+    const x = Number(params.x);
+    const y = Number(params.y);
+    const rotation = isNumber(params.rotation) ? Number(params.rotation) : 0;
+    const mirror = Boolean(params.mirror);
+
+    const operation = {
+      action: "createCbbSymbol",
+      cbb,
+      x,
+      y,
+      rotation,
+      mirror
+    };
+    const record = extensionMutations.prepare({
+      domain: "schematic",
+      action: "createCbbSymbol",
+      target: currentTarget,
+      operation,
+      before: { target: currentTarget, timestamp: new Date().toISOString() },
+      requestedAfter: { cbb: typeof cbb === "string" ? cbb : "cbb_object", x, y, rotation, mirror },
+      changedKeys: ["cbb", "x", "y"],
+      scope: `document:${currentTarget.documentId ?? "active"}`,
+      impact: `Places a Circuit Building Block (CBB) reuse symbol at (${x}, ${y}).`,
+      ttlMs: 5 * 60_000
+    });
+    return {
+      mutationId: record.mutationId,
+      confirmation: record.confirmation,
+      action: record.action,
+      target: record.target,
+      preview: record.preview,
+      expiresAt: record.expiresAt
+    };
+  }
+
   throw apiError(
     "unsupported_action",
-    `Unsupported schematic component mutation action "${action}". Use 'create', 'move', 'update', or 'delete'.`
+    `Unsupported schematic component mutation action "${action}". Use 'create', 'move', 'update', 'delete', 'createShortCircuitFlag', or 'createCbbSymbol'.`
   );
 }
 
@@ -510,6 +630,8 @@ export async function executeSchematicComponentMutation(
       );
     }
 
+    const pins = await readComponentPins(api, readbackComp.primitiveId);
+
     return {
       executed: true,
       readback: {
@@ -517,6 +639,7 @@ export async function executeSchematicComponentMutation(
         designator: readbackComp.designator,
         x: readbackComp.x,
         y: readbackComp.y,
+        ...(pins.length > 0 ? { pins } : {}),
         verified: true
       }
     };
@@ -536,6 +659,8 @@ export async function executeSchematicComponentMutation(
       );
     }
 
+    const pins = await readComponentPins(api, readback.primitiveId);
+
     return {
       executed: true,
       readback: {
@@ -543,6 +668,7 @@ export async function executeSchematicComponentMutation(
         designator: readback.designator,
         x: readback.x,
         y: readback.y,
+        ...(pins.length > 0 ? { pins } : {}),
         verified: true
       }
     };
@@ -596,6 +722,40 @@ export async function executeSchematicComponentMutation(
         designator: op.designator,
         deleted: true,
         verified: true
+      }
+    };
+  }
+
+  if (op.action === "createShortCircuitFlag") {
+    ensureApi("sch_PrimitiveComponent", "createShortCircuitFlag", eda);
+    const created = await eda.sch_PrimitiveComponent.createShortCircuitFlag(op.x, op.y, op.rotation, op.mirror);
+    const primitiveId = created?.getState_PrimitiveId?.() ?? created?.primitiveId ?? created?.id ?? created?.uuid;
+    return {
+      executed: created !== false && created !== undefined,
+      readback: {
+        action: "createShortCircuitFlag",
+        primitiveId,
+        x: op.x,
+        y: op.y,
+        rotation: op.rotation,
+        mirror: op.mirror
+      }
+    };
+  }
+
+  if (op.action === "createCbbSymbol") {
+    ensureApi("sch_PrimitiveComponent", "createCbbSymbol", eda);
+    const created = await eda.sch_PrimitiveComponent.createCbbSymbol(op.cbb, op.x, op.y, op.rotation, op.mirror);
+    const primitiveId = created?.getState_PrimitiveId?.() ?? created?.primitiveId ?? created?.id ?? created?.uuid;
+    return {
+      executed: created !== false && created !== undefined,
+      readback: {
+        action: "createCbbSymbol",
+        primitiveId,
+        x: op.x,
+        y: op.y,
+        rotation: op.rotation,
+        mirror: op.mirror
       }
     };
   }
