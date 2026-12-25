@@ -403,10 +403,10 @@ export async function exportImage(
       rawResult = await eda.sch_Document.exportPng(exportOptions);
     } else if (format !== "svg" && eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
       rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
+    } else if (format === "svg" && eda.sch_ManufactureData?.getSvgFile) {
+      rawResult = await eda.sch_ManufactureData.getSvgFile(baseName);
     } else if (eda.sch_ManufactureData?.getExportDocumentFile) {
-      rawResult = await eda.sch_ManufactureData.getExportDocumentFile(baseName, format);
-    } else if (eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
-      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
+      rawResult = await eda.sch_ManufactureData.getExportDocumentFile(baseName, format.toUpperCase());
     }
   } else {
     // PCB scope
@@ -418,22 +418,20 @@ export async function exportImage(
       rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     } else if (eda.pcb_ManufactureData?.getExportDocumentFile) {
       rawResult = await eda.pcb_ManufactureData.getExportDocumentFile(baseName, format);
-    } else if (eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
-      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     }
   }
 
   if (!rawResult) {
     throw apiError(
       "capability_unavailable",
-      `Image export (${format}) is unavailable in the connected EasyEDA Pro SDK version. Refusing to write a synthetic stub image.`
+      `Image export (${format}) is unavailable for a ${targetScope} in the connected EasyEDA Pro version.${format === "svg" ? " Use png." : ""}`
     );
   }
 
   const normalizedFile = normalizeOutputToFile(rawResult, fileName, mimeType);
   // A schematic with several sheets comes back as a ZIP of images.
-  const isZip = params.width !== undefined && /\.zip$/i.test(String(normalizedFile?.name ?? ""));
-  const savedName = isZip ? fileName.replace(/\.png$/i, ".zip") : fileName;
+  const isZip = /\.zip$/i.test(String(normalizedFile?.name ?? ""));
+  const savedName = isZip ? fileName.replace(/\.(png|svg)$/i, ".zip") : fileName;
   const validation = validateExportContent(isZip ? "zip" : format, rawResult, savedName, params.destinationPath);
   const saveResult = await saveFileFn(normalizedFile, savedName);
 

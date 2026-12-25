@@ -124,10 +124,9 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .optional()
         .describe("PCB only: one PDF, or a ZIP with separate PDFs."),
       pcbPages: z
-        .array(z.string().min(1))
-        .min(1)
+        .array(z.enum(["top_designators", "bottom_designators", "bom", "top_assembly", "bottom_assembly", "drill"]))
         .optional()
-        .describe("PCB only: names of the pages to export, as the editor's PDF export window shows them."),
+        .describe("PCB only: extra pages to keep, besides the layers. Default: all; [] keeps none."),
       outlineOnly: z.boolean().optional().describe("PCB only: draw outlines only."),
       destinationPath: z
         .string()

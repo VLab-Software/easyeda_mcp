@@ -347,4 +347,12 @@ describe("exportEnhancements", () => {
     expect(res).toMatchObject({ fileName: "s.zip", format: "zip", width: 3000 });
     await expect(exportImage(api as any, saveFile, { scope: "pcb", width: 3000 })).rejects.toThrow(/only for a PNG/);
   });
+
+  it("does not save the canvas PNG as an SVG", async () => {
+    const api = () => ({
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ documentType: 3 }) },
+      dmt_EditorControl: { getCurrentRenderedAreaImage: vi.fn(async () => new Uint8Array([1])) }
+    });
+    await expect(exportImage(api as any, vi.fn(), { format: "svg" })).rejects.toThrow(/unavailable for a pcb/);
+  });
 });

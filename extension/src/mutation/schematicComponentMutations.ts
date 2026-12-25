@@ -6,6 +6,7 @@ import {
   isRecord,
   numeric,
   optionalCall,
+  stringOrUndefined,
   toArray
 } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
@@ -154,6 +155,150 @@ export async function findComponentInSchematic(api: () => EasyEdaApi, identifier
   throw apiError("component_not_found", `Schematic component "${identifier}" was not found in the active schematic.`);
 }
 
+type SourceComponent = {
+  footprint?: string;
+  pins: Array<{ pinId: string; pinNumber: string; pinName: string; x: number; y: number }>;
+};
+
+/** Reads a component of the open sheet from the source data, which is addressed by project, schematic and sheet. */
+async function readSourceComponent(
+  eda: EasyEdaApi,
+  comp: { primitiveId: string; designator?: string },
+  known?: Record<string, string>
+): Promise<{ identity: Record<string, string>; detail: SourceComponent }> {
+  ensureApi("sch_SourcePrimitiveComponent", "get", eda);
+  let identity = known;
+  if (!identity) {
+    const schematic = (await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicInfo?.())) as any;
+    const page = (await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicPageInfo?.())) as any;
+    if (!schematic?.parentProjectUuid || !schematic?.name || !page?.name) {
+      throw apiError(
+        "document_unresolved",
+        "EasyEDA Pro did not report the project, schematic and sheet that are open."
+      );
+    }
+    identity = { projectId: schematic.parentProjectUuid, schematicName: schematic.name, pageName: page.name };
+  }
+  const result = await eda.sch_SourcePrimitiveComponent.get({ ...identity, primitiveId: comp.primitiveId });
+  if (!result?.ok) {
+    throw apiError(
+      "component_not_found",
+      `${comp.designator || comp.primitiveId} could not be read on the open sheet: ${result?.error?.message ?? "no details"}`
+    );
+  }
+  return {
+    identity,
+    detail: {
+      footprint: stringOrUndefined(result.value?.properties?.Footprint),
+      pins: toArray(result.value?.pins) as SourceComponent["pins"]
+    }
+  };
+}
+
+async function resolveReplacementDevice(
+  eda: EasyEdaApi,
+  device: unknown
+): Promise<{ name: string; libraryUuid: string }> {
+  let found: any = device;
+  if (typeof device === "string") {
+    if (!/^C\d+$/i.test(device.trim())) {
+      throw apiError(
+        "invalid_params",
+        "For replaceDevice, 'device' is an LCSC part number (e.g. 'C25744') or an object with libraryUuid and uuid or name."
+      );
+    }
+    ensureApi("lib_Device", "getByLcscIds", eda);
+    found = toArray(await eda.lib_Device.getByLcscIds([device.trim().toUpperCase()]))[0];
+  } else if (isRecord(device) && device.uuid && device.libraryUuid && !device.name) {
+    ensureApi("lib_Device", "get", eda);
+    found = await eda.lib_Device.get(device.uuid, device.libraryUuid);
+  }
+  if (!found?.name || !found?.libraryUuid) {
+    throw apiError("device_not_found", "The replacement device was not found in the library.");
+  }
+  return { name: String(found.name), libraryUuid: String(found.libraryUuid) };
+}
+
+async function prepareReplaceDevice(
+  api: () => EasyEdaApi,
+  params: Record<string, any>,
+  target: ReturnType<typeof extractDocumentIdentity>
+): Promise<Record<string, unknown>> {
+  const eda = api();
+  if (!params.component || !params.device) {
+    throw apiError("invalid_params", "Fields 'component' and 'device' are required for replaceDevice.");
+  }
+  ensureApi("sch_SourcePrimitiveComponent", "replace", eda);
+  const comp = await findComponentInSchematic(api, String(params.component));
+  const { identity, detail } = await readSourceComponent(eda, comp);
+  const device = await resolveReplacementDevice(eda, params.device);
+  const label = comp.designator || comp.primitiveId;
+
+  const record = extensionMutations.prepare({
+    domain: "schematic",
+    action: "replaceDevice",
+    target,
+    operation: {
+      action: "replaceDevice",
+      identity,
+      primitiveId: comp.primitiveId,
+      designator: comp.designator,
+      device,
+      before: detail
+    },
+    before: { designator: comp.designator, value: comp.value, footprint: comp.footprint, pins: detail.pins },
+    requestedAfter: { device },
+    changedKeys: ["device"],
+    scope: `component:${label}`,
+    impact: `Replaces the device of ${label} with "${device.name}", including its symbol and footprint. Sync to the PCB afterwards.`,
+    ttlMs: 5 * 60_000
+  });
+  return {
+    mutationId: record.mutationId,
+    confirmation: record.confirmation,
+    action: record.action,
+    target: record.target,
+    preview: record.preview,
+    expiresAt: record.expiresAt
+  };
+}
+
+async function executeReplaceDevice(
+  eda: EasyEdaApi,
+  op: Record<string, any>
+): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
+  const result = await eda.sch_SourcePrimitiveComponent.replace({
+    ...op.identity,
+    primitiveId: op.primitiveId,
+    ...op.device
+  });
+  if (!result?.ok) {
+    throw apiError(
+      "mutation_rejected",
+      `EasyEDA Pro did not replace ${op.designator}: ${result?.error?.message ?? "no details"}`
+    );
+  }
+  const primitiveId = String(result.value?.primitiveId ?? op.primitiveId);
+  const { detail } = await readSourceComponent(eda, { primitiveId, designator: op.designator }, op.identity);
+  const changedPins = (op.before as SourceComponent).pins
+    .filter((pin) => !detail.pins.some((now) => now.pinNumber === pin.pinNumber && now.x === pin.x && now.y === pin.y))
+    .map((pin) => pin.pinNumber);
+  return {
+    executed: true,
+    readback: {
+      primitiveId,
+      designator: result.value?.designator,
+      device: op.device,
+      footprintBefore: op.before.footprint,
+      footprintAfter: detail.footprint,
+      changedPins,
+      ...(changedPins.length
+        ? { warning: "These pins moved or no longer exist, so their wires may be disconnected. Check them." }
+        : {})
+    }
+  };
+}
+
 async function prepareNoConnect(
   api: () => EasyEdaApi,
   params: Record<string, any>,
@@ -165,28 +310,10 @@ async function prepareNoConnect(
     throw apiError("invalid_params", "Fields 'component' and 'pins' (pin numbers) are required for setNoConnect.");
   }
   ensureApi("sch_SourcePin", "setNoConnect", eda);
-  ensureApi("sch_SourcePrimitiveComponent", "get", eda);
 
   const comp = await findComponentInSchematic(api, String(params.component));
-  const schematic = await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicInfo?.());
-  const page = await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicPageInfo?.());
-  const identity = {
-    projectId: (schematic as any)?.parentProjectUuid,
-    schematicName: (schematic as any)?.name,
-    pageName: (page as any)?.name
-  };
-  if (!identity.projectId || !identity.schematicName || !identity.pageName) {
-    throw apiError("document_unresolved", "EasyEDA Pro did not report the project, schematic and sheet that are open.");
-  }
-
-  const detail = await eda.sch_SourcePrimitiveComponent.get({ ...identity, primitiveId: comp.primitiveId });
-  if (!detail?.ok) {
-    throw apiError(
-      "component_not_found",
-      `EasyEDA Pro could not read the pins of ${comp.designator}: ${detail?.error?.message ?? "no details"}`
-    );
-  }
-  const sourcePins = toArray(detail.value?.pins) as Array<{ pinId: string; pinNumber: string; pinName: string }>;
+  const { identity, detail } = await readSourceComponent(eda, comp);
+  const sourcePins = detail.pins;
   const canvasPins = await readComponentPins(api, comp.primitiveId);
   const pins = [...new Set(pinNumbers)].map((number) => {
     const matches = sourcePins.filter((pin) => String(pin.pinNumber) === number);
@@ -631,6 +758,10 @@ export async function prepareSchematicComponentMutation(
     return prepareNoConnect(api, params, currentTarget);
   }
 
+  if (action === "replacedevice") {
+    return prepareReplaceDevice(api, params, currentTarget);
+  }
+
   if (action === "createcbbsymbol" || action === "create_cbb_symbol") {
     const cbb = params.cbb ?? params.device;
     if (!cbb) {
@@ -882,6 +1013,10 @@ export async function executeSchematicComponentMutation(
 
   if (op.action === "setNoConnect") {
     return executeNoConnect(eda, op);
+  }
+
+  if (op.action === "replaceDevice") {
+    return executeReplaceDevice(eda, op);
   }
 
   if (op.action === "createCbbSymbol") {

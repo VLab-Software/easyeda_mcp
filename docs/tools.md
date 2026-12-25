@@ -133,8 +133,9 @@ Captures the visible canvas rendering viewport image in EasyEDA Pro (via `eda.dm
 Prepares a typed schematic component mutation (`create`, `move`, `update`, `delete`) with full preview, ID/designator resolution, and exact confirmation phrase. Does not modify the schematic until confirmed via `easyeda_confirmed_action`.
 
 **Parameters:**
-- **`action`** (`"create" | "move" | "update" | "delete" | "createShortCircuitFlag" | "createCbbSymbol" | "setNoConnect"`, **required**): Mutation action to perform.
-- **`component`** (`string`, _optional_): Primitive ID or designator (e.g. `'R1'`, `'U2'`) for `move`, `update`, `delete`, or `setNoConnect`.
+- **`action`** (`"create" | "move" | "update" | "delete" | "createShortCircuitFlag" | "createCbbSymbol" | "setNoConnect" | "replaceDevice"`, **required**): Mutation action to perform.
+- **`component`** (`string`, _optional_): Primitive ID or designator (e.g. `'R1'`, `'U2'`) for `move`, `update`, `delete`, `setNoConnect`, or `replaceDevice`.
+- `replaceDevice` puts another library device, with its symbol and footprint, in place of a component. `device` is an LCSC number or an object with `libraryUuid` and `uuid` or `name`. The designator and unique ID stay. After `easyeda_prepare_schematic_pcb_sync`, the part keeps its place on the PCB. The result lists pins that moved. To change only a footprint, edit a copy of the device in your library and use that copy.
 - **`pins`** (`string[]`, _optional_): Pin numbers for `setNoConnect`. A pin that is on a net is refused.
 - **`noConnect`** (`boolean`, _optional_, default: `true`): For `setNoConnect`; `false` clears the mark.
 - **`device`** (`string | object`, _optional_): LCSC part code, device name, or device query for `create` (e.g. `'10k 0603'`, `'C1523'`, `'ESP32'`).
@@ -1203,7 +1204,7 @@ Exports a PDF of the active schematic or PCB document. EasyEDA Pro does not let 
 
 **Parameters:**
 - **`pcbOutput`** (`"single_file" | "zip_all_pages" | "zip_one_per_layer"`, _optional_): PCB only. One PDF, or a ZIP with separate PDFs.
-- **`pcbPages`** (`string[]`, _optional_): PCB only. Names of the pages to export, as the PDF export window of the editor shows them.
+- **`pcbPages`** (`string[]`, _optional_): PCB only. Extra pages to keep besides the layers: `top_designators`, `bottom_designators`, `bom`, `top_assembly`, `bottom_assembly`, `drill`. Default: all. An empty list keeps none.
 - **`outlineOnly`** (`boolean`, _optional_): PCB only. Draws outlines only.
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.

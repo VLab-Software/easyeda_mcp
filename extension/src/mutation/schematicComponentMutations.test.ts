@@ -417,4 +417,44 @@ describe("Schematic Component Mutations", () => {
       await expect(prepare(["99"])).rejects.toThrow(/0 pins with number "99"/);
     });
   });
+
+  it("replaceDevice keeps the component and reports the pins that moved", async () => {
+    let pins = [
+      { pinId: "a", pinNumber: "1", pinName: "1", x: 0, y: 0 },
+      { pinId: "b", pinNumber: "2", pinName: "2", x: 40, y: 0 }
+    ];
+    const replace = vi.fn(async (o: any) => {
+      pins = [pins[0], { ...pins[1], x: 60 }];
+      return { ok: true, value: { primitiveId: o.primitiveId, designator: "R1" } };
+    });
+    const api = () => ({
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: "page-1", documentType: 1 }) },
+      dmt_Schematic: {
+        getCurrentSchematicInfo: async () => ({ name: "Main", parentProjectUuid: "proj-1" }),
+        getCurrentSchematicPageInfo: async () => ({ name: "P1" })
+      },
+      lib_Device: { getByLcscIds: async () => [{ name: "NEW", libraryUuid: "lib-1" }] },
+      sch_PrimitiveComponent: { getAll: async () => [{ primitiveId: "r1", designator: "R1", x: 0, y: 0 }] },
+      sch_SourcePrimitiveComponent: {
+        get: async () => ({ ok: true, value: { properties: { Footprint: "fp" }, pins } }),
+        replace
+      }
+    });
+    const prepared = await prepareSchematicComponentMutation(api, {
+      action: "replaceDevice",
+      component: "R1",
+      device: "C25744"
+    });
+    const record = extensionMutations.get(String(prepared.mutationId));
+    const result = await executeSchematicComponentMutation(record as any, api);
+    expect(replace).toHaveBeenCalledWith({
+      projectId: "proj-1",
+      schematicName: "Main",
+      pageName: "P1",
+      primitiveId: "r1",
+      name: "NEW",
+      libraryUuid: "lib-1"
+    });
+    expect(result.readback).toMatchObject({ designator: "R1", changedPins: ["2"] });
+  });
 });

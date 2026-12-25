@@ -129,6 +129,16 @@ const PDF_OUTPUTS: Record<string, string> = {
   zip_one_per_layer: "merged"
 };
 
+/** Page names EasyEDA Pro matches on, whatever the language of the editor. */
+const PDF_PAGES: Record<string, string> = {
+  top_designators: "顶面自动位号图",
+  bottom_designators: "底面自动位号图",
+  bom: "BOM",
+  top_assembly: "装配图顶层",
+  bottom_assembly: "装配图底层",
+  drill: "钻孔图"
+};
+
 export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcHandler> {
   async function exportBom(params: Record<string, any>): Promise<Record<string, unknown>> {
     const fileName = params.fileName ?? `easyeda-bom-${timestamp()}`;
@@ -183,7 +193,11 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
     }
     ensureApi("pcb_ManufactureData", "getPdfFile", eda);
     const output = PDF_OUTPUTS[String(params.pcbOutput ?? "")];
-    const pages = toArray(params.pcbPages).map((name) => ({ checked: true, name: String(name) }));
+    // EasyEDA Pro exports every page that is not listed as unchecked.
+    const wanted = toArray(params.pcbPages).map(String);
+    const pages = params.pcbPages
+      ? Object.entries(PDF_PAGES).map(([key, name]) => ({ checked: wanted.includes(key), name }))
+      : [];
     const custom = Boolean(output || pages.length || params.outlineOnly);
     const file = custom
       ? await eda.pcb_ManufactureData.getPdfFile(
