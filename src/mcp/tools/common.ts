@@ -76,7 +76,7 @@ export function doctorNextSteps(status: EditorStatus): string[] {
       "Open EasyEDA Pro.",
       "Install or reload the EasyEDA MCP extension.",
       "Enable external interaction/WebSocket permission in EasyEDA Pro.",
-      "Keep the MCP server running and wait for the extension to auto-connect."
+      "In EasyEDA Pro, click Advanced -> MCP Bridge -> Connect. The extension does not connect by itself when the editor starts."
     ];
   }
 

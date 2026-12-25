@@ -1,9 +1,30 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { EditorClient } from "../../editor/EditorClient.js";
-import { PROTOCOL_VERSION } from "../../protocol/messages.js";
+import { type EditorStatus, PROTOCOL_VERSION } from "../../protocol/messages.js";
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "../../version.js";
 import { ok } from "../toolResult.js";
 import { DefaultTimeoutSchema, doctorNextSteps, registerReadTool } from "./common.js";
+
+const STATUS_REFRESH_TIMEOUT_MS = 3_000;
+
+/** The extension reports its status every 15 seconds, so ask which document is open now. */
+async function readStatus(bridge: EditorClient): Promise<EditorStatus> {
+  const status = bridge.getStatus();
+  if (!status.connected || status.compatibility?.compatible === false) {
+    return status;
+  }
+  try {
+    const context = (await bridge.call("getContext", {}, STATUS_REFRESH_TIMEOUT_MS)) as
+      { status?: EditorStatus } | undefined;
+    if (!context?.status) {
+      return status;
+    }
+    const { activeDocumentType, projectName, documentName, documentInfo, updatedAt } = context.status;
+    return { ...bridge.getStatus(), activeDocumentType, projectName, documentName, documentInfo, updatedAt };
+  } catch {
+    return bridge.getStatus();
+  }
+}
 
 export function registerStatusTools(server: McpServer, bridge: EditorClient): void {
   server.registerTool(
@@ -21,7 +42,7 @@ export function registerStatusTools(server: McpServer, bridge: EditorClient): vo
       }
     },
     async () => {
-      const status = bridge.getStatus();
+      const status = await readStatus(bridge);
       const summary = status.connected
         ? status.compatibility?.compatible === false
           ? "EasyEDA Pro extension is connected, but its bridge protocol is incompatible."
@@ -49,7 +70,7 @@ export function registerStatusTools(server: McpServer, bridge: EditorClient): vo
       }
     },
     async () => {
-      const status = bridge.getStatus();
+      const status = await readStatus(bridge);
       const hasDocumentContext = Boolean(status.documentName || status.projectName || status.documentInfo);
       const nextSteps = doctorNextSteps(status);
       const summary = status.connected
