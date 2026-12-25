@@ -20,7 +20,8 @@ export type ComponentSyncStatus =
 
 export type NetSyncStatus = "matched" | "schematic_only" | "pcb_only";
 
-export type SyncOverallStatus = "in_sync" | "drift_detected" | "diverged" | "no_pcb" | "no_schematic";
+export type SyncOverallStatus =
+  "in_sync" | "components_in_sync" | "drift_detected" | "diverged" | "no_pcb" | "no_schematic";
 
 export interface ComponentSyncItem {
   designator: string;
@@ -762,7 +763,8 @@ export async function compareSchematicPcb(
       totalEntities > 0 ? Math.max(0, Math.min(100, Math.round((matchedEntities / totalEntities) * 100))) : 100;
 
     if (totalDiscrepancies === 0) {
-      syncStatus = "in_sync";
+      // Without the schematic nets only the components were compared.
+      syncStatus = schematicNetsUnavailableOnPcbTab ? "components_in_sync" : "in_sync";
     } else if (totalDiscrepancies <= 2 && mismatchedCompCount === 0) {
       syncStatus = "drift_detected";
     } else {
@@ -798,6 +800,11 @@ export async function compareSchematicPcb(
     if (untrackedCompCount > 0) {
       recommendations.push(
         `Review ${untrackedCompCount} PCB components that have no corresponding symbol in the schematic.`
+      );
+    }
+    if (syncStatus === "components_in_sync") {
+      recommendations.push(
+        "Components match, but the nets were not compared. Open a schematic tab and rerun 'easyeda_compare_schematic_pcb'."
       );
     }
     if (syncStatus === "in_sync") {
@@ -1036,7 +1043,12 @@ export async function executeSchematicPcbSyncMutation(
         remainingDiscrepancies: afterComparison.summary.totalDiscrepancies,
         ...(afterComparison.syncStatus === "in_sync"
           ? {}
-          : { note: "Differences remain after the import. Run easyeda_compare_schematic_pcb for the details." }),
+          : {
+              note:
+                afterComparison.syncStatus === "components_in_sync"
+                  ? "Components match. Nets were not compared, because that needs an open schematic tab."
+                  : "Differences remain after the import. Run easyeda_compare_schematic_pcb for the details."
+            }),
         verified:
           afterComparison.summary.schematicComponentCount > 0 && afterComparison.summary.unplacedComponentCount === 0
       }

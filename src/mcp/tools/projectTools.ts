@@ -186,7 +186,10 @@ export function registerProjectTools(server: McpServer, bridge: EditorClient): v
         originalBoardName: z.string().min(1).optional(),
         name: z.string().min(1).optional(),
         description: z.string().optional(),
-        pageOrder: z.array(z.record(z.string(), z.unknown())).optional(),
+        pageOrder: z
+          .array(z.union([z.string().min(1), z.record(z.string(), z.unknown())]))
+          .optional()
+          .describe("All page UUIDs of the schematic in the new order, for reorderSchematicPages"),
         timeoutMs: DefaultTimeoutSchema.default(45_000)
       },
       annotations: {

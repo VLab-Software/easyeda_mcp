@@ -531,6 +531,40 @@ export async function fetchPcbLengthGroups(
   };
 }
 
+const CONSTRAINT_FIELDS: Record<string, string[]> = {
+  netClass: ["nets", "traceWidth", "routingWidth", "clearance", "viaDiameter", "viaHoleDiameter"],
+  differentialPair: ["positiveNet", "negativeNet", "targetImpedance", "traceWidth", "differentialGap", "toleranceMm"],
+  lengthGroup: ["nets", "toleranceMm", "targetLengthMm"]
+};
+
+/** Changes can come as top-level fields, as in create, or inside properties. */
+function requestedConstraintChanges(entity: string, params: Record<string, any>): Record<string, any> {
+  const changes: Record<string, any> = {};
+  for (const key of CONSTRAINT_FIELDS[entity] ?? []) {
+    if (params[key] !== undefined) changes[key] = params[key];
+  }
+  return { ...changes, ...(isRecord(params.properties) ? (params.properties as Record<string, any>) : {}) };
+}
+
+/** eda.pcb_Drc stores only the name and the nets, so any width, gap or tolerance is lost without a dedicated API. */
+function unsupportedConstraintFields(eda: EasyEdaApi, entity: string, requested: Record<string, any>): string[] {
+  const native =
+    entity === "netClass"
+      ? eda.pcb_NetClass
+      : entity === "differentialPair"
+        ? eda.pcb_DifferentialPair
+        : ((eda as any).pcb_LengthGroup ?? (eda as any).pcb_EqualLengthGroup);
+  if (native) return [];
+  if (entity === "netClass" && !(eda.pcb_Drc as any)?.createNetClass) return [];
+  return Object.keys(requested).filter(
+    (key) => requested[key] !== undefined && !["nets", "positiveNet", "negativeNet"].includes(key)
+  );
+}
+
+function unsupportedConstraintWarning(fields: string[]): string {
+  return `EasyEDA Pro cannot store ${fields.join(", ")} here through its API. Only the name and the nets are saved. Set the values in the design rules (easyeda_prepare_drc_edit).`;
+}
+
 /**
  * Prepares a PCB net constraint mutation with preview and confirmation phrase.
  */
@@ -538,6 +572,18 @@ export async function preparePcbNetConstraintMutation(
   api: () => EasyEdaApi,
   params: Record<string, any>
 ): Promise<Record<string, unknown>> {
+  const prepared = await prepareConstraint(api, params);
+  const entity = String(params.entity ?? "").trim();
+  const notApplied =
+    params.action === "delete"
+      ? []
+      : unsupportedConstraintFields(api(), entity, requestedConstraintChanges(entity, params));
+  return notApplied.length > 0
+    ? { ...prepared, notApplied, warning: unsupportedConstraintWarning(notApplied) }
+    : prepared;
+}
+
+async function prepareConstraint(api: () => EasyEdaApi, params: Record<string, any>): Promise<Record<string, unknown>> {
   const eda = api();
   const documentInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
   const currentTarget = extractDocumentIdentity(documentInfo, undefined, "native_api");
@@ -570,6 +616,8 @@ export async function preparePcbNetConstraintMutation(
     throw apiError("missing_parameters", "Parameter 'name' is required for net constraint mutations.");
   }
 
+  const storesRules = unsupportedConstraintFields(eda, entity, { rule: true }).length === 0;
+
   // 1. Net Class
   if (entity === "netClass") {
     if (action === "create") {
@@ -578,7 +626,7 @@ export async function preparePcbNetConstraintMutation(
         throw apiError("missing_parameters", "Creating a NetClass requires at least one net in 'nets'.");
       }
 
-      const routingWidth = numeric(params.routingWidth);
+      const routingWidth = numeric(params.routingWidth) ?? numeric(params.traceWidth);
       const clearance = numeric(params.clearance);
       const viaDiameter = numeric(params.viaDiameter);
       const viaHoleDiameter = numeric(params.viaHoleDiameter);
@@ -619,7 +667,7 @@ export async function preparePcbNetConstraintMutation(
     }
 
     if (action === "modify") {
-      const properties = isRecord(params.properties) ? (params.properties as Record<string, any>) : {};
+      const properties = requestedConstraintChanges(entity, params);
       const changedKeys = Object.keys(properties);
       if (changedKeys.length === 0) {
         throw apiError("missing_parameters", "Modifying a NetClass requires non-empty 'properties' dictionary.");
@@ -709,12 +757,12 @@ export async function preparePcbNetConstraintMutation(
         throw apiError("missing_parameters", "Creating a differential pair requires 'positiveNet' and 'negativeNet'.");
       }
 
-      const targetImpedance = numeric(params.targetImpedance) ?? 90;
+      const targetImpedance = numeric(params.targetImpedance) ?? (storesRules ? 90 : undefined);
       const traceWidth = numeric(params.traceWidth);
       const differentialGap = numeric(params.differentialGap);
-      const toleranceMm = numeric(params.toleranceMm) ?? 0.15;
+      const toleranceMm = numeric(params.toleranceMm) ?? (storesRules ? 0.15 : undefined);
 
-      const impact = `Creates differential pair '${name}' (${positiveNet} / ${negativeNet}, target: ${targetImpedance}Ω, tol: ±${toleranceMm}mm).`;
+      const impact = `Creates differential pair '${name}' (${positiveNet} / ${negativeNet}${storesRules ? `, target: ${targetImpedance}Ω, tol: ±${toleranceMm}mm` : ""}).`;
       const operation: PcbNetConstraintOperation = {
         entity: "differentialPair",
         action: "create",
@@ -759,7 +807,7 @@ export async function preparePcbNetConstraintMutation(
     }
 
     if (action === "modify") {
-      const properties = isRecord(params.properties) ? (params.properties as Record<string, any>) : {};
+      const properties = requestedConstraintChanges(entity, params);
       const changedKeys = Object.keys(properties);
       if (changedKeys.length === 0) {
         throw apiError(
@@ -851,10 +899,10 @@ export async function preparePcbNetConstraintMutation(
         throw apiError("missing_parameters", "Creating a length group requires at least 2 member nets in 'nets'.");
       }
 
-      const toleranceMm = numeric(params.toleranceMm) ?? 0.5;
+      const toleranceMm = numeric(params.toleranceMm) ?? (storesRules ? 0.5 : undefined);
       const targetLengthMm = numeric(params.targetLengthMm);
 
-      const impact = `Creates equal length group '${name}' with ${nets.length} nets [${nets.join(", ")}] (tol: ±${toleranceMm}mm).`;
+      const impact = `Creates equal length group '${name}' with ${nets.length} nets [${nets.join(", ")}]${storesRules ? ` (tol: ±${toleranceMm}mm)` : ""}.`;
       const operation: PcbNetConstraintOperation = {
         entity: "lengthGroup",
         action: "create",
@@ -888,7 +936,7 @@ export async function preparePcbNetConstraintMutation(
     }
 
     if (action === "modify") {
-      const properties = isRecord(params.properties) ? (params.properties as Record<string, any>) : {};
+      const properties = requestedConstraintChanges(entity, params);
       const changedKeys = Object.keys(properties);
       if (changedKeys.length === 0) {
         throw apiError("missing_parameters", "Modifying a length group requires non-empty 'properties' dictionary.");
@@ -979,6 +1027,22 @@ export async function executePcbNetConstraintMutation(
   api: () => EasyEdaApi,
   op: PcbNetConstraintOperation,
   _before?: unknown
+): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
+  const applied = await executeConstraint(api, op);
+  if (op.action === "delete") return applied;
+  const { entity, action: _action, name: _name, ...fields } = op as Record<string, any>;
+  const requested = op.action === "modify" ? op.properties : fields;
+  const notApplied = unsupportedConstraintFields(api(), entity, requested);
+  if (notApplied.length > 0) {
+    applied.readback.notApplied = notApplied;
+    applied.readback.warning = unsupportedConstraintWarning(notApplied);
+  }
+  return applied;
+}
+
+async function executeConstraint(
+  api: () => EasyEdaApi,
+  op: PcbNetConstraintOperation
 ): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
   const eda = api();
 

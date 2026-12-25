@@ -2,6 +2,12 @@ import { apiError, ensureApi, sanitize } from "../helpers.js";
 import { extractFile, saveApiFile } from "./exportHandlers.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
+/** A custom name without an extension gets the one of the format, because the editor does not add it. */
+function exportFileName(fileName: string | undefined, defaultName: string): string {
+  if (!fileName) return defaultName;
+  return /\.[^./\\]+$/.test(fileName) ? fileName : `${fileName}${defaultName.slice(defaultName.lastIndexOf("."))}`;
+}
+
 export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<string, RpcHandler> {
   async function exportManufacturingPackage(params: Record<string, any>): Promise<Record<string, unknown>> {
     const eda = api();
@@ -22,7 +28,7 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
           params.layers,
           params.objects
         );
-        fallbackName = fileName ?? "board_odb.zip";
+        fallbackName = exportFileName(fileName, "board_odb.tgz");
         break;
       case "ipc2581c": {
         ensureApi("pcb_ManufactureData", "getIpc2581CFile", eda);
@@ -34,13 +40,13 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
             "EasyEDA Pro returned an empty (<= 2 bytes) IPC-2581C file, indicating silent export failure."
           );
         }
-        fallbackName = fileName ?? `board_ipc2581c.${params.fileType ?? "xml"}`;
+        fallbackName = exportFileName(fileName, `board_ipc2581c.${params.fileType ?? "xml"}`);
         break;
       }
       case "ibom":
         ensureApi("pcb_ManufactureData", "getInteractiveBomFile", eda);
         file = await eda.pcb_ManufactureData.getInteractiveBomFile(fileName);
-        fallbackName = fileName ?? "interactive_bom.html";
+        fallbackName = exportFileName(fileName, "interactive_bom.html");
         break;
       case "3d_shell":
         ensureApi("pcb_ManufactureData", "get3DShellFile", eda);
@@ -51,13 +57,13 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
             "EasyEDA Pro exported no 3D shell. The board needs a 3D shell outline first (Place menu). The editor may be showing a warning that must be closed."
           );
         }
-        fallbackName = fileName ?? `board_shell.${params.fileType ?? "step"}`;
+        fallbackName = exportFileName(fileName, `board_shell.${params.fileType ?? "step"}`);
         betaApi = false;
         break;
       case "pcb_info":
         ensureApi("pcb_ManufactureData", "getPcbInfoFile", eda);
         file = await eda.pcb_ManufactureData.getPcbInfoFile(fileName);
-        fallbackName = fileName ?? "pcb_info.json";
+        fallbackName = exportFileName(fileName, "pcb_info.txt");
         break;
       default:
         throw apiError("invalid_params", `Unsupported manufacturing package format: ${format}`);
@@ -82,17 +88,17 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
       case "test_point":
         ensureApi("pcb_ManufactureData", "getTestPointFile", eda);
         file = await eda.pcb_ManufactureData.getTestPointFile(fileName, params.fileType ?? "csv");
-        fallbackName = fileName ?? `test_points.${params.fileType ?? "csv"}`;
+        fallbackName = exportFileName(fileName, `test_points.${params.fileType ?? "csv"}`);
         break;
       case "flying_probe":
         ensureApi("pcb_ManufactureData", "getFlyingProbeTestFile", eda);
         file = await eda.pcb_ManufactureData.getFlyingProbeTestFile(fileName);
-        fallbackName = fileName ?? "flying_probe_test.zip";
+        fallbackName = exportFileName(fileName, "flying_probe_test.zip");
         break;
       case "ipc_d_356a":
         ensureApi("pcb_ManufactureData", "getIpcD356AFile", eda);
         file = await eda.pcb_ManufactureData.getIpcD356AFile(fileName);
-        fallbackName = fileName ?? "board_ipc_d_356a.ipc";
+        fallbackName = exportFileName(fileName, "board_ipc_d_356a.356a");
         break;
       default:
         throw apiError("invalid_params", `Unsupported test data export format: ${format}`);
@@ -117,17 +123,17 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
       case "dsn":
         ensureApi("pcb_ManufactureData", "getDsnFile", eda);
         file = await eda.pcb_ManufactureData.getDsnFile(fileName ?? "board");
-        fallbackName = fileName ?? "board.dsn";
+        fallbackName = exportFileName(fileName, "board.dsn");
         break;
       case "altium":
         ensureApi("pcb_ManufactureData", "getAltiumDesignerFile", eda);
         file = await eda.pcb_ManufactureData.getAltiumDesignerFile(fileName);
-        fallbackName = fileName ?? "board_altium.PcbDoc";
+        fallbackName = exportFileName(fileName, "board_altium.zip");
         break;
       case "pads":
         ensureApi("pcb_ManufactureData", "getPadsFile", eda);
         file = await eda.pcb_ManufactureData.getPadsFile(fileName);
-        fallbackName = fileName ?? "board_pads.asc";
+        fallbackName = exportFileName(fileName, "board_pads.zip");
         break;
       default:
         throw apiError("invalid_params", `Unsupported EDA interop export format: ${format}`);
