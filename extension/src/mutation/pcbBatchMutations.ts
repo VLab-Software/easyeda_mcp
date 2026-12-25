@@ -1,4 +1,4 @@
-import { createPcbSegment } from "../pcbNative.js";
+import { createPcbSegment, toComponentLayer } from "../pcbNative.js";
 import { apiError, ensureApi, isNumber, isRecord, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -45,6 +45,7 @@ function validatePcbOp(raw: unknown, index: number): Record<string, any> {
     if (!isNumber(raw.x) || !isNumber(raw.y)) {
       throw apiError("invalid_params", `operations[${index}] (moveComponent) requires numeric 'x' and 'y'.`);
     }
+    if (raw.layer !== undefined) toComponentLayer(raw.layer);
   } else if (type === "rotateComponent") {
     if (!raw.component || !isNumber(raw.rotation)) {
       throw apiError(
@@ -56,6 +57,7 @@ function validatePcbOp(raw: unknown, index: number): Record<string, any> {
     if (!raw.component) {
       throw apiError("invalid_params", `operations[${index}] (flipComponent) requires 'component'.`);
     }
+    if (raw.layer !== undefined) toComponentLayer(raw.layer);
   } else if (type === "createTrack") {
     const hasEndpoints = isNumber(raw.startX) && isNumber(raw.startY) && isNumber(raw.endX) && isNumber(raw.endY);
     const hasPoints =
@@ -236,20 +238,15 @@ export async function executePcbBatchMutation(
 
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
+    // What this operation has already created, so that a failure halfway can report it.
+    const createdIds: string[] = [];
     try {
       if (op.type === "moveComponent") {
         const comp = await findComponentInPcb(api, String(op.component));
         const mod: Record<string, unknown> = { x: Number(op.x), y: Number(op.y) };
         if (isNumber(op.rotation)) mod.rotation = Number(op.rotation);
         if (op.layer !== undefined) {
-          mod.layer =
-            typeof op.layer === "string"
-              ? op.layer.toLowerCase() === "bottom"
-                ? 2
-                : op.layer.toLowerCase() === "top"
-                  ? 1
-                  : op.layer
-              : op.layer;
+          mod.layer = toComponentLayer(op.layer);
         }
         ensureApi("pcb_PrimitiveComponent", "modify", eda);
         assertModified(await eda.pcb_PrimitiveComponent.modify(comp.primitiveId, mod), op.type);
@@ -280,14 +277,7 @@ export async function executePcbBatchMutation(
         succeeded++;
       } else if (op.type === "flipComponent") {
         const comp = await findComponentInPcb(api, String(op.component));
-        const toLayer =
-          op.layer !== undefined
-            ? String(op.layer).toLowerCase() === "bottom" || op.layer === 2
-              ? 2
-              : 1
-            : comp.side === "top"
-              ? 2
-              : 1;
+        const toLayer = op.layer !== undefined ? toComponentLayer(op.layer) : comp.side === "top" ? 2 : 1;
         ensureApi("pcb_PrimitiveComponent", "modify", eda);
         assertModified(await eda.pcb_PrimitiveComponent.modify(comp.primitiveId, { layer: toLayer }), op.type);
         results.push({
@@ -319,7 +309,6 @@ export async function executePcbBatchMutation(
           });
         }
 
-        const createdIds: string[] = [];
         const net = String(op.net ?? "");
         const layer = op.layer ?? 1;
         const lineWidth = isNumber(op.lineWidth) ? Number(op.lineWidth) : 10;
@@ -480,7 +469,13 @@ export async function executePcbBatchMutation(
     } catch (error) {
       failed++;
       const message = error instanceof Error ? error.message : String(error);
-      results.push({ index: i, type: op.type, ok: false, error: message });
+      results.push({
+        index: i,
+        type: op.type,
+        ok: false,
+        error: message,
+        ...(createdIds.length > 0 ? { leftoverIds: createdIds } : {})
+      });
       if (stopOnError) {
         const applied = results.filter((entry) => entry.ok);
         throw apiError(
@@ -488,7 +483,8 @@ export async function executePcbBatchMutation(
           `Batch stopped at operations[${i}] (${String(op.type)}): ${message}. ` +
             `${applied.length} earlier operation(s) were already applied and were NOT rolled back: ${JSON.stringify(
               applied.map(({ index, type, primitiveId, primitiveIds }) => ({ index, type, primitiveId, primitiveIds }))
-            )}`
+            )}` +
+            (createdIds.length > 0 ? `. The failed operation also left behind: ${JSON.stringify(createdIds)}` : "")
         );
       }
     }

@@ -186,7 +186,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     name: "easyeda_get_board_outline",
     title: "Inspect PCB Board Outline",
     description:
-      "Inspects the board outline boundary, bounding box (minX, minY, maxX, maxY, width, height), perimeter, estimated area, loop closure status, and segments on the active PCB.",
+      "Inspects the board outline boundary, bounding box (minX, minY, maxX, maxY, width, height), perimeter, estimated area, loop closure status, and segments on the active PCB. Lengths are in mil (1 mm ≈ 39.37 mil).",
     method: "getBoardOutline",
     inputSchema: {
       includeSegments: z.boolean().default(true).describe("Include individual segment coordinates and primitives."),
@@ -202,31 +202,31 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare Board Outline Mutation",
       description:
-        "Prepares creation, rectangular/polygonal sizing, clearing, or segment modification of the board outline on the active PCB. Returns a mutationId and exact confirmation phrase required for execution via easyeda_confirmed_action.",
+        "Prepares creation, rectangular/polygonal sizing, clearing, or segment modification of the board outline on the active PCB. All sizes are in mil (1 mm ≈ 39.37 mil). Returns a mutationId and exact confirmation phrase required for execution via easyeda_confirmed_action.",
       inputSchema: {
         action: z
           .enum(["set_rectangle", "create", "set_polygon", "clear", "modify_segment"])
           .default("set_rectangle")
           .describe("Board outline mutation action to perform."),
-        x: z.number().default(0).describe("Origin X coordinate in mm (for set_rectangle / create)."),
-        y: z.number().default(0).describe("Origin Y coordinate in mm (for set_rectangle / create)."),
-        width: z.number().positive().optional().describe("Board width in mm (for set_rectangle / create)."),
-        height: z.number().positive().optional().describe("Board height in mm (for set_rectangle / create)."),
+        x: z.number().default(0).describe("Origin X coordinate in mil (for set_rectangle / create)."),
+        y: z.number().default(0).describe("Origin Y coordinate in mil (for set_rectangle / create)."),
+        width: z.number().positive().optional().describe("Board width in mil (for set_rectangle / create)."),
+        height: z.number().positive().optional().describe("Board height in mil (for set_rectangle / create)."),
         points: z
           .array(z.object({ x: z.number(), y: z.number() }))
           .min(3)
           .optional()
-          .describe("Array of vertex coordinates in mm for polygonal outline (for set_polygon)."),
-        lineWidth: z.number().positive().default(0.2).describe("Outline track line width in mm (default: 0.2)."),
+          .describe("Array of vertex coordinates in mil for polygonal outline (for set_polygon)."),
+        lineWidth: z.number().positive().optional().describe("Outline line width in mil (default: 10 mil ≈ 0.254 mm)."),
         clearExisting: z
           .boolean()
           .default(true)
           .describe("Whether to delete existing board outline primitives before creating new ones."),
         primitiveId: z.string().optional().describe("Target segment primitive ID (for modify_segment)."),
-        startX: z.number().optional().describe("New start X coordinate in mm (for modify_segment)."),
-        startY: z.number().optional().describe("New start Y coordinate in mm (for modify_segment)."),
-        endX: z.number().optional().describe("New end X coordinate in mm (for modify_segment)."),
-        endY: z.number().optional().describe("New end Y coordinate in mm (for modify_segment)."),
+        startX: z.number().optional().describe("New start X coordinate in mil (for modify_segment)."),
+        startY: z.number().optional().describe("New start Y coordinate in mil (for modify_segment)."),
+        endX: z.number().optional().describe("New end X coordinate in mil (for modify_segment)."),
+        endY: z.number().optional().describe("New end Y coordinate in mil (for modify_segment)."),
         target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
@@ -600,11 +600,11 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         points: z
           .array(z.object({ x: z.number(), y: z.number() }))
           .optional()
-          .describe("Array of boundary vertices ({ x, y } in mm). Minimum 3 vertices."),
-        x: z.number().optional().describe("Shortcut start X coordinate in mm for rectangular area."),
-        y: z.number().optional().describe("Shortcut start Y coordinate in mm for rectangular area."),
-        width: z.number().positive().optional().describe("Shortcut width in mm for rectangular area."),
-        height: z.number().positive().optional().describe("Shortcut height in mm for rectangular area."),
+          .describe("Array of boundary vertices ({ x, y } in mil; 1 mm ≈ 39.37 mil). Minimum 3 vertices."),
+        x: z.number().optional().describe("Shortcut start X coordinate in mil for rectangular area."),
+        y: z.number().optional().describe("Shortcut start Y coordinate in mil for rectangular area."),
+        width: z.number().positive().optional().describe("Shortcut width in mil for rectangular area."),
+        height: z.number().positive().optional().describe("Shortcut height in mil for rectangular area."),
         clearance: z.number().positive().optional().describe("Clearance spacing in mm (for copper zones)."),
         fillType: z.string().optional().describe("Fill style for copper zones: 'solid', 'grid', or 'none'."),
         keepoutType: z

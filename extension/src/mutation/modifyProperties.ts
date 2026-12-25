@@ -29,7 +29,15 @@ export function assertModifyApplied(action: string, properties: Record<string, u
   const ignored = Object.entries(properties).filter(([key, expected]) => {
     const value = actual[key];
     if (value === undefined) return false;
-    if (typeof expected === "number" && typeof value === "number") return Math.abs(expected - value) > 0.001;
+    if (typeof expected === "number" && typeof value === "number") {
+      const difference = Math.abs(expected - value);
+      // The editor normalizes angles, so -90 comes back as 270.
+      return (key === "rotation" ? Math.min(difference % 360, 360 - (difference % 360)) : difference) > 0.001;
+    }
+    // The editor may answer with another case ("#FF0000").
+    if (typeof expected === "string" && typeof value === "string") {
+      return value.toLowerCase() !== expected.toLowerCase();
+    }
     if (["string", "number", "boolean"].includes(typeof expected)) return String(value) !== String(expected);
     return false;
   });

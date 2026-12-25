@@ -129,4 +129,26 @@ describe("schematicBatchMutations", () => {
     expect(search).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
   });
+
+  it("reports a stub wire left behind when its net flag is refused", async () => {
+    const eda: Record<string, any> = {
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: "sch-1", documentType: 1 }) },
+      sch_PrimitiveComponent: {
+        getAll: async () => [{ primitiveId: "c1", designator: "R1", x: 0, y: 0 }],
+        getAllPinsByPrimitiveId: async () => [{ pinNumber: "1", x: 0, y: 0 }],
+        createNetFlag: async () => undefined
+      },
+      sch_PrimitiveWire: { getAll: async () => [], create: async () => ({ primitiveId: "stub-1" }) }
+    };
+    const prepared = await prepareSchematicBatchMutation(() => eda, {
+      operations: [{ type: "createNetFlag", net: "GND", attachToPin: "R1.1", offsetY: -20 }]
+    });
+    await expect(
+      createActionHandlers(() => eda, new DrcRules(() => eda)).confirmedAction({
+        action: "mutation",
+        confirmation: prepared.confirmation,
+        params: { mutationId: prepared.mutationId }
+      })
+    ).rejects.toThrow(/left behind: \["stub-1"\]/);
+  });
 });

@@ -142,7 +142,8 @@ export async function preparePcbAnnotationMutation(
   const operation = {
     action,
     primitiveId: params.primitiveId,
-    layer: params.layer ?? 3,
+    // Fills and arcs belong on copper by default; the rest on the top silkscreen.
+    layer: params.layer ?? (action === "createFill" || action === "createArc" ? 1 : 3),
     x: params.x,
     y: params.y,
     text: params.text,
@@ -237,14 +238,26 @@ export async function executePcbAnnotationMutation(
     case "createFill": {
       ensureApi("pcb_PrimitiveFill", "create", eda);
       const poly = toPcbPolygon(eda, operation.polygon);
-      result = await eda.pcb_PrimitiveFill.create(operation.layer ?? 1, poly, operation.net);
+      result = await eda.pcb_PrimitiveFill.create(
+        operation.layer ?? 1,
+        poly,
+        operation.net,
+        undefined,
+        operation.lineWidth,
+        Boolean(operation.primitiveLock)
+      );
       break;
     }
-    case "modifyFill":
+    case "modifyFill": {
       ensureApi("pcb_PrimitiveFill", "modify", eda);
-      result = await eda.pcb_PrimitiveFill.modify(operation.primitiveId, operation.properties);
-      assertModifyApplied(action, operation.properties, result);
+      const { complexPolygon, ...rest } = operation.properties;
+      result = await eda.pcb_PrimitiveFill.modify(operation.primitiveId, {
+        ...rest,
+        ...(complexPolygon !== undefined ? { complexPolygon: toPcbPolygon(eda, complexPolygon) } : {})
+      });
+      assertModifyApplied(action, rest, result);
       break;
+    }
     case "deleteFill":
       ensureApi("pcb_PrimitiveFill", "delete", eda);
       result = await eda.pcb_PrimitiveFill.delete(operation.primitiveId);

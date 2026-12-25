@@ -72,11 +72,30 @@ export function countRoutedNets(
   return { routedCount: names.length - unroutedNetNames.length, unroutedNetNames };
 }
 
+async function readNetNames(eda: EasyEdaApi): Promise<string[]> {
+  const names = eda.pcb_Net?.getAllNetsName
+    ? await eda.pcb_Net.getAllNetsName()
+    : eda.pcb_Net?.getAllNetName
+      ? await eda.pcb_Net.getAllNetName()
+      : await eda.pcb_Net?.getAllNets?.();
+  return [...new Set(toArray(names).map(netNameOf).filter(Boolean))];
+}
+
 /** Called as a method: the SDK implementation relies on `this`. */
 export async function runAutoRouting(eda: EasyEdaApi, options: Record<string, any>): Promise<any> {
-  const { nets, keepExistingRoutes: _keep, action: _action, ...rest } = options;
+  const { nets, ignoreNets, keepExistingRoutes, action: _action, ...rest } = options;
   const props = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
   if (Array.isArray(nets) && nets.length > 0) props.RoutingNets = nets;
+  if (Array.isArray(ignoreNets) && ignoreNets.length > 0) {
+    // The SDK has no exclusion list, and it reads an empty RoutingNets as "every net".
+    const ignored = new Set(ignoreNets);
+    const candidates: string[] = props.RoutingNets ?? (await readNetNames(eda));
+    props.RoutingNets = candidates.filter((name) => !ignored.has(name));
+    if (props.RoutingNets.length === 0) {
+      throw apiError("invalid_params", "No net is left to route after applying ignoreNets.");
+    }
+  }
+  if (keepExistingRoutes === false) props.existingPrimitiveMode = "remove";
   const result = eda.pcb_Document.autoRouting
     ? await eda.pcb_Document.autoRouting(props)
     : await eda.pcb_Document.autoRoute(props);
@@ -125,7 +144,12 @@ export async function clearRouting(
       .filter((item) => !getProp(item, "getState_PrimitiveLock", ["primitiveLock"]))
       .map((item) => String(getProp(item, "getState_PrimitiveId", ["primitiveId", "id"])));
     if (ids.length === 0) continue;
-    await eda[name].delete(ids);
+    if ((await eda[name].delete(ids)) === false) {
+      throw apiError(
+        "mutation_rejected",
+        `EasyEDA Pro refused to delete part of the routing. ${removedPrimitives} item(s) were already removed.`
+      );
+    }
     removedPrimitives += ids.length;
   }
   return { clearedNets: nets, removedPrimitives };
@@ -233,6 +257,7 @@ export async function preparePcbRoutingMutation(
       requestedAfter: {
         action: "autoroute",
         targetNets: nets ?? "all",
+        ignoreNets,
         keepExistingRoutes,
         targetCompletionPercent: 100
       },

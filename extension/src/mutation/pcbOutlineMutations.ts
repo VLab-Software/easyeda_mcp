@@ -1,4 +1,4 @@
-import { createPcbPolyline } from "../pcbNative.js";
+import { createPcbPolyline, milToMm } from "../pcbNative.js";
 import { apiError, isNumber, isRecord, numeric, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -184,7 +184,7 @@ export async function resolveBoardOutlineLayer(eda: EasyEdaApi): Promise<{ id: n
 function checkSegmentsClosed(segments: BoardOutlineSegment[]): boolean {
   if (segments.length < 3) return false;
 
-  const tolerance = 0.5; // 0.5 mm tolerance
+  const tolerance = 0.5; // mil
   const pointsMatch = (x1: number, y1: number, x2: number, y2: number) =>
     Math.abs(x1 - x2) <= tolerance && Math.abs(y1 - y2) <= tolerance;
 
@@ -459,7 +459,7 @@ export async function prepareBoardOutlineMutation(
       throw apiError("missing_parameters", "Board outline rectangle requires positive 'height'.");
     }
 
-    const lineWidth = isNumber(params.lineWidth) ? Number(params.lineWidth) : 0.2;
+    const lineWidth = isNumber(params.lineWidth) ? Number(params.lineWidth) : 10;
     const clearExisting = params.clearExisting !== false;
 
     const requestedBounds = {
@@ -471,7 +471,7 @@ export async function prepareBoardOutlineMutation(
       height
     };
 
-    const impact = `Sets rectangular board outline ${width}x${height}mm at (${x}, ${y}) on layer ${outlineLayer.name} (clearing existing: ${clearExisting}).`;
+    const impact = `Sets rectangular board outline ${width}x${height} mil (${milToMm(width).toFixed(2)}x${milToMm(height).toFixed(2)} mm) at (${x}, ${y}) on layer ${outlineLayer.name} (clearing existing: ${clearExisting}).`;
     const preview = {
       impact,
       scope: `document:${currentTarget.documentId ?? "active_pcb"}`,
@@ -533,7 +533,7 @@ export async function prepareBoardOutlineMutation(
       y: numeric(p?.y) ?? 0
     }));
 
-    const lineWidth = isNumber(params.lineWidth) ? Number(params.lineWidth) : 0.2;
+    const lineWidth = isNumber(params.lineWidth) ? Number(params.lineWidth) : 10;
     const clearExisting = params.clearExisting !== false;
 
     const minX = Math.min(...points.map((p) => p.x));

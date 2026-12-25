@@ -14,6 +14,13 @@ describe("modify properties", () => {
     expect(() => collectModifyProperties("modifyText", { primitiveId: "t" }, same("x"))).toThrow(/at least one field/);
   });
 
+  it("accepts normalized angles and color case", () => {
+    expect(() => assertModifyApplied("modifyText", { rotation: -90 }, { rotation: 270 })).not.toThrow();
+    expect(() => assertModifyApplied("modifyText", { rotation: 360 }, { rotation: 0 })).not.toThrow();
+    expect(() => assertModifyApplied("modifyText", { rotation: 90 }, { rotation: 0 })).toThrow(/rotation/);
+    expect(() => assertModifyApplied("modifyText", { color: "#ff0000" }, { color: "#FF0000" })).not.toThrow();
+  });
+
   it("fails when the editor ignored a value", () => {
     expect(() => assertModifyApplied("modifyText", { x: 5 }, { x: 1 })).toThrow(/did not take effect for: x/);
     expect(() => assertModifyApplied("modifyText", { x: 5 }, undefined)).toThrow(/did not apply/);

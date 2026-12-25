@@ -674,18 +674,18 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId
 
 **Parameters:**
 - **`action`** (`"set_rectangle" | "create" | "set_polygon" | "clear" | "modify_segment"`, _optional_, default: `"set_rectangle"`): Board outline mutation action to perform.
-- **`x`** (`number`, _optional_, default: `0`): Origin X coordinate in mm (used with `set_rectangle` / `create`).
-- **`y`** (`number`, _optional_, default: `0`): Origin Y coordinate in mm (used with `set_rectangle` / `create`).
-- **`width`** (`number`, _optional_): Board width in mm (used with `set_rectangle` / `create`).
-- **`height`** (`number`, _optional_): Board height in mm (used with `set_rectangle` / `create`).
+- **`x`** (`number`, _optional_, default: `0`): Origin X coordinate in mil (used with `set_rectangle` / `create`).
+- **`y`** (`number`, _optional_, default: `0`): Origin Y coordinate in mil (used with `set_rectangle` / `create`).
+- **`width`** (`number`, _optional_): Board width in mil (used with `set_rectangle` / `create`).
+- **`height`** (`number`, _optional_): Board height in mil (used with `set_rectangle` / `create`).
 - **`points`** (`array`, _optional_): Array of vertex objects `[{ x: number, y: number }]` (at least 3 vertices, used with `set_polygon`).
-- **`lineWidth`** (`number`, _optional_, default: `0.2`): Line width of outline tracks in mm.
+- **`lineWidth`** (`number`, _optional_, default: `10`): Line width of the outline in mil.
 - **`clearExisting`** (`boolean`, _optional_, default: `true`): Whether to clear existing outline primitives before placing the new outline.
 - **`primitiveId`** (`string`, _optional_): Target segment primitive ID (used with `modify_segment`).
-- **`startX`** (`number`, _optional_): New start X coordinate in mm (used with `modify_segment`).
-- **`startY`** (`number`, _optional_): New start Y coordinate in mm (used with `modify_segment`).
-- **`endX`** (`number`, _optional_): New end X coordinate in mm (used with `modify_segment`).
-- **`endY`** (`number`, _optional_): New end Y coordinate in mm (used with `modify_segment`).
+- **`startX`** (`number`, _optional_): New start X coordinate in mil (used with `modify_segment`).
+- **`startY`** (`number`, _optional_): New start Y coordinate in mil (used with `modify_segment`).
+- **`endX`** (`number`, _optional_): New end X coordinate in mil (used with `modify_segment`).
+- **`endY`** (`number`, _optional_): New end Y coordinate in mil (used with `modify_segment`).
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
@@ -857,11 +857,11 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId
 - **`keepoutId`** (`string`, _optional_): Primitive ID of keepout to modify or delete.
 - **`net`** (`string`, _optional_): Net name for copper zone creation (e.g. `"GND"`, `"VCC"`).
 - **`layer`** (`string | number`, _optional_, default: `1`): Placement layer (e.g. `1`, `"TopLayer"`, or `"AllLayers"` for keepouts).
-- **`points`** (`array`, _optional_): Array of boundary vertex coordinates (`[{ x, y }]` in mm). Minimum 3 vertices.
-- **`x`** (`number`, _optional_): Shortcut start X coordinate in mm for rectangular area.
-- **`y`** (`number`, _optional_): Shortcut start Y coordinate in mm for rectangular area.
-- **`width`** (`number`, _optional_): Shortcut width in mm for rectangular area.
-- **`height`** (`number`, _optional_): Shortcut height in mm for rectangular area.
+- **`points`** (`array`, _optional_): Array of boundary vertex coordinates (`[{ x, y }]` in mil). Minimum 3 vertices.
+- **`x`** (`number`, _optional_): Shortcut start X coordinate in mil for rectangular area.
+- **`y`** (`number`, _optional_): Shortcut start Y coordinate in mil for rectangular area.
+- **`width`** (`number`, _optional_): Shortcut width in mil for rectangular area.
+- **`height`** (`number`, _optional_): Shortcut height in mil for rectangular area.
 - **`clearance`** (`number`, _optional_): Clearance spacing / isolation rule in mm (for copper zones).
 - **`fillType`** (`string`, _optional_, default: `"solid"`): Fill style for copper zones (`"solid"`, `"grid"`, or `"none"`).
 - **`keepoutType`** (`string`, _optional_, default: `"all"`): Keepout restriction type (`"all"`, `"track"`, `"via"`, `"copper"`).

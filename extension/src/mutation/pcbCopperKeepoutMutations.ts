@@ -581,7 +581,7 @@ export async function preparePcbCopperKeepoutMutation(
       const fillType = stringOrUndefined(params.fillType) ?? "solid";
       const bounds = computeBounds(points);
 
-      const impact = `Creates copper zone on layer ${layer} (Net: ${net}, fill: ${fillType}, clearance: ${clearance}mm, area: ${bounds.width * bounds.height}mm²).`;
+      const impact = `Creates copper zone on layer ${layer} (Net: ${net}, fill: ${fillType}, clearance: ${clearance}mm, size: ${bounds.width}x${bounds.height} mil).`;
       const operation: PcbCopperKeepoutOperation = {
         entity: "copperZone",
         action: "create",
@@ -770,7 +770,7 @@ export async function preparePcbCopperKeepoutMutation(
       const keepoutType = stringOrUndefined(params.keepoutType) ?? "all";
       const bounds = computeBounds(points);
 
-      const impact = `Creates keepout area on layer ${layer} (type: ${keepoutType}, area: ${bounds.width * bounds.height}mm²).`;
+      const impact = `Creates keepout area on layer ${layer} (type: ${keepoutType}, size: ${bounds.width}x${bounds.height} mil).`;
       const operation: PcbCopperKeepoutOperation = {
         entity: "keepout",
         action: "create",

@@ -17,6 +17,14 @@ export function isCopperLayer(layer: unknown): boolean {
   return id === 1 || id === 2 || (id >= 15 && id <= 46);
 }
 
+/** Accepts 1, 2, "top", "bottom", "TopLayer" and "BottomLayer". */
+export function toComponentLayer(value: unknown): 1 | 2 {
+  const name = String(value).trim().toLowerCase();
+  if (["1", "top", "toplayer"].includes(name)) return 1;
+  if (["2", "bottom", "bottomlayer"].includes(name)) return 2;
+  throw apiError("invalid_params", `Components can only be on the top or bottom layer, not "${String(value)}".`);
+}
+
 type Segment = {
   net?: string;
   layer: number;

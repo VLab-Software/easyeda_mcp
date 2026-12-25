@@ -137,6 +137,28 @@ describe("pcbBatchMutations", () => {
     await expect(apply()).rejects.toThrow(/operations\[1\].*NOT rolled back.*trk-1/);
   });
 
+  it("reports the segments a failed multi-segment track left behind", async () => {
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce({ getState_PrimitiveId: () => "seg-1" })
+      .mockResolvedValueOnce(undefined);
+    const { apply } = await run(setup({ pcb_PrimitiveLine: { create } }), [
+      { type: "createTrack", points: [0, 0, 10, 0, 10, 10] }
+    ]);
+    await expect(apply()).rejects.toThrow(/left behind: \["seg-1"\]/);
+  });
+
+  it("flips to the named side and refuses an unknown one", async () => {
+    const modify = vi.fn().mockResolvedValue({});
+    const component = { primitiveId: "c1", designator: "R1", x: 0, y: 0, layer: 1 };
+    const eda = setup({ pcb_PrimitiveComponent: { getAll: async () => [component], modify } });
+    await (await run(eda, [{ type: "flipComponent", component: "R1", layer: "BottomLayer" }])).apply();
+    expect(modify).toHaveBeenCalledWith("c1", { layer: 2 });
+    await expect(run(eda, [{ type: "flipComponent", component: "R1", layer: "Inner1" }])).rejects.toThrow(
+      /top or bottom/
+    );
+  });
+
   it("rejects a via whose pad is not larger than its hole", async () => {
     await expect(run(setup({}), [{ type: "createVia", x: 0, y: 0, holeDiameter: 24, diameter: 24 }])).rejects.toThrow(
       /diameter > holeDiameter/

@@ -324,6 +324,8 @@ export async function executeSchematicBatchMutation(
 
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
+    // What this operation has already created, so that a failure halfway can report it.
+    const createdIds: string[] = [];
     try {
       if (op.type === "createComponent") {
         ensureApi("sch_PrimitiveComponent", "create", eda);
@@ -348,6 +350,8 @@ export async function executeSchematicBatchMutation(
         if (!primitiveId) {
           throw apiError("creation_failed", `operations[${i}] createComponent did not return a primitiveId.`);
         }
+
+        createdIds.push(String(primitiveId));
 
         const modProps: Record<string, unknown> = {};
         if (op.designator) modProps.designator = String(op.designator).trim();
@@ -394,6 +398,7 @@ export async function executeSchematicBatchMutation(
           if ((offsetX !== 0 || offsetY !== 0) && eda.sch_PrimitiveWire?.create) {
             const stub = await eda.sch_PrimitiveWire.create([resolved.x, resolved.y, x, y], op.net);
             stubWireId = requirePrimitiveId(stub, "createNetFlag stub wire");
+            createdIds.push(stubWireId);
           }
         }
 
@@ -552,7 +557,13 @@ export async function executeSchematicBatchMutation(
     } catch (error) {
       failed++;
       const message = error instanceof Error ? error.message : String(error);
-      results.push({ index: i, type: op.type, ok: false, error: message });
+      results.push({
+        index: i,
+        type: op.type,
+        ok: false,
+        error: message,
+        ...(createdIds.length > 0 ? { leftoverIds: createdIds } : {})
+      });
       if (stopOnError) {
         const applied = results.filter((entry) => entry.ok);
         throw apiError(
@@ -560,7 +571,8 @@ export async function executeSchematicBatchMutation(
           `Batch stopped at operations[${i}] (${String(op.type)}): ${message}. ` +
             `${applied.length} earlier operation(s) were already applied and were NOT rolled back: ${JSON.stringify(
               applied.map(({ index, type, primitiveId, primitiveIds }) => ({ index, type, primitiveId, primitiveIds }))
-            )}`
+            )}` +
+            (createdIds.length > 0 ? `. The failed operation also left behind: ${JSON.stringify(createdIds)}` : "")
         );
       }
     }

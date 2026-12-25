@@ -74,6 +74,28 @@ describe("Official SDK expansion tools registration & dispatch", () => {
     expect(names).toEqual(expect.arrayContaining(expectedNewTools));
   });
 
+  it("asks for board outline and copper geometry in mil, the unit the canvas uses", async () => {
+    const call = vi.fn().mockResolvedValue({});
+    const client = await makeClient({
+      endpoint: "ws://127.0.0.1:8765",
+      getStatus: (): EditorStatus => ({ connected: true, updatedAt: "2026-12-16T00:00:00.000Z" }),
+      call
+    });
+    const { tools } = await client.listTools();
+    for (const name of ["easyeda_prepare_board_outline", "easyeda_prepare_copper_keepout"]) {
+      const fields = tools.find((tool) => tool.name === name)?.inputSchema.properties as Record<string, any>;
+      for (const field of ["x", "y", "width", "height", "points"]) {
+        expect(fields[field].description, `${name}.${field}`).toMatch(/in mil/);
+      }
+    }
+    // A default width here would also change the width of a segment that is only being moved.
+    await client.callTool({
+      name: "easyeda_prepare_board_outline",
+      arguments: { action: "modify_segment", primitiveId: "l1", endX: 60 }
+    });
+    expect(call.mock.calls[0][1].lineWidth).toBeUndefined();
+  });
+
   it("dispatches sample calls across all 6 phases to expected RPC methods", async () => {
     const call = vi.fn().mockResolvedValue({ ok: true });
     const bridge: EditorClient = {
