@@ -14,6 +14,7 @@ import { registerPcbAdvancedTools } from "./tools/pcbAdvancedTools.js";
 import { registerLibraryTools } from "./tools/libraryTools.js";
 import { registerProjectTools } from "./tools/projectTools.js";
 import { registerAdvancedExportTools } from "./tools/advancedExportTools.js";
+import { registerApiTools } from "./tools/apiTools.js";
 import { registerPanelTools } from "./tools/panelTools.js";
 import { DefaultTimeoutSchema, hasExplicitMutationConfirmation, registerReadTool } from "./tools/common.js";
 
@@ -35,4 +36,5 @@ export function registerEasyEdaTools(server: McpServer, bridge: EditorClient): v
   registerSchematicMutationTools(server, bridge);
   registerActionTools(server, bridge);
   registerSpiceTools(server, bridge);
+  registerApiTools(server, bridge);
 }

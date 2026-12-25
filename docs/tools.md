@@ -1,6 +1,6 @@
 # Tools Reference
 
-EasyEDA Pro MCP exposes **106 tools** across 12 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
+EasyEDA Pro MCP exposes **109 tools** across 13 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
 
 ## Tool Catalog
 
@@ -22,11 +22,17 @@ EasyEDA Pro MCP exposes **106 tools** across 12 categories. All inspection, trac
   - [`easyeda_get_panel_snapshot`](#easyeda_get_panel_snapshot) · [`easyeda_run_panel_drc`](#easyeda_run_panel_drc) · [`easyeda_export_panel`](#easyeda_export_panel)
 - **[SPICE Simulation Feasibility](#spice-simulation-feasibility)** (2 tools)
   - [`easyeda_evaluate_spice_support`](#easyeda_evaluate_spice_support) · [`easyeda_generate_spice_netlist`](#easyeda_generate_spice_netlist)
+- **[Full EasyEDA Pro API Access](#full-api-access)** (3 tools)
+  - [`easyeda_search_api`](#easyeda_search_api) · [`easyeda_call_api`](#easyeda_call_api) · [`easyeda_prepare_api_calls`](#easyeda_prepare_api_calls)
 - **[Confirmation-Gated Actions](#confirmation-gated-actions)** (1 tool)
   - [`easyeda_confirmed_action`](#easyeda_confirmed_action)
 
 ::: info Common Timeout Parameter
 Every RPC tool accepts an optional **`timeoutMs`** (`integer`, `1`–`120000`). Default is `10000` ms for fast lookups, `30000` ms for schematic analysis/BOM/netlist exports, and `60000` ms for Gerber/PDF exports and confirmed actions.
+:::
+
+::: info Which document is changed
+Every `prepare` tool works on the active tab. Pass `target` (from any earlier result) to require a specific document. Without it, a prepare call is refused once with `active_document_changed` if another document became active since the last one reported to the client. Repeat the call to accept the new document. If the active document changes while a schematic, PCB or API mutation is running, the remaining writes are not sent (`document_changed`).
 :::
 
 ---
@@ -1350,6 +1356,64 @@ Generates a syntactically valid SPICE circuit netlist (`.cir` / `.sp`) from the 
 
 ---
 
+## Full EasyEDA Pro API Access {#full-api-access}
+
+These three tools reach the parts of the official EasyEDA Pro API that have no tool of their own: BGA fanout, background autorouting jobs, pad pair groups, named stackups and rule sets, net colors, region queries, document source and more. Prefer a specific `easyeda_*` tool when one exists.
+
+The method list comes from `@jlceda/pro-api-types`. A documented method can be missing from the installed editor, so `easyeda_search_api` also reports `availableInEditor` while EasyEDA Pro is connected.
+
+### `easyeda_search_api`
+
+**Scope:** Local MCP Server (`readOnlyHint: true`)
+
+Searches methods by English keywords. An exact name also returns the types it needs.
+
+**Parameters:** `query` (required), `limit` (`1`–`50`, default `12`).
+
+### `easyeda_call_api`
+
+**Scope:** Read RPC (`readOnlyHint: true`, default timeout: `30000` ms)
+
+Calls one method that only reads. Methods that change something are refused.
+
+**Parameters:** `method` (required), `args`, `fields` (keep only these fields), `maxItems` (default `100`), `maxChars` (default `12000`), `target`, `timeoutMs`.
+
+```json
+{
+  "method": "pcb_Primitive.findPrimitives",
+  "args": [{ "net": "GND", "layers": [1], "limit": 50 }],
+  "fields": ["items", "nextCursor"]
+}
+```
+
+### `easyeda_prepare_api_calls`
+
+**Scope:** Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
+
+Stages 1 to 20 calls. The preview shows the current state of every primitive that a `modify` or `delete` names. Confirm with `easyeda_confirmed_action` (`action: "mutation"`).
+
+| Argument value | Meaning |
+| --- | --- |
+| `"$undefined"` | Skip an optional argument |
+| `{"$polygon": [0, 0, "L", 100, 0, 100, 100, 0, 0]}` | A PCB polygon |
+| `{"$file": {"name": "board.ses", "text": "..."}}` | A file, as `text` or `base64` |
+| `{"$ref": 0}` or `{"$ref": 0, "path": "primitiveId"}` | The result of an earlier call, or one of its fields |
+
+Orders, project deletion and sharing, network, disk, account data and editor interface methods are blocked. See [Safety Model](./safety.md#full-api-access).
+
+```json
+{
+  "calls": [
+    {
+      "method": "pcb_Document.fanout",
+      "args": [{ "componentIds": ["<U1 primitive id>"], "fanoutType": "BGA" }]
+    }
+  ]
+}
+```
+
+---
+
 ## Confirmation-Gated Actions
 
 ### `easyeda_confirmed_action`
@@ -1465,6 +1529,8 @@ Stages up to **100 ordered PCB operations** in a single preview and single confi
 - `moveComponent` (supports `x`, `y`, `rotation`, `layer`), `rotateComponent`, `flipComponent`
 - `createTrack` (supports `startX`/`startY`/`endX`/`endY` or multi-segment `points: [x1, y1, x2, y2, ...]`)
 - `createVia` (requires `holeDiameter` and a larger `diameter`), `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone`, `createKeepout`, `rebuildCopper`
+
+On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back, and the error says whether the editor confirmed the rollback. On older versions the error lists what was already applied.
 
 ---
 

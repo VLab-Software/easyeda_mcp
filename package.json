@@ -43,6 +43,7 @@
     "docs:preview": "vitepress preview docs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "generate:api-catalog": "node scripts/generate-api-catalog.mjs",
     "lint": "eslint .",
     "package:extension": "node scripts/package-extension.mjs",
     "package:mcpb": "node scripts/package-mcpb.mjs",
@@ -62,6 +63,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@jlceda/pro-api-types": "0.4.34",
     "@modelcontextprotocol/client": "^2.4.0",
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^22.15.21",

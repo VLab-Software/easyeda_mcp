@@ -1,3 +1,4 @@
+import { runInCommandGroup } from "../commandGroup.js";
 import { createPcbSegment, toComponentLayer } from "../pcbNative.js";
 import { apiError, ensureApi, isNumber, isRecord, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
@@ -230,7 +231,28 @@ function assertModified(result: unknown, type: string): void {
   }
 }
 
+/** The whole batch is one undo step, and a batch that stops halfway is rolled back when the editor allows it. */
 export async function executePcbBatchMutation(
+  api: () => EasyEdaApi,
+  operation: Record<string, any>
+): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
+  const { result, undoGroup } = await runInCommandGroup(
+    api(),
+    "MCP: PCB batch",
+    () => runPcbBatch(api, operation),
+    (error, rolledBack) => {
+      const { code, details } = error as { code?: string; details?: { stoppedAt?: string; remains?: string } };
+      if (code !== "batch_aborted" || !details) return error;
+      return apiError(
+        "batch_aborted",
+        `${details.stoppedAt} ${rolledBack ? "EasyEDA Pro rolled back the whole batch." : details.remains}`
+      );
+    }
+  );
+  return { ...result, readback: { ...result.readback, undoGroup } };
+}
+
+async function runPcbBatch(
   api: () => EasyEdaApi,
   operation: Record<string, any>
 ): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
@@ -493,14 +515,14 @@ export async function executePcbBatchMutation(
       });
       if (stopOnError) {
         const applied = results.filter((entry) => entry.ok);
-        throw apiError(
-          "batch_aborted",
-          `Batch stopped at operations[${i}] (${String(op.type)}): ${message}. ` +
-            `${applied.length} earlier operation(s) were already applied and were NOT rolled back: ${JSON.stringify(
-              applied.map(({ index, type, primitiveId, primitiveIds }) => ({ index, type, primitiveId, primitiveIds }))
-            )}` +
-            (createdIds.length > 0 ? `. The failed operation also left behind: ${JSON.stringify(createdIds)}` : "")
-        );
+        const remains =
+          `${applied.length} earlier operation(s) were already applied and were NOT rolled back: ${JSON.stringify(
+            applied.map(({ index, type, primitiveId, primitiveIds }) => ({ index, type, primitiveId, primitiveIds }))
+          )}` + (createdIds.length > 0 ? `. The failed operation also left behind: ${JSON.stringify(createdIds)}` : "");
+        throw apiError("batch_aborted", `Batch stopped at operations[${i}].`, {
+          stoppedAt: `Batch stopped at operations[${i}] (${String(op.type)}): ${message}.`,
+          remains
+        });
       }
     }
   }

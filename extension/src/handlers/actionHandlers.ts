@@ -1,6 +1,8 @@
 import type { DrcRules } from "../drcRules.js";
 import { apiError, ensureApi, optionalCall, pickString } from "../helpers.js";
 import { extractDocumentIdentity } from "../identity.js";
+import { guardDocumentWrites } from "../documentGuard.js";
+import { executeApiCallsMutation } from "../mutation/apiCallMutations.js";
 import { extensionMutations } from "../mutation/mutationManager.js";
 import { executeLibraryItemMutation } from "../mutation/libraryItemMutations.js";
 import { executeLibraryWizardMutation } from "../mutation/libraryMutations.js";
@@ -33,11 +35,12 @@ import { executeSymbolPinMutation } from "../mutation/symbolPinMutations.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
 export function createActionHandlers(
-  api: () => EasyEdaApi,
+  liveApi: () => EasyEdaApi,
   drcRules: DrcRules,
   mutations = extensionMutations
 ): Record<string, RpcHandler> {
   async function confirmedAction(params: Record<string, any>): Promise<Record<string, unknown>> {
+    let api = liveApi;
     const eda = api();
     const action = String(params.action ?? "");
     if (action === "editDrcRules") return drcRules.apply(params.params, params.confirmation);
@@ -46,6 +49,9 @@ export function createActionHandlers(
       const documentInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
       const currentTarget = extractDocumentIdentity(documentInfo);
       const record = mutations.get(params.params.mutationId);
+
+      // Sync, project and library mutations move between documents on purpose.
+      if (["schematic", "pcb", "api"].includes(record.domain)) api = guardDocumentWrites(liveApi, record.target);
 
       let executeFn: () => Promise<boolean | void> = async () => true;
       let readbackFn: () => Promise<unknown> = async () => record.before;
@@ -86,6 +92,14 @@ export function createActionHandlers(
           } else {
             res = await executeSchematicComponentMutation(record, api);
           }
+          resultReadback = res.readback;
+          return res.executed;
+        };
+        readbackFn = async () => resultReadback;
+      } else if (record.domain === "api") {
+        let resultReadback: Record<string, unknown> = {};
+        executeFn = async () => {
+          const res = await executeApiCallsMutation(api, (record as any).operation ?? record);
           resultReadback = res.readback;
           return res.executed;
         };
