@@ -100,7 +100,9 @@ export function createWorkspaceHandlers(api: () => EasyEdaApi): Record<string, R
       selected = await selectControl.doCrossProbeSelect(
         components.length > 0 ? components : undefined,
         pins.length > 0 ? pins : undefined,
-        nets.length > 0 ? nets : undefined
+        nets.length > 0 ? nets : undefined,
+        true,
+        true
       );
     } else {
       throw apiError(
@@ -207,8 +209,23 @@ export function createWorkspaceHandlers(api: () => EasyEdaApi): Record<string, R
     }
 
     if (action === "get") {
-      const engineInfo = await optionalCall(() => eda.pcb_3DPreview.getEngineInfo?.());
-      const camera = await optionalCall(() => eda.pcb_3DPreview.getCamera?.());
+      // Without an open 3D preview tab the editor never answers these calls.
+      const answer = await Promise.race([
+        Promise.all([
+          optionalCall(() => eda.pcb_3DPreview.getEngineInfo?.()),
+          optionalCall(() => eda.pcb_3DPreview.getCamera?.())
+        ]),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 4000))
+      ]);
+      if (!answer) {
+        return {
+          available: false,
+          action,
+          reason:
+            "The 3D preview did not answer. Open it with easyeda_manage_workspace_view (open_3d_preview) and try again."
+        };
+      }
+      const [engineInfo, camera] = answer;
       return {
         available: true,
         action: "get",

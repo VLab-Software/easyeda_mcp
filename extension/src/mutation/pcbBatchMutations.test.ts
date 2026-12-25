@@ -26,7 +26,8 @@ describe("pcbBatchMutations", () => {
       pcb_PrimitiveLine: { create: createLine },
       pcb_PrimitiveVia: { getAll: vi.fn().mockResolvedValue([]), create: createVia },
       pcb_PrimitivePad: { create: createPad },
-      pcb_PrimitiveArc: { create: createArc },
+      pcb_PrimitivePolyline: { create: createArc },
+      pcb_MathPolygon: { createPolygon: (source: unknown[]) => ({ source }) },
       pcb_PrimitiveString: { create: createString },
       pcb_PrimitivePour: { rebuildAllCopperRegions: rebuildAll }
     };
@@ -73,8 +74,8 @@ describe("pcbBatchMutations", () => {
     expect(createLine).toHaveBeenNthCalledWith(2, "VCC", 1, 1200, 500, 1200, 700, 12, false);
     expect(createVia).toHaveBeenCalledWith("VCC", 1200, 700, 12, 24);
     expect(createPad).toHaveBeenCalledTimes(1);
-    // Argument positions follow PCB_PrimitiveArc.create and PCB_PrimitiveString.create
-    expect(createArc).toHaveBeenCalledWith("", 3, 0, 0, 100, 100, 90, 6, undefined, false);
+    // The editor refuses arcs on the silkscreen, so they are drawn as polylines there.
+    expect(createArc).toHaveBeenCalledWith("", 3, { source: [0, 0, "ARC", 90, 100, 100] }, 6, false);
     expect(createString).toHaveBeenCalledWith(3, 500, 200, "REV 1.0", "default", 45, 6, 3, 0, false, 0, false, false);
     expect(rebuildAll).toHaveBeenCalledTimes(1);
   });

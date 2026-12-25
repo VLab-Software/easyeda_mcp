@@ -26,7 +26,7 @@ describe("advancedExportHandlers & panelHandlers", () => {
 
     const res = (await handlers.exportEdaInterop({ format: "dsn" })) as Record<string, unknown>;
     expect(res.format).toBe("dsn");
-    expect(res.saved).toBe(true);
+    expect(res.saved).toBe("unconfirmed");
     expect(saveFile).toHaveBeenCalledTimes(1);
   });
 

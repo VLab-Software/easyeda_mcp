@@ -147,6 +147,6 @@ describe("projectDocumentMutations & actionHandlers fixes", () => {
 
     expect(impRes.imported).toBe(true);
     expect(impRes.documentUuid).toBe("pcb-target-99");
-    expect(importChanges).toHaveBeenCalledWith("pcb-target-99");
+    expect(importChanges).toHaveBeenCalledWith("pcb-target-99", true);
   });
 });

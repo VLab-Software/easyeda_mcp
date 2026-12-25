@@ -62,10 +62,14 @@ export function registerLibraryTools(server: McpServer, bridge: EditorClient): v
     {
       title: "Prepare IPC Footprint or Symbol Wizard Generation",
       description:
-        "Stage IPC footprint or symbol generation on the active library editor canvas via eda.lib_Footprint.generateFootprintByWizard or eda.lib_Symbol.generateSymbolByWizard (requires EDA v4.1.109+). Requires confirmation via easyeda_confirmed_action.",
+        "Stage IPC footprint or symbol generation on the active library editor canvas (replaces what is drawn there) via eda.lib_Footprint.generateFootprintByWizard or eda.lib_Symbol.generateSymbolByWizard (requires EDA v4.1.109+). Requires confirmation via easyeda_confirmed_action.",
       inputSchema: {
         wizardType: z.enum(["footprint", "symbol"]),
-        wizardParams: z.record(z.string(), z.unknown()),
+        wizardParams: z
+          .record(z.string(), z.unknown())
+          .describe(
+            "Wizard fields, with sizes in mm. 'type' selects the wizard. Symbols: DIP, SIP or QFP with pin counts, such as {type:'DIP', pinsOnLeft:4, pinsOnRight:4}. Footprints: such as {type:'DIP', pins:8, pinPitch:2.54, leadSpan:7.62}. Omitted footprint fields use the wizard's defaults."
+          ),
         target: DocumentTargetSchema.optional(),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MM_PER_MIL } from "../pcbNative.js";
 import { extensionMutations } from "./mutationManager.js";
 import {
   executePcbNetConstraintMutation,
@@ -46,54 +47,55 @@ describe("pcbNetConstraintMutations", () => {
     getState_TargetLength: () => 30.0
   };
 
+  // Lengths below are in mm; the canvas works in mil.
   const mockTracks = [
     {
       getState_PrimitiveId: () => "trk-dp",
       getState_Net: () => "USB_DP",
       getState_StartX: () => 0,
       getState_StartY: () => 0,
-      getState_EndX: () => 20,
+      getState_EndX: () => 20 / MM_PER_MIL,
       getState_EndY: () => 0
     },
     {
       getState_PrimitiveId: () => "trk-dm",
       getState_Net: () => "USB_DM",
       getState_StartX: () => 0,
-      getState_StartY: () => 0.2,
-      getState_EndX: () => 20.05,
-      getState_EndY: () => 0.2
+      getState_StartY: () => 0.2 / MM_PER_MIL,
+      getState_EndX: () => 20.05 / MM_PER_MIL,
+      getState_EndY: () => 0.2 / MM_PER_MIL
     },
     {
       getState_PrimitiveId: () => "trk-d0",
       getState_Net: () => "D0",
       getState_StartX: () => 0,
-      getState_StartY: () => 10,
-      getState_EndX: () => 29.8,
-      getState_EndY: () => 10
+      getState_StartY: () => 10 / MM_PER_MIL,
+      getState_EndX: () => 29.8 / MM_PER_MIL,
+      getState_EndY: () => 10 / MM_PER_MIL
     },
     {
       getState_PrimitiveId: () => "trk-d1",
       getState_Net: () => "D1",
       getState_StartX: () => 0,
-      getState_StartY: () => 12,
-      getState_EndX: () => 30.0,
-      getState_EndY: () => 12
+      getState_StartY: () => 12 / MM_PER_MIL,
+      getState_EndX: () => 30.0 / MM_PER_MIL,
+      getState_EndY: () => 12 / MM_PER_MIL
     },
     {
       getState_PrimitiveId: () => "trk-d2",
       getState_Net: () => "D2",
       getState_StartX: () => 0,
-      getState_StartY: () => 14,
-      getState_EndX: () => 29.9,
-      getState_EndY: () => 14
+      getState_StartY: () => 14 / MM_PER_MIL,
+      getState_EndX: () => 29.9 / MM_PER_MIL,
+      getState_EndY: () => 14 / MM_PER_MIL
     },
     {
       getState_PrimitiveId: () => "trk-d3",
       getState_Net: () => "D3",
       getState_StartX: () => 0,
-      getState_StartY: () => 16,
-      getState_EndX: () => 30.1,
-      getState_EndY: () => 16
+      getState_StartY: () => 16 / MM_PER_MIL,
+      getState_EndX: () => 30.1 / MM_PER_MIL,
+      getState_EndY: () => 16 / MM_PER_MIL
     }
   ];
 

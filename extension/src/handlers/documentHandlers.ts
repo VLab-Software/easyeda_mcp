@@ -34,7 +34,13 @@ export function collectTabsFromTree(node: unknown, splitScreenId?: string): Open
       if (isRecord(tab)) {
         const tabId = typeof tab.tabId === "string" ? tab.tabId : typeof tab.id === "string" ? tab.id : "";
         const documentUuid =
-          typeof tab.documentUuid === "string" ? tab.documentUuid : typeof tab.uuid === "string" ? tab.uuid : "";
+          typeof tab.documentUuid === "string"
+            ? tab.documentUuid
+            : typeof tab.uuid === "string"
+              ? tab.uuid
+              : tabId.includes("@")
+                ? tabId.split("@")[0]
+                : "";
         tabs.push({
           tabId,
           documentUuid,

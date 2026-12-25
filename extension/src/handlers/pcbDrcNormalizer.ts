@@ -165,8 +165,11 @@ export function extractViolationCoordinates(
       : isRecord(rec.errData) && isRecord(rec.errData.position)
         ? rec.errData.position
         : undefined;
-  const directX = numeric(rec.x ?? rec.coordX ?? rec.x1 ?? posObj?.x);
-  const directY = numeric(rec.y ?? rec.coordY ?? rec.y1 ?? posObj?.y);
+  // The native result gives "pos" in units of 10 mil; every other coordinate is in mil.
+  const posX = numeric(posObj?.x);
+  const posY = numeric(posObj?.y);
+  const directX = numeric(rec.x ?? rec.coordX ?? rec.x1) ?? (posX === undefined ? undefined : posX * 10);
+  const directY = numeric(rec.y ?? rec.coordY ?? rec.y1) ?? (posY === undefined ? undefined : posY * 10);
   const directX2 = numeric(rec.x2);
   const directY2 = numeric(rec.y2);
 

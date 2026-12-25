@@ -9,15 +9,14 @@ describe("libraryItemMutations & symbolPinMutations", () => {
     const createSymbol = vi.fn().mockResolvedValue("sym-uuid-1");
     const createFootprint = vi.fn().mockResolvedValue("fp-uuid-1");
     const createDevice = vi.fn().mockResolvedValue("dev-uuid-1");
-    const openDocument = vi.fn().mockResolvedValue("tab-1");
+    const openInEditor = vi.fn().mockResolvedValue("tab-1");
 
     const eda: Record<string, any> = {
       dmt_SelectControl: { getCurrentDocumentInfo: vi.fn().mockResolvedValue(undefined) },
       lib_LibrariesList: { getPersonalLibraryUuid: vi.fn().mockResolvedValue("personal-lib-uuid") },
-      lib_Symbol: { create: createSymbol },
+      lib_Symbol: { create: createSymbol, openInEditor },
       lib_Footprint: { create: createFootprint },
-      lib_Device: { create: createDevice },
-      dmt_EditorControl: { openDocument }
+      lib_Device: { create: createDevice }
     };
 
     const prepSym = await prepareLibraryItemMutation(() => eda, {
@@ -34,7 +33,8 @@ describe("libraryItemMutations & symbolPinMutations", () => {
 
     expect(appliedSym.status).toBe("applied");
     expect(createSymbol).toHaveBeenCalledWith("personal-lib-uuid", "CUSTOM_SENSOR", [], 2, "", undefined);
-    expect(openDocument).toHaveBeenCalledWith("sym-uuid-1");
+    expect(openInEditor).toHaveBeenCalledWith("sym-uuid-1", "personal-lib-uuid");
+    expect(appliedSym.after.opened).toBe(true);
 
     const fpRes = await executeLibraryItemMutation(() => eda, {
       action: "createFootprint",

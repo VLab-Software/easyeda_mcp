@@ -18,6 +18,12 @@ export async function prepareLibraryWizardMutation(
   if (wizardType !== "footprint" && wizardType !== "symbol") {
     throw apiError("invalid_params", `Unsupported wizardType: ${wizardType}. Expected 'footprint' or 'symbol'.`);
   }
+  if (target.documentType !== "unknown" && target.documentType !== wizardType) {
+    throw apiError(
+      "invalid_params",
+      `Open a ${wizardType} in the library editor first. The active document is a ${target.documentType}.`
+    );
+  }
   if (!params.wizardParams || typeof params.wizardParams !== "object") {
     throw apiError("invalid_params", "wizardParams object is required.");
   }
@@ -81,6 +87,13 @@ export async function executeLibraryWizardMutation(
     result = await eda.lib_Symbol.generateSymbolByWizard(operation.wizardParams);
   } else {
     throw apiError("invalid_params", `Unsupported wizardType: ${wizardType}`);
+  }
+
+  if (result === false) {
+    throw apiError(
+      "mutation_rejected",
+      "EasyEDA Pro refused the wizard parameters, or is waiting for a confirmation window about locked items. Check the required fields for this wizard type."
+    );
   }
 
   return {

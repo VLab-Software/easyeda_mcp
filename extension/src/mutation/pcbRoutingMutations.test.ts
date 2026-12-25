@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  clearRouting as clearRoutingOf,
   executePcbLayoutMutation,
   executePcbRoutingMutation,
   fetchLayoutSummary,
@@ -178,12 +179,7 @@ describe("PCB Native Layout & Routing Mutations", () => {
       });
 
       expect(result.executed).toBe(true);
-      expect(autoRoutingMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          nets: ["VCC"],
-          keepExisting: true
-        })
-      );
+      expect(autoRoutingMock).toHaveBeenCalledWith(expect.objectContaining({ RoutingNets: ["VCC"] }));
       expect(result.readback).toMatchObject({
         method: "native",
         totalNets: 2,
@@ -191,6 +187,45 @@ describe("PCB Native Layout & Routing Mutations", () => {
         completionPercent: 100,
         verified: true
       });
+    });
+
+    it("calls the autorouter as a method and reports its failure", async () => {
+      const api = () => ({
+        pcb_Document: {
+          ready: true,
+          async autoRouting(this: any) {
+            return { success: !this.ready };
+          }
+        },
+        dmt_SelectControl: { getCurrentDocumentInfo: vi.fn(async () => ({ uuid: "pcb-doc-1", documentType: 3 })) },
+        pcb_Net: { getAllNetsName: vi.fn(async () => ["GND"]) }
+      });
+      await expect(executePcbRoutingMutation(api, { action: "autoroute" })).rejects.toThrow(/autorouter/);
+    });
+
+    it("clears only the tracks and vias of the given nets and leaves locked ones", async () => {
+      const deleteLines = vi.fn(async () => true);
+      const deleteVias = vi.fn(async () => true);
+      const clearRouting = vi.fn();
+      const result = await clearRoutingOf(
+        {
+          pcb_Document: { clearRouting },
+          pcb_PrimitiveLine: {
+            getAll: async () => [
+              { primitiveId: "a", net: "VCC" },
+              { primitiveId: "b", net: "GND" },
+              { primitiveId: "c", net: "VCC", primitiveLock: true }
+            ],
+            delete: deleteLines
+          },
+          pcb_PrimitiveVia: { getAll: async () => [{ primitiveId: "v", net: "VCC" }], delete: deleteVias }
+        },
+        ["VCC"]
+      );
+      expect(deleteLines).toHaveBeenCalledWith(["a"]);
+      expect(deleteVias).toHaveBeenCalledWith(["v"]);
+      expect(clearRouting).not.toHaveBeenCalled();
+      expect(result).toEqual({ clearedNets: ["VCC"], removedPrimitives: 2 });
     });
 
     it("executes destructive unroute and verifies readback", async () => {
@@ -201,7 +236,7 @@ describe("PCB Native Layout & Routing Mutations", () => {
 
       const api = () => ({
         pcb_Document: {
-          unRoute: unRouteMock
+          clearRouting: unRouteMock
         },
         dmt_SelectControl: {
           getCurrentDocumentInfo: vi.fn(async () => ({
@@ -237,6 +272,18 @@ describe("PCB Native Layout & Routing Mutations", () => {
   });
 
   describe("preparePcbLayoutMutation & executePcbLayoutMutation", () => {
+    it("refuses to lay out only some components, because the editor always moves all of them", async () => {
+      const autoLayout = vi.fn();
+      const api = () => ({
+        pcb_Document: { autoLayout },
+        dmt_SelectControl: { getCurrentDocumentInfo: vi.fn(async () => ({ uuid: "pcb-doc-1", documentType: 3 })) }
+      });
+      await expect(preparePcbLayoutMutation(api, { action: "autolayout", components: ["U1"] })).rejects.toThrow(
+        /whole board/
+      );
+      expect(autoLayout).not.toHaveBeenCalled();
+    });
+
     it("prepares and executes autolayout with readback verification", async () => {
       const autoLayoutMock = vi.fn(async () => true);
 
@@ -256,8 +303,7 @@ describe("PCB Native Layout & Routing Mutations", () => {
       });
 
       const prepared = (await preparePcbLayoutMutation(api, {
-        action: "autolayout",
-        components: ["U1"]
+        action: "autolayout"
       })) as Record<string, any>;
 
       expect(prepared.mutationId).toBeDefined();
@@ -265,12 +311,11 @@ describe("PCB Native Layout & Routing Mutations", () => {
       expect(prepared.action).toBe("autolayout");
 
       const result = await executePcbLayoutMutation(api, {
-        action: "autolayout",
-        components: ["U1"]
+        action: "autolayout"
       });
 
       expect(result.executed).toBe(true);
-      expect(autoLayoutMock).toHaveBeenCalledWith({ components: ["U1"] });
+      expect(autoLayoutMock).toHaveBeenCalledTimes(1);
       expect(result.readback).toMatchObject({
         method: "native",
         totalComponents: 1,
@@ -333,7 +378,7 @@ describe("PCB Native Layout & Routing Mutations", () => {
           }))
         },
         pcb_Document: {
-          unRoute: vi.fn(async () => {
+          clearRouting: vi.fn(async () => {
             isUnrouted = true;
           })
         },

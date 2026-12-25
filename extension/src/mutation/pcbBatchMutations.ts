@@ -1,3 +1,4 @@
+import { createPcbSegment } from "../pcbNative.js";
 import { apiError, ensureApi, isNumber, isRecord, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -403,33 +404,31 @@ export async function executePcbBatchMutation(
         });
         succeeded++;
       } else if (op.type === "createArc") {
-        ensureApi("pcb_PrimitiveArc", "create", eda);
-        const created = await eda.pcb_PrimitiveArc.create(
-          String(op.net ?? ""),
-          op.layer ?? 1,
-          Number(op.startX),
-          Number(op.startY),
-          Number(op.endX),
-          Number(op.endY),
-          Number(op.arcAngle),
-          op.lineWidth ?? 10,
-          undefined,
-          Boolean(op.primitiveLock)
-        );
+        const created = await createPcbSegment(eda, {
+          net: String(op.net ?? ""),
+          layer: Number(op.layer ?? 1),
+          startX: Number(op.startX),
+          startY: Number(op.startY),
+          endX: Number(op.endX),
+          endY: Number(op.endY),
+          arcAngle: Number(op.arcAngle),
+          lineWidth: op.lineWidth,
+          primitiveLock: Boolean(op.primitiveLock)
+        });
         results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
         succeeded++;
       } else if (op.type === "createLine") {
-        ensureApi("pcb_PrimitiveLine", "create", eda);
-        const created = await eda.pcb_PrimitiveLine.create(
-          String(op.net ?? ""),
-          op.layer ?? 3,
-          Number(op.startX),
-          Number(op.startY),
-          Number(op.endX),
-          Number(op.endY),
-          op.lineWidth ?? 10,
-          Boolean(op.primitiveLock)
-        );
+        const created = await createPcbSegment(eda, {
+          net: String(op.net ?? ""),
+          layer: Number(op.layer ?? 3),
+          startX: Number(op.startX),
+          startY: Number(op.startY),
+          endX: Number(op.endX),
+          endY: Number(op.endY),
+          arcAngle: undefined,
+          lineWidth: op.lineWidth,
+          primitiveLock: Boolean(op.primitiveLock)
+        });
         results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
         succeeded++;
       } else if (op.type === "createString") {

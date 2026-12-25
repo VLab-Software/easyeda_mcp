@@ -1,3 +1,4 @@
+import { assertModifyApplied, collectModifyProperties, same } from "./modifyProperties.js";
 import { apiError, ensureApi, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -19,6 +20,16 @@ const VALID_ACTIONS = [
   "deleteCircle",
   "modifyTitleBlock"
 ] as const;
+
+const MODIFY_FIELDS: Record<string, Record<string, string>> = {
+  modifyText: same("x", "y", "content", "rotation", "textColor", "fontName", "fontSize"),
+  modifyRectangle: {
+    x: "topLeftX",
+    y: "topLeftY",
+    ...same("width", "height", "rotation", "color", "fillColor", "lineWidth", "lineType", "fillStyle")
+  },
+  modifyPolygon: same("line", "color", "fillColor", "lineWidth", "lineType")
+};
 
 type SchematicAnnotationAction = (typeof VALID_ACTIONS)[number];
 
@@ -117,7 +128,9 @@ export async function prepareSchematicAnnotationMutation(
     fillStyle: params.fillStyle,
     showTitleBlock: params.showTitleBlock,
     titleBlockData: params.titleBlockData,
-    properties: params.properties
+    properties: MODIFY_FIELDS[action]
+      ? collectModifyProperties(action, params, MODIFY_FIELDS[action])
+      : params.properties
   };
 
   const record = extensionMutations.prepare({
@@ -163,7 +176,8 @@ export async function executeSchematicAnnotationMutation(
       break;
     case "modifyText":
       ensureApi("sch_PrimitiveText", "modify", eda);
-      result = await eda.sch_PrimitiveText.modify(operation.primitiveId, operation.properties ?? {});
+      result = await eda.sch_PrimitiveText.modify(operation.primitiveId, operation.properties);
+      assertModifyApplied(action, operation.properties, result);
       break;
     case "deleteText":
       ensureApi("sch_PrimitiveText", "delete", eda);
@@ -186,7 +200,8 @@ export async function executeSchematicAnnotationMutation(
       break;
     case "modifyRectangle":
       ensureApi("sch_PrimitiveRectangle", "modify", eda);
-      result = await eda.sch_PrimitiveRectangle.modify(operation.primitiveId, operation.properties ?? {});
+      result = await eda.sch_PrimitiveRectangle.modify(operation.primitiveId, operation.properties);
+      assertModifyApplied(action, operation.properties, result);
       break;
     case "deleteRectangle":
       ensureApi("sch_PrimitiveRectangle", "delete", eda);
@@ -203,7 +218,8 @@ export async function executeSchematicAnnotationMutation(
       break;
     case "modifyPolygon":
       ensureApi("sch_PrimitivePolygon", "modify", eda);
-      result = await eda.sch_PrimitivePolygon.modify(operation.primitiveId, operation.properties ?? {});
+      result = await eda.sch_PrimitivePolygon.modify(operation.primitiveId, operation.properties);
+      assertModifyApplied(action, operation.properties, result);
       break;
     case "deletePolygon":
       ensureApi("sch_PrimitivePolygon", "delete", eda);

@@ -1,3 +1,4 @@
+import { milToMm } from "../pcbNative.js";
 import {
   apiError,
   ensureApi,
@@ -280,10 +281,10 @@ export async function fetchPcbDifferentialPairs(
   const getNetPhysicalLength = async (netName: string): Promise<number | undefined> => {
     if (eda.pcb_Net?.getNetLength) {
       const len = await optionalCall(() => eda.pcb_Net.getNetLength(netName));
-      if (typeof len === "number") return Number(len.toFixed(4));
+      if (typeof len === "number") return Number(milToMm(len).toFixed(4));
     }
     const fromTracks = trackLengthsByNet.get(netName);
-    return fromTracks !== undefined ? Number(fromTracks.toFixed(4)) : undefined;
+    return fromTracks !== undefined ? Number(milToMm(fromTracks).toFixed(4)) : undefined;
   };
 
   // 1. Native differential pair API (pcb_DifferentialPair.getAll or official eda.pcb_Drc.getAllDifferentialPairs)
@@ -434,10 +435,10 @@ export async function fetchPcbLengthGroups(
   const getNetPhysicalLength = async (netName: string): Promise<number> => {
     if (eda.pcb_Net?.getNetLength) {
       const len = await optionalCall(() => eda.pcb_Net.getNetLength(netName));
-      if (typeof len === "number") return Number(len.toFixed(4));
+      if (typeof len === "number") return Number(milToMm(len).toFixed(4));
     }
     const fromTracks = trackLengthsByNet.get(netName);
-    return fromTracks !== undefined ? Number(fromTracks.toFixed(4)) : 0;
+    return fromTracks !== undefined ? Number(milToMm(fromTracks).toFixed(4)) : 0;
   };
 
   // 1. Native LengthGroup API (pcb_LengthGroup.getAll or official eda.pcb_Drc.getAllEqualLengthNetGroups)

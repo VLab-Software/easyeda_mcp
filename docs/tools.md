@@ -1041,10 +1041,11 @@ Validates and stages external layout or routing geometries into a safe 2-phase m
 - **`format`** (`"specctra_ses" | "easyeda_router_json" | "easyeda_layout_json" | "dxf"`, **required**): External format to parse and import.
 - **`content`** (`string`, _optional_): Inline file or text content.
 - **`filePath`** (`string`, _optional_): Local filesystem path to the external file.
-- **`targetLayer`** (`number | string`, _optional_): Target layer ID or name (e.g., `10` or `"Border"` for DXF outlines).
+- **`targetLayer`** (`number | string`, _optional_): Target layer ID or name (e.g., `11` or `"Border"` for DXF outlines).
 - **`defaultNet`** (`string`, _optional_): Default net name for unassigned routes.
 - **`layerMapping`** (`object`, _optional_): Dictionary mapping external layer identifiers to EasyEDA layer IDs.
 - **`netMapping`** (`object`, _optional_): Dictionary mapping external net names to project net names.
+- **`unit`** (`"mm" | "mil" | "inch"`, _optional_): Unit of the JSON or DXF coordinates. Default: mm, or the unit the DXF declares. Specctra files declare their own.
 - **`dryRunOnly`** (`boolean`, _optional_, default: `false`): When `true`, validates syntax and returns parsed geometry preview without staging a mutation.
 - **`target`** (`object`, _optional_): Expected document target specification.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -1153,6 +1154,7 @@ Exports a Bill of Materials (BOM) from the active project.
 - **`format`** (`"csv" | "xlsx" | "json"`, _optional_, default: `"csv"`): Output BOM format.
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ---
@@ -1166,6 +1168,7 @@ Exports a netlist from the active schematic or PCB.
 **Parameters:**
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ---
@@ -1178,6 +1181,7 @@ Exports Gerber fabrication files from the active PCB.
 
 **Parameters:**
 - **`fileName`** (`string`, _optional_): Custom output archive filename.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---
@@ -1191,6 +1195,7 @@ Exports a PDF of the active schematic or PCB document.
 **Parameters:**
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---

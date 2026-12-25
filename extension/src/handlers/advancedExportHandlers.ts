@@ -45,6 +45,12 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
       case "3d_shell":
         ensureApi("pcb_ManufactureData", "get3DShellFile", eda);
         file = await eda.pcb_ManufactureData.get3DShellFile(fileName, params.fileType ?? "step");
+        if (!file) {
+          throw apiError(
+            "export_empty_file",
+            "EasyEDA Pro exported no 3D shell. The board needs a 3D shell outline first (Place menu). The editor may be showing a warning that must be closed."
+          );
+        }
         fallbackName = fileName ?? `board_shell.${params.fileType ?? "step"}`;
         betaApi = false;
         break;
@@ -110,7 +116,7 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
     switch (format) {
       case "dsn":
         ensureApi("pcb_ManufactureData", "getDsnFile", eda);
-        file = await eda.pcb_ManufactureData.getDsnFile(fileName);
+        file = await eda.pcb_ManufactureData.getDsnFile(fileName ?? "board");
         fallbackName = fileName ?? "board.dsn";
         break;
       case "altium":

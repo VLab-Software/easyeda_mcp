@@ -48,7 +48,7 @@ describe("workspaceHandlers", () => {
     expect(res.scope).toBe("pcb");
     expect(res.selected).toBe(true);
     expect(res.zoomed).toBe(true);
-    expect(doCrossProbeSelect).toHaveBeenCalledWith(["U1"], undefined, ["GND"]);
+    expect(doCrossProbeSelect).toHaveBeenCalledWith(["U1"], undefined, ["GND"], true, true);
   });
 
   it("handles 3D camera get and set gracefully", async () => {

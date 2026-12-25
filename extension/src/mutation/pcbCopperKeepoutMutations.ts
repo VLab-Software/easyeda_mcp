@@ -338,6 +338,9 @@ function buildComplexPolygonFromPoints(eda: EasyEdaApi, points: Array<{ x: numbe
   for (let i = 1; i < points.length; i++) {
     polyArgs.push(points[i].x, points[i].y);
   }
+  // The editor only accepts closed outlines.
+  const last = points[points.length - 1];
+  if (last.x !== points[0].x || last.y !== points[0].y) polyArgs.push(points[0].x, points[0].y);
   return eda.pcb_MathPolygon.createPolygon(polyArgs);
 }
 
@@ -345,9 +348,15 @@ function mapKeepoutTypeToRuleTypes(keepoutType?: string): number[] {
   const t = String(keepoutType ?? "all").toLowerCase();
   if (t.includes("comp")) return [2];
   if (t.includes("track") || t.includes("rout") || t.includes("wire")) return [5];
-  if (t.includes("via")) return [3];
-  if (t.includes("pour") || t.includes("copper")) return [4];
-  return [1, 2, 3, 4, 5];
+  if (t.includes("via")) {
+    throw apiError(
+      "invalid_params",
+      "EasyEDA Pro has no via-only keepout. Use keepoutType components, tracks, copper or all."
+    );
+  }
+  // EPCB_PrimitiveRegionRuleType: 2 components, 5 wires, 6 fills, 7 pours, 8 inner planes.
+  if (t.includes("pour") || t.includes("copper")) return [6, 7];
+  return [2, 5, 6, 7, 8];
 }
 
 export function normalizeKeepout(raw: unknown, includeRaw = false): NormalizedKeepout | null {
@@ -900,7 +909,7 @@ export async function executePcbCopperKeepoutMutation(
 
       if ((eda as any).pcb_PrimitivePour?.create) {
         const polygon = buildComplexPolygonFromPoints(eda, op.points) ?? op.points;
-        const fillMethod = op.fillType === "hatched" || op.fillType === "grid" ? "grid" : "solid";
+        const fillMethod = op.fillType === "hatched" || op.fillType === "grid" ? "90grid" : "solid";
         const res = await (eda as any).pcb_PrimitivePour.create(
           op.net,
           op.layer,

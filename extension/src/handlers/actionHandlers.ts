@@ -16,7 +16,10 @@ import {
   executePcbLayoutMutation,
   executePcbRoutingMutation,
   fetchLayoutSummary,
-  fetchRoutingSummary
+  fetchRoutingSummary,
+  clearRouting,
+  runAutoLayout,
+  runAutoRouting
 } from "../mutation/pcbRoutingMutations.js";
 import { executePcbTrackViaMutation } from "../mutation/pcbTrackViaMutations.js";
 import { executeProjectDocumentMutation } from "../mutation/projectDocumentMutations.js";
@@ -255,10 +258,10 @@ export function createActionHandlers(
     if (action === "importChanges") {
       ensureApi("pcb_Document", "importChanges", eda);
       const targetUuid = params.params?.uuid ?? params.uuid ?? documentUuid;
-      await eda.pcb_Document.importChanges(targetUuid);
+      const imported = await eda.pcb_Document.importChanges(targetUuid, true);
       return {
         action,
-        imported: true,
+        imported: imported !== false,
         documentUuid: targetUuid,
         target: documentIdentity
       };
@@ -280,8 +283,7 @@ export function createActionHandlers(
       if (!eda.pcb_Document?.autoRouting && !eda.pcb_Document?.autoRoute) {
         ensureApi("pcb_Document", "autoRouting", eda);
       }
-      const routeFn = eda.pcb_Document.autoRouting ?? eda.pcb_Document.autoRoute;
-      await routeFn(params.params ?? {});
+      await runAutoRouting(eda, params.params ?? {});
       const routingStatus = await fetchRoutingSummary(api);
       return {
         action: "autoroute",
@@ -305,11 +307,7 @@ export function createActionHandlers(
         };
       }
 
-      const layoutFn = eda.pcb_Document?.autoLayout ?? eda.pcb_Document?.autoPlace;
-      if (!layoutFn) {
-        ensureApi("pcb_Document", "autoLayout", eda);
-      }
-      await layoutFn(params.params ?? {});
+      await runAutoLayout(eda, params.params?.components);
       const layoutStatus = await fetchLayoutSummary(api);
       return {
         action: "autolayout",
@@ -321,11 +319,7 @@ export function createActionHandlers(
     }
 
     if (action === "unroute") {
-      const unrouteFn = eda.pcb_Document?.unRoute ?? eda.pcb_Document?.unroute ?? eda.pcb_Document?.clearRouting;
-      if (!unrouteFn) {
-        ensureApi("pcb_Document", "unRoute", eda);
-      }
-      await unrouteFn(params.params ?? {});
+      await clearRouting(eda, params.params?.nets);
       const routingStatus = await fetchRoutingSummary(api);
       return {
         action: "unroute",

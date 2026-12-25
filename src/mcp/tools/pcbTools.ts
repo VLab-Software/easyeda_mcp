@@ -607,7 +607,10 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         height: z.number().positive().optional().describe("Shortcut height in mm for rectangular area."),
         clearance: z.number().positive().optional().describe("Clearance spacing in mm (for copper zones)."),
         fillType: z.string().optional().describe("Fill style for copper zones: 'solid', 'grid', or 'none'."),
-        keepoutType: z.string().optional().describe("Keepout restriction type: 'all', 'track', 'via', 'copper', etc."),
+        keepoutType: z
+          .string()
+          .optional()
+          .describe("Keepout restriction type: 'all', 'components', 'track' or 'copper'."),
         properties: z
           .record(z.string(), z.unknown())
           .optional()
@@ -875,7 +878,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
           .union([z.number(), z.string()])
           .optional()
           .describe(
-            "Default or target PCB layer for imported geometries (default: 1 for Top, 10 for BoardOutline/DXF)."
+            "Default or target PCB layer for imported geometries (default: 1 for Top, 11 for BoardOutline/DXF)."
           ),
         defaultNet: z.string().optional().describe("Default net name for imported routing traces."),
         layerMapping: z
@@ -886,6 +889,12 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
           .record(z.string(), z.string())
           .optional()
           .describe("Dictionary mapping external net names to project net names."),
+        unit: z
+          .enum(["mm", "mil", "inch"])
+          .optional()
+          .describe(
+            "Unit of the JSON or DXF coordinates. Default: mm, or the unit the DXF declares. Specctra files declare their own."
+          ),
         dryRunOnly: z
           .boolean()
           .default(false)

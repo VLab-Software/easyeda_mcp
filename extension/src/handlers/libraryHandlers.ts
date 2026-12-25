@@ -1,3 +1,4 @@
+import { convertBlobToDataUrl } from "./documentHandlers.js";
 import { apiError, ensureApi, optionalCall, sanitize, toArray } from "../helpers.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
@@ -133,7 +134,7 @@ export function createLibraryHandlers(api: () => EasyEdaApi): Record<string, Rpc
         libraryUuid: sanitize(libraryUuid),
         asset: sanitize(asset),
         ...(geometry !== undefined ? { geometry: sanitize(geometry) } : {}),
-        ...(renderImage !== undefined ? { renderImage: sanitize(renderImage) } : {})
+        ...(renderImage ? { renderImage: (await convertBlobToDataUrl(renderImage)).dataUrl } : {})
       };
     }
 
@@ -154,7 +155,7 @@ export function createLibraryHandlers(api: () => EasyEdaApi): Record<string, Rpc
         libraryUuid: sanitize(libraryUuid),
         asset: sanitize(asset),
         ...(geometry !== undefined ? { geometry: sanitize(geometry) } : {}),
-        ...(renderImage !== undefined ? { renderImage: sanitize(renderImage) } : {})
+        ...(renderImage ? { renderImage: (await convertBlobToDataUrl(renderImage)).dataUrl } : {})
       };
     }
 

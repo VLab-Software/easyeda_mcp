@@ -293,6 +293,17 @@ function requirePrimitiveId(created: any, type: string): string {
   return String(id);
 }
 
+/** Any other value makes createNetPort hang in the editor, so unknown ones are rejected. */
+export function toNetPortDirection(value: unknown): "IN" | "OUT" | "BI" {
+  const key = String(value ?? "BI")
+    .trim()
+    .toUpperCase();
+  if (key === "IN" || key === "INPUT") return "IN";
+  if (key === "OUT" || key === "OUTPUT") return "OUT";
+  if (["BI", "BIDIRECTIONAL", "INOUT", "UNSPECIFIED", ""].includes(key)) return "BI";
+  throw apiError("invalid_params", `Unsupported port type "${String(value)}". Use input, output or bidirectional.`);
+}
+
 export async function executeSchematicBatchMutation(
   api: () => EasyEdaApi,
   operation: Record<string, any>
@@ -420,7 +431,7 @@ export async function executeSchematicBatchMutation(
           y = resolved.y + (isNumber(op.offsetY) ? Number(op.offsetY) : 0);
         }
 
-        const direction = String(op.portType ?? op.direction ?? "BI");
+        const direction = toNetPortDirection(op.portType ?? op.direction);
         let created: unknown;
         if (eda.sch_PrimitiveComponent?.createNetPort) {
           created = await eda.sch_PrimitiveComponent.createNetPort(

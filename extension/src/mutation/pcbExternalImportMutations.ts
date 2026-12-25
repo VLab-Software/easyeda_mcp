@@ -1,3 +1,4 @@
+import { createPcbSegment, MM_PER_MIL } from "../pcbNative.js";
 import { apiError, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -65,9 +66,38 @@ export interface PrepareExternalImportParams {
   defaultNet?: string;
   layerMapping?: Record<string, number | string>;
   netMapping?: Record<string, string>;
+  /** Unit of the JSON and DXF coordinates. DXF files that declare their unit do not need it. */
+  unit?: ImportUnit;
   dryRunOnly?: boolean;
   target?: Record<string, unknown>;
   timeoutMs?: number;
+}
+
+const MM_PER_UNIT = { mm: 1, mil: MM_PER_MIL, inch: 25.4 };
+export type ImportUnit = keyof typeof MM_PER_UNIT;
+
+function scaleParsed(data: ParsedExternalData, factor: number): ParsedExternalData {
+  if (factor === 1) return data;
+  const scale = <T extends object>(item: T, keys: string[]): T => {
+    const copy: Record<string, any> = { ...item };
+    for (const key of keys) if (typeof copy[key] === "number") copy[key] *= factor;
+    return copy as T;
+  };
+  const ends = ["startX", "startY", "endX", "endY"];
+  return {
+    ...data,
+    tracks: data.tracks.map((item) => scale(item, [...ends, "width"])),
+    vias: data.vias.map((item) => scale(item, ["x", "y", "diameter", "hole"])),
+    placements: data.placements.map((item) => scale(item, ["x", "y"])),
+    lines: data.lines.map((item) => scale(item, ends)),
+    boundingBox: scale(data.boundingBox, ["minX", "minY", "maxX", "maxY"])
+  };
+}
+
+/** Millimetres per DXF unit, from the $INSUNITS header (1 inch, 4 mm, 5 cm, 6 m, 9 mil). */
+function dxfDeclaredScale(content: string): number | undefined {
+  const code = content.match(/\$INSUNITS\s+70\s+(\d+)/)?.[1];
+  return ({ "1": 25.4, "4": 1, "5": 10, "6": 1000, "9": MM_PER_MIL } as Record<string, number>)[code ?? ""];
 }
 
 /**
@@ -87,10 +117,11 @@ export function resolveLayerId(
   const lower = String(rawLayer).trim().toLowerCase();
   if (lower === "top" || lower === "toplayer" || lower === "f.cu" || lower === "1") return 1;
   if (lower === "bottom" || lower === "bottomlayer" || lower === "b.cu" || lower === "2") return 2;
-  if (lower === "inner1" || lower === "in1.cu") return 3;
-  if (lower === "inner2" || lower === "in2.cu") return 4;
+  // Inner copper layers start at 15 (3 and 4 are the silkscreens).
+  const inner = lower.match(/^(?:inner(?:layer)?\s*|in)(\d+)(?:\.cu)?$/);
+  if (inner && Number(inner[1]) >= 1 && Number(inner[1]) <= 32) return 14 + Number(inner[1]);
   if (lower === "border" || lower === "boardoutline" || lower === "edge.cuts" || lower === "11") return 11;
-  if (lower === "mechanical" || lower === "dimension") return 99;
+  if (lower === "mechanical" || lower === "dimension") return 14;
 
   const parsedNum = Number(rawLayer);
   return Number.isFinite(parsedNum) ? parsedNum : defaultLayer;
@@ -246,7 +277,8 @@ export function parseSpecctraSes(
 export function parseEasyEdaRouterJson(
   rawContent: string | Record<string, any>,
   layerMapping?: Record<string, number | string>,
-  netMapping?: Record<string, string>
+  netMapping?: Record<string, string>,
+  mmPerUnit = 1
 ): ParsedExternalData {
   let json: Record<string, any>;
   if (typeof rawContent === "string") {
@@ -289,7 +321,7 @@ export function parseEasyEdaRouterJson(
     const layer = resolveLayerId(route.layer as any, layerMapping, 1);
     layersSet.add(String(layer));
 
-    const width = numeric(route.width) ?? 0.25;
+    const width = numeric(route.width) ?? 0.25 / mmPerUnit;
 
     // Point sequence
     if (Array.isArray(route.points) && route.points.length >= 2) {
@@ -354,8 +386,8 @@ export function parseEasyEdaRouterJson(
         net,
         x,
         y,
-        diameter: numeric(via.diameter) ?? 0.6,
-        hole: numeric(via.hole ?? via.holeDiameter) ?? 0.3
+        diameter: numeric(via.diameter) ?? 0.6 / mmPerUnit,
+        hole: numeric(via.hole ?? via.holeDiameter) ?? 0.3 / mmPerUnit
       });
     }
   }
@@ -476,10 +508,11 @@ export function parseDxf(
     if (y > maxY) maxY = y;
   }
 
+  // Codes and values alternate, so an empty value must keep its line.
   const linesRaw = content
+    .trim()
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
+    .map((l) => l.trim());
   let i = 0;
 
   while (i < linesRaw.length) {
@@ -620,21 +653,27 @@ export function validateAndParseExternalContent(
     targetLayer?: number | string;
     layerMapping?: Record<string, number | string>;
     netMapping?: Record<string, string>;
+    unit?: ImportUnit;
   } = {}
 ): ParsedExternalData {
   if (!content || typeof content !== "string" || !content.trim()) {
     throw apiError("empty_content", "External file content is empty.");
   }
 
+  // Parsed data is always in mm. A given unit describes the JSON or DXF numbers, defaults included.
+  const factor = options.unit ? MM_PER_UNIT[options.unit] : 1;
   switch (format) {
     case "specctra_ses":
       return parseSpecctraSes(content, options.layerMapping, options.netMapping);
     case "easyeda_router_json":
-      return parseEasyEdaRouterJson(content, options.layerMapping, options.netMapping);
+      return scaleParsed(parseEasyEdaRouterJson(content, options.layerMapping, options.netMapping, factor), factor);
     case "easyeda_layout_json":
-      return parseEasyEdaLayoutJson(content, options.layerMapping);
+      return scaleParsed(parseEasyEdaLayoutJson(content, options.layerMapping), factor);
     case "dxf":
-      return parseDxf(content, options.targetLayer ?? 11, options.layerMapping);
+      return scaleParsed(
+        parseDxf(content, options.targetLayer ?? 11, options.layerMapping),
+        options.unit ? factor : (dxfDeclaredScale(content) ?? 1)
+      );
     default:
       throw apiError("unsupported_format", `Unsupported external format: ${String(format)}`);
   }
@@ -667,7 +706,8 @@ export async function preparePcbExternalImportMutation(
   const parsed = validateAndParseExternalContent(params.format, params.content ?? "", {
     targetLayer: params.targetLayer,
     layerMapping: params.layerMapping,
-    netMapping: params.netMapping
+    netMapping: params.netMapping,
+    unit: params.unit
   });
 
   if (parsed.totalPrimitives === 0) {
@@ -678,6 +718,8 @@ export async function preparePcbExternalImportMutation(
   let initialTracksCount = 0;
   if (eda.pcb_PrimitiveTrack?.getAll) {
     initialTracksCount = toArray(await optionalCall(() => eda.pcb_PrimitiveTrack.getAll())).length;
+  } else if (eda.pcb_PrimitiveLine?.getAll) {
+    initialTracksCount = toArray(await optionalCall(() => eda.pcb_PrimitiveLine.getAll())).length;
   }
   let initialViasCount = 0;
   if (eda.pcb_PrimitiveVia?.getAll) {
@@ -703,7 +745,7 @@ export async function preparePcbExternalImportMutation(
     linesToCreate: parsed.lines.length,
     netsAffected: parsed.nets,
     layersAffected: parsed.layers,
-    boundingBox: parsed.boundingBox,
+    boundingBox: { ...parsed.boundingBox, unit: "mm" },
     totalPrimitivesToImport: parsed.totalPrimitives,
     impact: `Import ${parsed.totalPrimitives} external primitives (${parsed.tracks.length} tracks, ${parsed.vias.length} vias, ${parsed.placements.length} placements, ${parsed.lines.length} lines) onto active PCB.`,
     scope: `PCB: ${currentTarget.documentName ?? currentTarget.documentId ?? "active document"}`,
@@ -767,17 +809,20 @@ export async function executePcbExternalImportMutation(
   expectedBefore?: unknown
 ): Promise<{ executed: true; readback: Record<string, unknown> }> {
   const eda = api();
-  const parsedData = (op.parsedData ?? op.operation?.parsedData) as ParsedExternalData;
+  const parsedMm = (op.parsedData ?? op.operation?.parsedData) as ParsedExternalData;
 
-  if (!parsedData) {
+  if (!parsedMm) {
     throw apiError("invalid_operation", "Missing parsed external data in import mutation operation.");
   }
+  // The files are parsed to mm; the canvas works in mil.
+  const parsedData = scaleParsed(parsedMm, 1 / MM_PER_MIL);
 
   const format = parsedData.format;
   const createdTrackIds: string[] = [];
   const createdViaIds: string[] = [];
   const createdLineIds: string[] = [];
   const modifiedComponents: string[] = [];
+  const missingComponents: string[] = [];
 
   // 1. Execute layout placements
   if (parsedData.placements.length > 0) {
@@ -803,6 +848,8 @@ export async function executePcbExternalImportMutation(
           layer: plc.layer ?? targetComp.getState_Layer?.() ?? 1
         });
         modifiedComponents.push(plc.designator);
+      } else {
+        missingComponents.push(plc.designator);
       }
     }
   }
@@ -860,7 +907,14 @@ export async function executePcbExternalImportMutation(
     }
     for (const ln of parsedData.lines) {
       const res = eda.pcb_PrimitiveLine?.create
-        ? await eda.pcb_PrimitiveLine.create("", ln.layer, ln.startX, ln.startY, ln.endX, ln.endY, 8, false)
+        ? await createPcbSegment(eda, {
+            layer: Number(ln.layer),
+            startX: ln.startX,
+            startY: ln.startY,
+            endX: ln.endX,
+            endY: ln.endY,
+            lineWidth: 8
+          })
         : await eda.pcb_PrimitiveTrack.create({
             layer: ln.layer,
             startX: ln.startX,
@@ -908,14 +962,19 @@ export async function executePcbExternalImportMutation(
     executed: true,
     readback: {
       format,
-      createdTracksCount: createdTrackIds.length > 0 ? createdTrackIds.length : expectedTracks,
-      createdViasCount: createdViaIds.length > 0 ? createdViaIds.length : expectedVias,
-      createdLinesCount: createdLineIds.length > 0 ? createdLineIds.length : parsedData.lines.length,
+      createdTracksCount: createdTrackIds.length,
+      createdViasCount: createdViaIds.length,
+      createdLinesCount: createdLineIds.length,
       modifiedComponentsCount: modifiedComponents.length,
+      ...(missingComponents.length > 0 ? { componentsNotOnBoard: missingComponents } : {}),
       totalImportedPrimitives: parsedData.totalPrimitives,
       finalTracksTotal: finalTracksCount,
       finalViasTotal: finalViasCount,
-      verified: true
+      verified:
+        createdTrackIds.length === expectedTracks &&
+        createdViaIds.length === expectedVias &&
+        createdLineIds.length === parsedData.lines.length &&
+        missingComponents.length === 0
     }
   };
 }

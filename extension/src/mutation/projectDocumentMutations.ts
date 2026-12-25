@@ -283,6 +283,20 @@ export async function executeProjectDocumentMutation(
         await optionalCall(() => eda.dmt_Project?.waitForReady?.());
       }
 
+      // The editor names the board itself, so apply the requested name and read back what exists.
+      const listBoards = async () =>
+        toArray(await optionalCall(() => eda.dmt_Board?.getAllBoardsInfo?.())) as Array<Record<string, any>>;
+      let boards = await listBoards();
+      const currentName = boards.length === 1 ? pickString(boards[0], ["name"]) : undefined;
+      if (boardName && currentName && currentName !== boardName && eda.dmt_Board?.modifyBoardName) {
+        await optionalCall(() => eda.dmt_Board.modifyBoardName(currentName, boardName));
+        await optionalCall(() => eda.dmt_Project?.waitForReady?.());
+        boards = await listBoards();
+      }
+      const linkedBoard = boards.find(
+        (board) => extractUuid(board.schematic) === schematicUuid && (!pcbUuid || extractUuid(board.pcb) === pcbUuid)
+      );
+
       const pages = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicPagesInfo?.()));
       let schematicPageUuid = pages.length > 0 ? extractUuid(pages[0]) : undefined;
       if (!schematicPageUuid && schematicUuid && eda.dmt_Schematic?.createSchematicPage) {
@@ -292,8 +306,12 @@ export async function executeProjectDocumentMutation(
       let openedDocumentUuid: string | undefined;
       const docToOpen = schematicPageUuid ?? schematicUuid;
       if (operation.openSchematic !== false && docToOpen && eda.dmt_EditorControl?.openDocument) {
-        await optionalCall(() => eda.dmt_EditorControl.openDocument(docToOpen));
-        openedDocumentUuid = docToOpen;
+        // Right after creation the editor may not accept the document yet, so try a second time.
+        for (let attempt = 0; attempt < 2 && !openedDocumentUuid; attempt++) {
+          if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1_000));
+          const tabId = await optionalCall(() => eda.dmt_EditorControl.openDocument(docToOpen));
+          if (tabId) openedDocumentUuid = docToOpen;
+        }
       }
 
       const currentDocInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
@@ -304,7 +322,9 @@ export async function executeProjectDocumentMutation(
           action,
           projectUuid: sanitize(projectUuid),
           projectFriendlyName: operation.projectFriendlyName,
-          boardName: boardName ?? sanitize(boardResult),
+          boardName: linkedBoard?.name ?? sanitize(boardResult),
+          boardLinked: Boolean(linkedBoard),
+          ...(boardName && linkedBoard && linkedBoard.name !== boardName ? { requestedBoardName: boardName } : {}),
           schematicUuid,
           schematicPageUuid,
           pcbUuid,

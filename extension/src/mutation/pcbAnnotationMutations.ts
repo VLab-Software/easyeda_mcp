@@ -1,3 +1,5 @@
+import { createPcbSegment, deletePcbSegment, modifyPcbPolylineSegment } from "../pcbNative.js";
+import { assertModifyApplied, collectModifyProperties, same } from "./modifyProperties.js";
 import { apiError, ensureApi, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -46,6 +48,31 @@ export function toPcbPolygon(eda: EasyEdaApi, source: unknown): unknown {
   }
   return polygon;
 }
+
+const DIMENSION_TYPES: Record<string, string> = {
+  length: "Length Dimension",
+  radius: "Radius Dimension",
+  angle: "Protractor Dimension"
+};
+
+/** Accepts length, radius or angle as well as the editor's own names. */
+function toDimensionType(value: unknown): string {
+  const name = String(value ?? "length").trim();
+  const known = DIMENSION_TYPES[name.toLowerCase()] ?? Object.values(DIMENSION_TYPES).find((type) => type === name);
+  if (!known) throw apiError("invalid_params", "dimensionType must be length, radius or angle.");
+  return known;
+}
+
+const MODIFY_FIELDS: Record<string, Record<string, string>> = {
+  modifyString: {
+    fontName: "fontFamily",
+    ...same("layer", "x", "y", "text", "fontSize", "lineWidth", "rotation", "primitiveLock")
+  },
+  modifyDimension: { coordinates: "coordinateSet", ...same("layer", "dimensionType", "lineWidth", "primitiveLock") },
+  modifyFill: { polygon: "complexPolygon", ...same("layer", "net", "lineWidth", "primitiveLock") },
+  modifyArc: same("layer", "net", "startX", "startY", "endX", "endY", "arcAngle", "lineWidth", "primitiveLock"),
+  modifyLine: same("layer", "net", "startX", "startY", "endX", "endY", "lineWidth", "primitiveLock")
+};
 
 type PcbAnnotationAction = (typeof VALID_ACTIONS)[number];
 
@@ -133,7 +160,9 @@ export async function preparePcbAnnotationMutation(
     primitiveLock: params.primitiveLock,
     polygon: params.polygon,
     net: params.net,
-    properties: params.properties
+    properties: MODIFY_FIELDS[action]
+      ? collectModifyProperties(action, params, MODIFY_FIELDS[action])
+      : params.properties
   };
 
   const record = extensionMutations.prepare({
@@ -177,7 +206,8 @@ export async function executePcbAnnotationMutation(
       break;
     case "modifyString":
       ensureApi("pcb_PrimitiveString", "modify", eda);
-      result = await eda.pcb_PrimitiveString.modify(operation.primitiveId, operation.properties ?? {});
+      result = await eda.pcb_PrimitiveString.modify(operation.primitiveId, operation.properties);
+      assertModifyApplied(action, operation.properties, result);
       break;
     case "deleteString":
       ensureApi("pcb_PrimitiveString", "delete", eda);
@@ -186,7 +216,7 @@ export async function executePcbAnnotationMutation(
     case "createDimension":
       ensureApi("pcb_PrimitiveDimension", "create", eda);
       result = await eda.pcb_PrimitiveDimension.create(
-        operation.dimensionType,
+        toDimensionType(operation.dimensionType),
         operation.coordinates,
         operation.layer,
         operation.properties?.unit,
@@ -197,7 +227,8 @@ export async function executePcbAnnotationMutation(
       break;
     case "modifyDimension":
       ensureApi("pcb_PrimitiveDimension", "modify", eda);
-      result = await eda.pcb_PrimitiveDimension.modify(operation.primitiveId, operation.properties ?? {});
+      result = await eda.pcb_PrimitiveDimension.modify(operation.primitiveId, operation.properties);
+      assertModifyApplied(action, operation.properties, result);
       break;
     case "deleteDimension":
       ensureApi("pcb_PrimitiveDimension", "delete", eda);
@@ -211,55 +242,40 @@ export async function executePcbAnnotationMutation(
     }
     case "modifyFill":
       ensureApi("pcb_PrimitiveFill", "modify", eda);
-      result = await eda.pcb_PrimitiveFill.modify(operation.primitiveId, operation.properties ?? {});
+      result = await eda.pcb_PrimitiveFill.modify(operation.primitiveId, operation.properties);
+      assertModifyApplied(action, operation.properties, result);
       break;
     case "deleteFill":
       ensureApi("pcb_PrimitiveFill", "delete", eda);
       result = await eda.pcb_PrimitiveFill.delete(operation.primitiveId);
       break;
     case "createArc":
-      ensureApi("pcb_PrimitiveArc", "create", eda);
-      result = await eda.pcb_PrimitiveArc.create(
-        operation.net ?? "",
-        operation.layer ?? 1,
-        operation.startX,
-        operation.startY,
-        operation.endX,
-        operation.endY,
-        operation.arcAngle,
-        operation.lineWidth ?? 10,
-        undefined,
-        Boolean(operation.primitiveLock)
-      );
+      result = await createPcbSegment(eda, { ...operation, layer: operation.layer ?? 1 } as any);
       break;
     case "modifyArc":
-      ensureApi("pcb_PrimitiveArc", "modify", eda);
-      result = await eda.pcb_PrimitiveArc.modify(operation.primitiveId, operation.properties ?? {});
+      result = await modifyPcbPolylineSegment(eda, operation.primitiveId, operation.properties);
+      if (!result) {
+        ensureApi("pcb_PrimitiveArc", "modify", eda);
+        result = await eda.pcb_PrimitiveArc.modify(operation.primitiveId, operation.properties);
+        assertModifyApplied(action, operation.properties, result);
+      }
       break;
     case "deleteArc":
-      ensureApi("pcb_PrimitiveArc", "delete", eda);
-      result = await eda.pcb_PrimitiveArc.delete(operation.primitiveId);
+      result = await deletePcbSegment(eda, "pcb_PrimitiveArc", operation.primitiveId);
       break;
     case "createLine":
-      ensureApi("pcb_PrimitiveLine", "create", eda);
-      result = await eda.pcb_PrimitiveLine.create(
-        operation.net ?? "",
-        operation.layer ?? 3,
-        operation.startX,
-        operation.startY,
-        operation.endX,
-        operation.endY,
-        operation.lineWidth ?? 10,
-        Boolean(operation.primitiveLock)
-      );
+      result = await createPcbSegment(eda, { ...operation, layer: operation.layer ?? 3, arcAngle: undefined } as any);
       break;
     case "modifyLine":
-      ensureApi("pcb_PrimitiveLine", "modify", eda);
-      result = await eda.pcb_PrimitiveLine.modify(operation.primitiveId, operation.properties ?? {});
+      result = await modifyPcbPolylineSegment(eda, operation.primitiveId, operation.properties);
+      if (!result) {
+        ensureApi("pcb_PrimitiveLine", "modify", eda);
+        result = await eda.pcb_PrimitiveLine.modify(operation.primitiveId, operation.properties);
+        assertModifyApplied(action, operation.properties, result);
+      }
       break;
     case "deleteLine":
-      ensureApi("pcb_PrimitiveLine", "delete", eda);
-      result = await eda.pcb_PrimitiveLine.delete(operation.primitiveId);
+      result = await deletePcbSegment(eda, "pcb_PrimitiveLine", operation.primitiveId);
       break;
     default:
       throw apiError("invalid_params", `Unsupported PCB annotation action: ${action}`);

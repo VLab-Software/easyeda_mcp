@@ -138,9 +138,17 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
     };
   }
 
+  function requireNetName(params: Record<string, any>): string {
+    const name = String(params.net ?? params.query ?? "").trim();
+    if (!name) {
+      throw apiError("missing_net", "net is required to trace a schematic net.");
+    }
+    return name;
+  }
+
   async function traceNetTool(params: Record<string, any>): Promise<Record<string, unknown>> {
     const snapshot = await getOrFetchSnapshot(params, params.includeRaw === true);
-    const result = traceNet(snapshot, String(params.query ?? ""));
+    const result = traceNet(snapshot, requireNetName(params));
     return {
       snapshotId: snapshot.snapshotId,
       target: snapshot.target,

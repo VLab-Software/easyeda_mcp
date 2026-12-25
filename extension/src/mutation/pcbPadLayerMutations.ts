@@ -1,3 +1,4 @@
+import { assertModifyApplied, collectModifyProperties, same } from "./modifyProperties.js";
 import { apiError, ensureApi, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -41,7 +42,13 @@ export async function preparePcbPadMutation(
     padShape: params.padShape,
     net: params.net ?? "",
     hole: params.hole,
-    properties: params.properties
+    properties:
+      action === "modifyPad"
+        ? collectModifyProperties(action, params, {
+            padShape: "pad",
+            ...same("layer", "padNumber", "x", "y", "rotation", "net", "hole")
+          })
+        : params.properties
   };
 
   const record = extensionMutations.prepare({
@@ -86,7 +93,8 @@ export async function executePcbPadMutation(
     );
   } else if (action === "modifyPad") {
     ensureApi("pcb_PrimitivePad", "modify", eda);
-    result = await eda.pcb_PrimitivePad.modify(operation.primitiveId, operation.properties ?? {});
+    result = await eda.pcb_PrimitivePad.modify(operation.primitiveId, operation.properties);
+    assertModifyApplied(action, operation.properties, result);
   } else if (action === "deletePad") {
     ensureApi("pcb_PrimitivePad", "delete", eda);
     result = await eda.pcb_PrimitivePad.delete(operation.primitiveId);
@@ -204,6 +212,12 @@ export async function executePcbLayerMutation(
     case "modify_layer":
       ensureApi("pcb_Layer", "modifyLayer", eda);
       result = await eda.pcb_Layer.modifyLayer(operation.layer, operation.properties ?? {});
+      if (result === false) {
+        throw apiError(
+          "mutation_rejected",
+          "EasyEDA Pro refused the layer change. Only inner and custom layers can be renamed or change type."
+        );
+      }
       break;
     default:
       throw apiError("invalid_params", `Unsupported PCB layer subAction: ${subAction}`);

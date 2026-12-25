@@ -54,7 +54,13 @@ export function createPanelHandlers(api: () => EasyEdaApi): Record<string, RpcHa
               dimensions: primitiveCollections.dimensions.length,
               images: primitiveCollections.images.length
             },
-            primitives: sanitize(primitiveCollections)
+            primitives: sanitize(primitiveCollections),
+            ...(eda.pnl_PrimitiveRectangle
+              ? {}
+              : {
+                  primitivesAvailable: false,
+                  note: "This EasyEDA Pro version does not let extensions read what is drawn on a panel, so the counts above say nothing about its contents."
+                })
           }
         : {})
     };

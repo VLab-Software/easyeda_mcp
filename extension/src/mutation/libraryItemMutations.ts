@@ -136,10 +136,16 @@ export async function executeLibraryItemMutation(
   }
 
   const uuidStr = typeof createdUuid === "string" && createdUuid.trim() ? createdUuid.trim() : undefined;
+  // Library documents do not open through dmt_EditorControl.openDocument.
+  const library = action === "createSymbol" ? eda.lib_Symbol : action === "createFootprint" ? eda.lib_Footprint : null;
   let opened = false;
-  if (operation.openAfterCreate && uuidStr && eda.dmt_EditorControl?.openDocument) {
-    await optionalCall(() => eda.dmt_EditorControl.openDocument(uuidStr));
-    opened = true;
+  if (operation.openAfterCreate && uuidStr && library?.openInEditor) {
+    opened = Boolean(
+      await Promise.race([
+        optionalCall(() => library.openInEditor(uuidStr, libraryUuid)),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 20_000))
+      ])
+    );
   }
 
   return {

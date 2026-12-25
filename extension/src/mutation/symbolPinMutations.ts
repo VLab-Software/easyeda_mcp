@@ -1,3 +1,4 @@
+import { assertModifyApplied, collectModifyProperties, same } from "./modifyProperties.js";
 import { apiError, ensureApi, isNumber, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -50,6 +51,13 @@ export async function prepareSymbolPinMutation(
     assertDocumentTargetMatch(params.target, target);
   }
 
+  if (target.documentType !== "unknown" && target.documentType !== "symbol") {
+    throw apiError(
+      "invalid_params",
+      `Open a symbol in the library editor first. The active document is a ${target.documentType}.`
+    );
+  }
+
   const action = String(params.action ?? "") as SymbolPinAction;
   if (!VALID_ACTIONS.includes(action)) {
     throw apiError(
@@ -90,7 +98,14 @@ export async function prepareSymbolPinMutation(
     pins,
     primitiveId: params.primitiveId,
     primitiveIds: params.primitiveIds,
-    properties: params.properties
+    properties:
+      action === "modifyPin"
+        ? collectModifyProperties(
+            action,
+            params,
+            same("x", "y", "pinNumber", "pinName", "rotation", "pinLength", "pinColor", "pinShape", "pinType")
+          )
+        : params.properties
   };
 
   const record = extensionMutations.prepare({
@@ -175,7 +190,8 @@ export async function executeSymbolPinMutation(
 
   if (action === "modifyPin") {
     if (eda.sch_PrimitivePin?.modify) {
-      const result = await eda.sch_PrimitivePin.modify(operation.primitiveId, operation.properties ?? {});
+      const result = await eda.sch_PrimitivePin.modify(operation.primitiveId, operation.properties);
+      assertModifyApplied(action, operation.properties, result);
       return {
         executed: result !== false && result !== undefined,
         readback: { action, primitiveId: operation.primitiveId, result: sanitize(result) }

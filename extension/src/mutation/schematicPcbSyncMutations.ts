@@ -155,6 +155,8 @@ interface SchematicSideSnapshot {
     }
   >;
   netNames: Set<string>;
+  /** False when only net flags and ports could be read, as happens while the PCB tab is active. */
+  netsComplete: boolean;
 }
 
 interface PcbSideSnapshot {
@@ -221,6 +223,7 @@ async function collectSchematicSide(eda: EasyEdaApi): Promise<SchematicSideSnaps
 
   const schCompMap: SchematicSideSnapshot["schCompMap"] = new Map();
   const pinDerivedSchNets = new Set<string>();
+  let pinNetCount = 0;
 
   for (const item of rawSchComponents) {
     if (!isRecord(item)) continue;
@@ -250,7 +253,10 @@ async function collectSchematicSide(eda: EasyEdaApi): Promise<SchematicSideSnaps
 
     for (const pin of pinsList) {
       const pinNet = stringOrUndefined(readSdkProp(pin, ["getState_Net", "getState_NetName"], ["net", "netName"]));
-      if (pinNet) pinDerivedSchNets.add(pinNet);
+      if (pinNet) {
+        pinDerivedSchNets.add(pinNet);
+        pinNetCount++;
+      }
     }
 
     const netlistPinCount = netlistPinsByDesignator.get(designator.toUpperCase())?.size;
@@ -270,7 +276,8 @@ async function collectSchematicSide(eda: EasyEdaApi): Promise<SchematicSideSnaps
   const netNames = new Set(
     [...rawSchNets.map((n) => String(n).trim()), ...netlistNets, ...pinDerivedSchNets].filter(Boolean)
   );
-  return { schCompMap, netNames };
+  const netsComplete = rawSchNets.length > 0 || netlistNets.size > 0 || pinNetCount > 0;
+  return { schCompMap, netNames, netsComplete };
 }
 
 async function collectPcbSide(eda: EasyEdaApi): Promise<PcbSideSnapshot> {
@@ -655,7 +662,7 @@ export async function compareSchematicPcb(
   const schNetNames = schSide.netNames;
   const pcbNetNames = pcbSide.netNames;
   const schematicNetsUnavailableOnPcbTab =
-    activeIdentity.documentType === "pcb" && schNetNames.size === 0 && pcbNetNames.size > 0;
+    activeIdentity.documentType === "pcb" && !schSide.netsComplete && pcbNetNames.size > 0;
 
   if (schematicNetsUnavailableOnPcbTab) {
     warnings.push(
@@ -1000,7 +1007,8 @@ export async function executeSchematicPcbSyncMutation(
   if (op.action === "syncToPcb") {
     let syncResult: unknown;
     if (eda.pcb_Document?.importChanges) {
-      syncResult = await eda.pcb_Document.importChanges();
+      // The second argument skips the confirmation window and waits until the import has finished.
+      syncResult = await eda.pcb_Document.importChanges(undefined, true);
     } else if (eda.sch_Document?.updatePcb) {
       syncResult = await eda.sch_Document.updatePcb();
     } else if (eda.dmt_Document?.importChanges) {
@@ -1010,6 +1018,10 @@ export async function executeSchematicPcbSyncMutation(
         "capability_unavailable",
         "Schematic to PCB sync (pcb_Document.importChanges / sch_Document.updatePcb) is not available in the connected EasyEDA Pro version."
       );
+    }
+
+    if (syncResult === false) {
+      throw apiError("mutation_rejected", "EasyEDA Pro did not import the schematic changes into the PCB.");
     }
 
     const afterComparison = await compareSchematicPcb(api);
@@ -1022,7 +1034,11 @@ export async function executeSchematicPcbSyncMutation(
         afterSyncStatus: afterComparison.syncStatus,
         afterSyncScore: afterComparison.syncScore,
         remainingDiscrepancies: afterComparison.summary.totalDiscrepancies,
-        verified: true
+        ...(afterComparison.syncStatus === "in_sync"
+          ? {}
+          : { note: "Differences remain after the import. Run easyeda_compare_schematic_pcb for the details." }),
+        verified:
+          afterComparison.summary.schematicComponentCount > 0 && afterComparison.summary.unplacedComponentCount === 0
       }
     };
   }
@@ -1050,7 +1066,7 @@ export async function executeSchematicPcbSyncMutation(
         afterSyncStatus: afterComparison.syncStatus,
         afterSyncScore: afterComparison.syncScore,
         remainingDiscrepancies: afterComparison.summary.totalDiscrepancies,
-        verified: true
+        verified: afterComparison.syncStatus === "in_sync"
       }
     };
   }
