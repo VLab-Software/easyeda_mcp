@@ -34,7 +34,7 @@ export function guardDocumentWrites(api: () => EasyEdaApi, expected: DocumentIde
       "document_changed",
       `The active document changed from "${expected.documentName ?? expected.documentId}" to ` +
         `"${changedTo.documentName ?? changedTo.documentId ?? "none"}" while the mutation was running. ` +
-        "The remaining writes were not sent. Reopen the original document, check what was applied, and prepare the rest again.",
+        "The remaining writes were not sent, but the write in progress may have landed on the new document. Reopen the original document, check what was applied, and prepare the rest again.",
       { expected, current: changedTo }
     );
   }

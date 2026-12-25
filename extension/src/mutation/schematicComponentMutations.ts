@@ -108,7 +108,7 @@ export async function findComponentInSchematic(api: () => EasyEdaApi, identifier
   const onActivePage = matchComponent(toArray(await eda.sch_PrimitiveComponent.getAll(undefined, false)), identifier);
   if (onActivePage) return onActivePage;
 
-  // Writing to a component of another sheet makes the editor switch sheets, and later writes would follow it there.
+  // The editor rejects writes to a component of another sheet, with errors that do not say why.
   if (matchComponent(toArray(await eda.sch_PrimitiveComponent.getAll(undefined, true)), identifier)) {
     throw apiError(
       "component_on_other_page",

@@ -9,12 +9,12 @@ export async function zoomToRegion(
   bottom: number
 ): Promise<void> {
   const eda = api();
-  if (eda.pcb_Document?.navigateToRegion) {
-    await eda.pcb_Document.navigateToRegion(left, right, top, bottom);
-    return;
+  // navigateToRegion only pans and draws a marker, so it is the fallback for editors without zoomToRegion.
+  if (eda.dmt_EditorControl?.zoomToRegion) {
+    if ((await eda.dmt_EditorControl.zoomToRegion(left, right, top, bottom)) !== false) return;
   }
-  ensureApi("dmt_EditorControl", "zoomToRegion", eda);
-  await eda.dmt_EditorControl.zoomToRegion(left, right, top, bottom);
+  ensureApi("pcb_Document", "navigateToRegion", eda);
+  await eda.pcb_Document.navigateToRegion(left, right, top, bottom);
 }
 
 export function createNavigationHandlers(
@@ -60,7 +60,7 @@ export function createNavigationHandlers(
   async function navigateRegion(params: Record<string, any>): Promise<Record<string, unknown>> {
     const eda = api();
     if (isNumber(params.x) && isNumber(params.y)) {
-      if (eda.pcb_Document?.navigateToCoordinates) {
+      if (eda.pcb_Document?.navigateToCoordinates && !(isNumber(params.scaleRatio) && eda.dmt_EditorControl?.zoomTo)) {
         await eda.pcb_Document.navigateToCoordinates(params.x, params.y);
         return { navigated: true, mode: "coordinates", x: params.x, y: params.y };
       }
