@@ -11,7 +11,9 @@
   "license": "MIT",
   "categories": "Other",
   "keywords": ["MCP", "automation", "assistant"],
-  "activationEvents": {},
+  "activationEvents": {
+    "onStartupFinished": true
+  },
   "entry": "./dist/index",
   "dependentExtensions": {},
   "headerMenus": {

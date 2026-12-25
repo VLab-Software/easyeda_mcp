@@ -37,7 +37,7 @@ In EasyEDA Pro:
 1. import or load the packaged extension
 2. enable external interaction permission
 3. open a schematic or PCB
-4. use `Advanced -> MCP Bridge -> Reconnect` each time you open EasyEDA Pro
+4. use `Advanced -> MCP Bridge -> Reconnect` if it does not connect by itself
 5. use `Advanced -> MCP Bridge -> Run Diagnostics` if you need extension-side status
 
 ## Verify
