@@ -30,6 +30,7 @@ Before diving into specific errors, run these two checks:
 
 - Verify another stale MCP server process is not occupying a mismatched port, and that `EASYEDA_MCP_WS_HOST` / `EASYEDA_MCP_WS_PORT` were not changed on only one side.
 - Ensure local firewall or endpoint security software permits loopback (`127.0.0.1`) WebSocket connections.
+- If `easyeda_doctor` reports a refused connection from the address of your own EasyEDA deployment, add that address to [`EASYEDA_MCP_ALLOWED_ORIGINS`](./ai-client-setup.md#environment-variables) and restart the MCP server.
 
 ### Multiple MCP Clients Running at Once, or `port-in-use` in `easyeda_doctor`
 
