@@ -24,6 +24,68 @@ describe("EasyEdaBridge", () => {
     await expect(bridge.call("getContext")).rejects.toBeInstanceOf(BridgeUnavailableError);
   });
 
+  describe("connection origin", () => {
+    const silent = { error: () => undefined, warn: () => undefined, info: () => undefined };
+    const start = async (allowedOrigins?: string[]) => {
+      const bridge = new EasyEdaBridge({ port: 0, logger: silent, allowedOrigins });
+      bridges.push(bridge);
+      await bridge.start();
+      return bridge;
+    };
+    const opens = (url: string, origin?: string) =>
+      new Promise<boolean>((resolve) => {
+        const client = new WebSocket(url, origin === undefined ? {} : { origin });
+        client.once("open", () => {
+          client.terminate();
+          resolve(true);
+        });
+        client.once("error", () => resolve(false));
+      });
+
+    it.each(["https://pro.easyeda.com", "https://pro.lceda.cn", "https://easyeda.com", undefined])(
+      "accepts the editor and local programs: %s",
+      async (origin) => {
+        expect(await opens((await start()).endpoint, origin)).toBe(true);
+      }
+    );
+
+    it.each([
+      "https://example.com",
+      "https://easyeda.com.example.com",
+      "https://noteasyeda.com",
+      "http://pro.easyeda.com",
+      "https://pro.easyeda.com:8443",
+      "http://127.0.0.1:3000",
+      "null",
+      "file://"
+    ])("refuses any other page: %s", async (origin) => {
+      expect(await opens((await start()).endpoint, origin)).toBe(false);
+    });
+
+    it("keeps the current editor connection when another page is refused", async () => {
+      const bridge = await start();
+      await connectEchoExtension(bridge.endpoint);
+      await waitFor(() => bridge.getStatus().connectionState === "connected");
+      expect(await opens(bridge.endpoint, "https://example.com")).toBe(false);
+      expect(bridge.getStatus().connectionState).toBe("connected");
+      await expect(bridge.call("getContext")).resolves.toBeDefined();
+    });
+
+    it("accepts configured origins and says how to add one", async () => {
+      const bridge = await start(["https://eda.internal.test/"]);
+      expect(await opens(bridge.endpoint, "https://eda.internal.test")).toBe(true);
+      await waitFor(() => !bridge.getStatus().connected);
+      expect(await opens(bridge.endpoint, "https://other.internal.test")).toBe(false);
+      expect(bridge.getStatus().message).toMatch(/https:\/\/other\.internal\.test.*EASYEDA_MCP_ALLOWED_ORIGINS/);
+    });
+
+    it("accepts only programs on the path shared by server instances", async () => {
+      const url = `${(await start()).endpoint}/easyeda-mcp/peer`;
+      expect(await opens(url)).toBe(true);
+      expect(await opens(url, "https://pro.easyeda.com")).toBe(false);
+    });
+  });
+
   describe("when another instance already owns the port", () => {
     it("relays calls through the owner to the extension and mirrors its status", async () => {
       const owner = await startBridge();
