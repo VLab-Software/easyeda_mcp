@@ -98,7 +98,10 @@ export function registerLibraryTools(server: McpServer, bridge: EditorClient): v
         name: z.string().min(1).describe("Name of the new symbol, footprint, or device"),
         libraryUuid: z.string().min(1).optional().describe("Target library UUID (defaults to personal library)"),
         classification: z.union([z.array(z.string()), z.record(z.string(), z.unknown())]).optional(),
-        symbolType: z.union([z.number(), z.string()]).optional().describe("ELIB_SymbolType for createSymbol (default 2, COMPONENT)"),
+        symbolType: z
+          .union([z.number(), z.string()])
+          .optional()
+          .describe("ELIB_SymbolType for createSymbol (default 2, COMPONENT)"),
         association: z
           .record(z.string(), z.unknown())
           .optional()
