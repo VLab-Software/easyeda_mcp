@@ -348,6 +348,7 @@ export async function prepareSchematicWireMutation(
     const kind = params.kind === "flag" ? "flag" : "label";
     const flagType = params.flagType ? String(params.flagType) : kind === "flag" ? "Power" : undefined;
     const rotation = isNumber(params.rotation) ? Number(params.rotation) : 0;
+    const mirror = Boolean(params.mirror);
 
     const operation = {
       action: "addNetLabel",
@@ -356,7 +357,8 @@ export async function prepareSchematicWireMutation(
       y,
       kind,
       flagType,
-      rotation
+      rotation,
+      mirror
     };
 
     const before = {
@@ -504,7 +506,8 @@ export async function executeSchematicWireMutation(
         op.net,
         op.x,
         op.y,
-        op.rotation
+        op.rotation,
+        op.mirror
       );
     } else if (eda.sch_PrimitiveAttribute?.createNetLabel) {
       createdItem = await eda.sch_PrimitiveAttribute.createNetLabel(op.x, op.y, op.net);

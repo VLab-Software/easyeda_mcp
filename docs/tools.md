@@ -1,23 +1,25 @@
 # Tools Reference
 
-EasyEDA Pro MCP exposes **76 tools** across 9 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
+EasyEDA Pro MCP exposes **106 tools** across 12 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
 
 ## Tool Catalog
 
 - **[Status & Context](#status-context)** (4 tools)
   - [`easyeda_doctor`](#easyeda_doctor) · [`easyeda_live_status`](#easyeda_live_status) · [`easyeda_get_context`](#easyeda_get_context) · [`easyeda_get_selection`](#easyeda_get_selection)
-- **[Document Management & Canvas View](#document-management-canvas-view)** (3 tools)
-  - [`easyeda_list_documents`](#easyeda_list_documents) · [`easyeda_open_document`](#easyeda_open_document) · [`easyeda_render_document_view`](#easyeda_render_document_view)
-- **[Schematic Mutations & Lifecycle](#schematic-mutations-lifecycle)** (6 tools)
-  - [`easyeda_prepare_schematic_component`](#easyeda_prepare_schematic_component) · [`easyeda_prepare_schematic_wire`](#easyeda_prepare_schematic_wire) · [`easyeda_prepare_schematic_port`](#easyeda_prepare_schematic_port) · [`easyeda_prepare_schematic_bus`](#easyeda_prepare_schematic_bus) · [`easyeda_prepare_schematic_pcb_sync`](#easyeda_prepare_schematic_pcb_sync) · [`easyeda_get_mutation_result`](#easyeda_get_mutation_result)
+- **[Document Management, Project Tree & Canvas View](#document-management-canvas-view)** (11 tools)
+  - [`easyeda_list_documents`](#easyeda_list_documents) · [`easyeda_open_document`](#easyeda_open_document) · [`easyeda_close_document`](#easyeda_close_document) · [`easyeda_render_document_view`](#easyeda_render_document_view) · [`easyeda_get_project_structure`](#easyeda_get_project_structure) · [`easyeda_list_teams`](#easyeda_list_teams) · [`easyeda_prepare_project_document`](#easyeda_prepare_project_document) · [`easyeda_set_indicator_markers`](#easyeda_set_indicator_markers) · [`easyeda_cross_probe_select`](#easyeda_cross_probe_select) · [`easyeda_manage_workspace_view`](#easyeda_manage_workspace_view) · [`easyeda_control_3d_camera`](#easyeda_control_3d_camera)
+- **[Schematic Mutations, Batch Builder & Annotations](#schematic-mutations-lifecycle)** (9 tools)
+  - [`easyeda_prepare_schematic_component`](#easyeda_prepare_schematic_component) · [`easyeda_prepare_schematic_wire`](#easyeda_prepare_schematic_wire) · [`easyeda_prepare_schematic_port`](#easyeda_prepare_schematic_port) · [`easyeda_prepare_schematic_bus`](#easyeda_prepare_schematic_bus) · [`easyeda_prepare_schematic_batch`](#easyeda_prepare_schematic_batch) · [`easyeda_prepare_schematic_pcb_sync`](#easyeda_prepare_schematic_pcb_sync) · [`easyeda_get_schematic_annotations`](#easyeda_get_schematic_annotations) · [`easyeda_prepare_schematic_annotation`](#easyeda_prepare_schematic_annotation) · [`easyeda_get_mutation_result`](#easyeda_get_mutation_result)
 - **[Search & Schematic Inspection](#search-schematic-inspection)** (9 tools)
   - [`easyeda_schematic_snapshot`](#easyeda_schematic_snapshot) · [`easyeda_get_schematic_nets`](#easyeda_get_schematic_nets) · [`easyeda_get_schematic_ports_buses`](#easyeda_get_schematic_ports_buses) · [`easyeda_compare_schematic_pcb`](#easyeda_compare_schematic_pcb) · [`easyeda_list_schematic_components`](#easyeda_list_schematic_components) · [`easyeda_get_component_pins`](#easyeda_get_component_pins) · [`easyeda_find_component`](#easyeda_find_component) · [`easyeda_find_net`](#easyeda_find_net) · [`easyeda_search_library`](#easyeda_search_library)
 - **[Circuit Tracing & Verification](#circuit-tracing-verification)** (6 tools)
   - [`easyeda_run_schematic_erc`](#easyeda_run_schematic_erc) · [`easyeda_trace_net`](#easyeda_trace_net) · [`easyeda_trace_component`](#easyeda_trace_component) · [`easyeda_find_unconnected_pins`](#easyeda_find_unconnected_pins) · [`easyeda_validate_schematic_area`](#easyeda_validate_schematic_area) · [`easyeda_verify_connections`](#easyeda_verify_connections)
-- **[PCB Layout & DRC Rules](#pcb-layout-drc-rules)** (30 tools)
-  - [`easyeda_run_drc`](#easyeda_run_drc) · [`easyeda_get_pcb_layers`](#easyeda_get_pcb_layers) · [`easyeda_get_routing_status`](#easyeda_get_routing_status) · [`easyeda_list_pcb_components`](#easyeda_list_pcb_components) · [`easyeda_get_pcb_pads`](#easyeda_get_pcb_pads) · [`easyeda_prepare_pcb_component`](#easyeda_prepare_pcb_component) · [`easyeda_get_board_outline`](#easyeda_get_board_outline) · [`easyeda_prepare_board_outline`](#easyeda_prepare_board_outline) · [`easyeda_prepare_pcb_routing`](#easyeda_prepare_pcb_routing) · [`easyeda_prepare_pcb_layout`](#easyeda_prepare_pcb_layout) · [`easyeda_get_pcb_tracks`](#easyeda_get_pcb_tracks) · [`easyeda_get_pcb_vias`](#easyeda_get_pcb_vias) · [`easyeda_prepare_pcb_track_via`](#easyeda_prepare_pcb_track_via) · [`easyeda_highlight_net`](#easyeda_highlight_net) · [`easyeda_get_copper_zones`](#easyeda_get_copper_zones) · [`easyeda_get_keepouts`](#easyeda_get_keepouts) · [`easyeda_prepare_copper_keepout`](#easyeda_prepare_copper_keepout) · [`easyeda_get_pcb_airwires`](#easyeda_get_pcb_airwires) · [`easyeda_get_pcb_placement_report`](#easyeda_get_pcb_placement_report) · [`easyeda_get_pcb_net_report`](#easyeda_get_pcb_net_report) · [`easyeda_get_pcb_net_classes`](#easyeda_get_pcb_net_classes) · [`easyeda_get_pcb_differential_pairs`](#easyeda_get_pcb_differential_pairs) · [`easyeda_get_pcb_length_groups`](#easyeda_get_pcb_length_groups) · [`easyeda_prepare_pcb_net_constraint`](#easyeda_prepare_pcb_net_constraint) · [`easyeda_get_pcb_3d_inspection`](#easyeda_get_pcb_3d_inspection) · [`easyeda_get_pcb_3d_view`](#easyeda_get_pcb_3d_view) · [`easyeda_prepare_pcb_external_import`](#easyeda_prepare_pcb_external_import) · [`easyeda_get_drc_rules`](#easyeda_get_drc_rules) · [`easyeda_prepare_drc_edit`](#easyeda_prepare_drc_edit) · [`easyeda_get_drc_edit_result`](#easyeda_get_drc_edit_result)
-- **[Libraries, Navigation & Exports](#navigation-exports)** (15 tools)
-  - [`easyeda_export_cpl`](#easyeda_export_cpl) · [`easyeda_export_bom`](#easyeda_export_bom) · [`easyeda_export_netlist`](#easyeda_export_netlist) · [`easyeda_export_gerber`](#easyeda_export_gerber) · [`easyeda_export_pdf`](#easyeda_export_pdf) · [`easyeda_export_image`](#easyeda_export_image) · [`easyeda_export_3d_model`](#easyeda_export_3d_model) · [`easyeda_export_project_archive`](#easyeda_export_project_archive) · [`easyeda_export_dxf`](#easyeda_export_dxf) · [`easyeda_navigate_component`](#easyeda_navigate_component) · [`easyeda_navigate_region`](#easyeda_navigate_region) · [`easyeda_zoom_board`](#easyeda_zoom_board) · [`easyeda_get_device_details`](#easyeda_get_device_details) · [`easyeda_compare_devices`](#easyeda_compare_devices) · [`easyeda_verify_pin_pad_mapping`](#easyeda_verify_pin_pad_mapping)
+- **[PCB Layout, Batch Builder, Stackup, DFM & DRC Rules](#pcb-layout-drc-rules)** (37 tools)
+  - [`easyeda_run_drc`](#easyeda_run_drc) · [`easyeda_run_pcb_dfm`](#easyeda_run_pcb_dfm) · [`easyeda_get_pcb_layers`](#easyeda_get_pcb_layers) · [`easyeda_get_pcb_stackup`](#easyeda_get_pcb_stackup) · [`easyeda_prepare_pcb_layer`](#easyeda_prepare_pcb_layer) · [`easyeda_get_routing_status`](#easyeda_get_routing_status) · [`easyeda_list_pcb_components`](#easyeda_list_pcb_components) · [`easyeda_get_pcb_pads`](#easyeda_get_pcb_pads) · [`easyeda_prepare_pcb_pad`](#easyeda_prepare_pcb_pad) · [`easyeda_get_pcb_annotations`](#easyeda_get_pcb_annotations) · [`easyeda_prepare_pcb_annotation`](#easyeda_prepare_pcb_annotation) · [`easyeda_prepare_pcb_component`](#easyeda_prepare_pcb_component) · [`easyeda_prepare_pcb_batch`](#easyeda_prepare_pcb_batch) · [`easyeda_get_board_outline`](#easyeda_get_board_outline) · [`easyeda_prepare_board_outline`](#easyeda_prepare_board_outline) · [`easyeda_prepare_pcb_routing`](#easyeda_prepare_pcb_routing) · [`easyeda_prepare_pcb_layout`](#easyeda_prepare_pcb_layout) · [`easyeda_get_pcb_tracks`](#easyeda_get_pcb_tracks) · [`easyeda_get_pcb_vias`](#easyeda_get_pcb_vias) · [`easyeda_prepare_pcb_track_via`](#easyeda_prepare_pcb_track_via) · [`easyeda_highlight_net`](#easyeda_highlight_net) · [`easyeda_get_copper_zones`](#easyeda_get_copper_zones) · [`easyeda_get_keepouts`](#easyeda_get_keepouts) · [`easyeda_prepare_copper_keepout`](#easyeda_prepare_copper_keepout) · [`easyeda_get_pcb_airwires`](#easyeda_get_pcb_airwires) · [`easyeda_get_pcb_placement_report`](#easyeda_get_pcb_placement_report) · [`easyeda_get_pcb_net_report`](#easyeda_get_pcb_net_report) · [`easyeda_get_pcb_net_classes`](#easyeda_get_pcb_net_classes) · [`easyeda_get_pcb_differential_pairs`](#easyeda_get_pcb_differential_pairs) · [`easyeda_get_pcb_length_groups`](#easyeda_get_pcb_length_groups) · [`easyeda_prepare_pcb_net_constraint`](#easyeda_prepare_pcb_net_constraint) · [`easyeda_get_pcb_3d_inspection`](#easyeda_get_pcb_3d_inspection) · [`easyeda_get_pcb_3d_view`](#easyeda_get_pcb_3d_view) · [`easyeda_prepare_pcb_external_import`](#easyeda_prepare_pcb_external_import) · [`easyeda_get_drc_rules`](#easyeda_get_drc_rules) · [`easyeda_prepare_drc_edit`](#easyeda_prepare_drc_edit) · [`easyeda_get_drc_edit_result`](#easyeda_get_drc_edit_result)
+- **[Libraries, Custom Parts, Wizards, Navigation & Exports](#navigation-exports)** (24 tools)
+  - [`easyeda_export_cpl`](#easyeda_export_cpl) · [`easyeda_export_bom`](#easyeda_export_bom) · [`easyeda_export_netlist`](#easyeda_export_netlist) · [`easyeda_export_gerber`](#easyeda_export_gerber) · [`easyeda_export_pdf`](#easyeda_export_pdf) · [`easyeda_export_image`](#easyeda_export_image) · [`easyeda_export_3d_model`](#easyeda_export_3d_model) · [`easyeda_export_project_archive`](#easyeda_export_project_archive) · [`easyeda_export_dxf`](#easyeda_export_dxf) · [`easyeda_export_manufacturing_package`](#easyeda_export_manufacturing_package) · [`easyeda_export_test_data`](#easyeda_export_test_data) · [`easyeda_export_eda_interop`](#easyeda_export_eda_interop) · [`easyeda_navigate_component`](#easyeda_navigate_component) · [`easyeda_navigate_region`](#easyeda_navigate_region) · [`easyeda_zoom_board`](#easyeda_zoom_board) · [`easyeda_get_device_details`](#easyeda_get_device_details) · [`easyeda_compare_devices`](#easyeda_compare_devices) · [`easyeda_verify_pin_pad_mapping`](#easyeda_verify_pin_pad_mapping) · [`easyeda_batch_lookup_devices`](#easyeda_batch_lookup_devices) · [`easyeda_list_libraries_and_cbbs`](#easyeda_list_libraries_and_cbbs) · [`easyeda_inspect_library_asset`](#easyeda_inspect_library_asset) · [`easyeda_prepare_library_wizard`](#easyeda_prepare_library_wizard) · [`easyeda_prepare_library_item`](#easyeda_prepare_library_item) · [`easyeda_prepare_symbol_pin`](#easyeda_prepare_symbol_pin)
+- **[Front Panel Editor (`PNL_*`)](#front-panel-editor)** (3 tools)
+  - [`easyeda_get_panel_snapshot`](#easyeda_get_panel_snapshot) · [`easyeda_run_panel_drc`](#easyeda_run_panel_drc) · [`easyeda_export_panel`](#easyeda_export_panel)
 - **[SPICE Simulation Feasibility](#spice-simulation-feasibility)** (2 tools)
   - [`easyeda_evaluate_spice_support`](#easyeda_evaluate_spice_support) · [`easyeda_generate_spice_netlist`](#easyeda_generate_spice_netlist)
 - **[Confirmation-Gated Actions](#confirmation-gated-actions)** (1 tool)
@@ -1399,3 +1401,74 @@ are conservatively treated as pending writes until the entire executor settles.
 ```
 
 :::
+
+---
+
+## From-Zero AI Design & Batch Builders
+
+The following tools enable an AI assistant to bootstrap a brand-new EasyEDA Pro project from scratch, author custom library symbols/footprints/devices, assemble complete schematics with automatic pin-to-pin wiring, and execute bulk PCB placement and routing in single-confirmation batches.
+
+### `easyeda_list_teams`
+
+**Scope:** Project Read RPC (`readOnlyHint: true`, default timeout: `15000` ms)
+
+Lists direct and involved EasyEDA Pro teams plus the current active team via `eda.dmt_Team` (online mode). Omit `teamUuid` when creating projects to default to personal storage.
+
+---
+
+### `easyeda_close_document`
+
+**Scope:** Workspace Control RPC (`readOnlyHint: false`, `destructiveHint: false`, default timeout: `20000` ms)
+
+Closes an open document tab via `eda.dmt_EditorControl.closeDocument(tabId)`. Accepts `tabId`, `documentId`, or omits both to close the currently active tab.
+
+---
+
+### `easyeda_prepare_library_item`
+
+**Scope:** Library Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
+
+Stages creating a new custom library item via `eda.lib_Symbol.create`, `eda.lib_Footprint.create`, or `eda.lib_Device.create` (binding symbol + footprint + LCSC/BOM properties). Automatically resolves `eda.lib_LibrariesList.getPersonalLibraryUuid()` when `libraryUuid` is omitted, and optionally opens the new item in the editor (`openAfterCreate: true`).
+
+---
+
+### `easyeda_prepare_symbol_pin`
+
+**Scope:** Library Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
+
+Stages creating (`createPin` or batch `createPins` up to 200 pins), modifying (`modifyPin`), or deleting (`deletePin`) pins inside the active Symbol Editor via `eda.sch_PrimitivePin`.
+
+---
+
+### `easyeda_prepare_schematic_batch`
+
+**Scope:** Schematic Batch Mutation RPC (`readOnlyHint: true`, default timeout: `60000` ms)
+
+Stages up to **100 ordered schematic operations** in a single preview and single confirmation:
+- `createComponent` (by `lcscId`, `device` search query, or device object — automatically reads and registers exact pin coordinates!)
+- `createWire` (by explicit `coordinates` **or** `fromPin` / `toPin` such as `"R1.2"` → `"LED1.1"` with `routing: "direct" | "orthogonal_h" | "orthogonal_v"`)
+- `createNetFlag` (`Power`, `Ground`, `AnalogGround`, `ProtectGround` — supports `attachToPin` with optional `offsetX`/`offsetY` stub wire)
+- `createPort`, `addNetLabel`, `createText`, `createRectangle`
+
+---
+
+### `easyeda_prepare_pcb_batch`
+
+**Scope:** PCB Batch Mutation RPC (`readOnlyHint: true`, default timeout: `60000` ms)
+
+Stages up to **100 ordered PCB operations** in a single preview and single confirmation:
+- `moveComponent` (supports `x`, `y`, `rotation`, `layer`), `rotateComponent`, `flipComponent`
+- `createTrack` (supports `startX`/`startY`/`endX`/`endY` or multi-segment `points: [x1, y1, x2, y2, ...]`)
+- `createVia`, `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone`, `createKeepout`, `rebuildCopper`
+
+---
+
+### End-to-End "From Zero to Manufactured PCB" AI Workflow
+
+1. **Bootstrap Project:** `easyeda_prepare_project_document` with `action: "bootstrapProject"`, `projectFriendlyName: "My Board"` → confirm with `easyeda_confirmed_action` (creates project, schematic, PCB, board link, and opens the first schematic sheet).
+2. **Lookup Parts (or Create Custom):** `easyeda_batch_lookup_devices` / `easyeda_search_library` (or `easyeda_prepare_library_item` + `easyeda_prepare_symbol_pin` for custom parts).
+3. **Build Schematic in Batches:** `easyeda_prepare_schematic_batch` placing components, pin-to-pin wires (`fromPin` / `toPin`), `Power`/`Ground` net flags (`attachToPin`), ports, and block annotations → confirm once per functional block.
+4. **Verify & Save Schematic:** `easyeda_run_schematic_erc`, `easyeda_find_unconnected_pins`, `easyeda_verify_connections`, then `easyeda_confirmed_action` (`action: "save"`).
+5. **Sync to PCB & Define Outline:** `easyeda_open_document` (PCB) → `easyeda_prepare_schematic_pcb_sync` (`action: "syncToPcb"`) → `easyeda_prepare_board_outline` → `easyeda_prepare_pcb_layer` (2/4/6+ copper layers).
+6. **Place, Route & Pour:** `easyeda_prepare_pcb_batch` (place components, mount holes, critical tracks/vias, silkscreen, copper zones, `rebuildCopper`) and/or `easyeda_prepare_pcb_routing` (`action: "autoroute"`).
+7. **Validate & Export:** `easyeda_run_drc`, `easyeda_run_pcb_dfm`, `easyeda_get_pcb_3d_inspection`, `easyeda_confirmed_action` (`action: "save"`), then `easyeda_export_gerber`, `easyeda_export_bom`, `easyeda_export_cpl`, `easyeda_export_manufacturing_package`.
