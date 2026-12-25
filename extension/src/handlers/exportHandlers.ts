@@ -125,18 +125,14 @@ export async function saveApiFile(
 /** Values of EPCB_PdfOutputMethod. */
 const PDF_OUTPUTS: Record<string, string> = {
   single_file: "paged",
-  zip_all_pages: "separated",
-  zip_one_per_layer: "merged"
+  zip_per_layer: "separated",
+  zip_per_drawing: "merged"
 };
 
-/** Page names EasyEDA Pro matches on, whatever the language of the editor. */
-const PDF_PAGES: Record<string, string> = {
-  top_designators: "顶面自动位号图",
-  bottom_designators: "底面自动位号图",
-  bom: "BOM",
-  top_assembly: "装配图顶层",
-  bottom_assembly: "装配图底层",
-  drill: "钻孔图"
+/** Names EasyEDA Pro 4.1.128 matches on. It exports the assembly and drill drawings whatever is chosen. */
+const PDF_PAGES: Record<string, string[]> = {
+  designators: ["顶面自动位号图", "底面自动位号图"],
+  bom: ["BOM"]
 };
 
 export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcHandler> {
@@ -196,14 +192,16 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
     // EasyEDA Pro exports every page that is not listed as unchecked.
     const wanted = toArray(params.pcbPages).map(String);
     const pages = params.pcbPages
-      ? Object.entries(PDF_PAGES).map(([key, name]) => ({ checked: wanted.includes(key), name }))
+      ? Object.entries(PDF_PAGES).flatMap(([key, names]) =>
+          names.map((name) => ({ checked: wanted.includes(key), name }))
+        )
       : [];
-    const custom = Boolean(output || pages.length || params.outlineOnly);
+    const custom = Boolean(output || pages.length);
     const file = custom
       ? await eda.pcb_ManufactureData.getPdfFile(
           fileName,
           output ?? PDF_OUTPUTS.single_file,
-          { displayAttributesAsMenu: false, showOutlineOnly: params.outlineOnly === true },
+          { displayAttributesAsMenu: false, showOutlineOnly: false },
           undefined,
           pages.length ? pages : undefined
         )

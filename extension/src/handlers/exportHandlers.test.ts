@@ -137,18 +137,17 @@ describe("exportHandlers", () => {
       const res = (await handlers.exportPdf({
         fileName: "b",
         scope: "pcb",
-        pcbOutput: "zip_one_per_layer",
-        pcbPages: ["bom"],
-        outlineOnly: true
+        pcbOutput: "zip_per_drawing",
+        pcbPages: ["bom"]
       })) as any;
       expect(getPdfFile).toHaveBeenCalledWith(
         "b",
         "merged",
-        { displayAttributesAsMenu: false, showOutlineOnly: true },
+        { displayAttributesAsMenu: false, showOutlineOnly: false },
         undefined,
         expect.arrayContaining([
           { checked: true, name: "BOM" },
-          { checked: false, name: "钻孔图" }
+          { checked: false, name: "顶面自动位号图" }
         ])
       );
       expect(res.fileName).toBe("b.zip");

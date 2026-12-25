@@ -120,14 +120,15 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
       fileName: z.string().min(1).optional(),
       scope: z.enum(["pcb", "schematic", "auto"]).default("auto"),
       pcbOutput: z
-        .enum(["single_file", "zip_all_pages", "zip_one_per_layer"])
+        .enum(["single_file", "zip_per_layer", "zip_per_drawing"])
         .optional()
-        .describe("PCB only: one PDF, or a ZIP with separate PDFs."),
+        .describe("PCB only. zip_per_layer: a ZIP with one PDF for each copper, silkscreen, outline and hole layer."),
       pcbPages: z
-        .array(z.enum(["top_designators", "bottom_designators", "bom", "top_assembly", "bottom_assembly", "drill"]))
+        .array(z.enum(["designators", "bom"]))
         .optional()
-        .describe("PCB only: extra pages to keep, besides the layers. Default: all; [] keeps none."),
-      outlineOnly: z.boolean().optional().describe("PCB only: draw outlines only."),
+        .describe(
+          "PCB only: extra pages to keep besides the assembly and drill drawings. Default: both; [] keeps none."
+        ),
       destinationPath: z
         .string()
         .min(1)

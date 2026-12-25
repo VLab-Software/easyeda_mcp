@@ -352,7 +352,7 @@ describe("Schematic Component Mutations", () => {
   });
 
   describe("setNoConnect", () => {
-    const setup = (net?: string) => {
+    const setup = (net?: string, wires: unknown[] = []) => {
       const marked = new Set<string>();
       const setNoConnect = vi.fn(async (o: any) => {
         if (o.noConnect) marked.add(o.pinId);
@@ -383,6 +383,7 @@ describe("Schematic Component Mutations", () => {
             }
           })
         },
+        sch_PrimitiveWire: { getAll: async () => wires },
         sch_SourcePin: { setNoConnect }
       });
       return { api, setNoConnect };
@@ -407,6 +408,14 @@ describe("Schematic Component Mutations", () => {
         noConnect: true
       });
       expect(result.readback).toMatchObject({ pins: ["3", "4"], noConnect: true, verified: true });
+    });
+
+    it("refuses pins that a wire touches", async () => {
+      const { api } = setup(undefined, [{ line: [-20, 0, 20, 0], net: "SIG" }]);
+      const prepare = (pins: string[]) =>
+        prepareSchematicComponentMutation(api, { action: "setNoConnect", component: "U1", pins });
+      await expect(prepare(["3"])).rejects.toThrow(/3 \(SIG\)/);
+      await expect(prepare(["4"])).resolves.toMatchObject({ action: "setNoConnect" });
     });
 
     it("refuses pins that are on a net or do not exist", async () => {

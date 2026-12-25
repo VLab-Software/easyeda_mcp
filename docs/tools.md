@@ -1200,12 +1200,11 @@ Exports Gerber fabrication files from the active PCB.
 
 **Scope:** Manufacture RPC (`readOnlyHint: true`, default timeout: `60000` ms)
 
-Exports a PDF of the active schematic or PCB document. EasyEDA Pro does not let an extension choose copper or silkscreen layers for the PDF, only whole pages. To get chosen layers, use `layers` in [`easyeda_export_gerber`](#easyeda_export_gerber).
+Exports a PDF of the active schematic or PCB document. To see one PCB layer at a time, use `pcbOutput: "zip_per_layer"`. To choose layers, use `layers` in [`easyeda_export_gerber`](#easyeda_export_gerber).
 
 **Parameters:**
-- **`pcbOutput`** (`"single_file" | "zip_all_pages" | "zip_one_per_layer"`, _optional_): PCB only. One PDF, or a ZIP with separate PDFs.
-- **`pcbPages`** (`string[]`, _optional_): PCB only. Extra pages to keep besides the layers: `top_designators`, `bottom_designators`, `bom`, `top_assembly`, `bottom_assembly`, `drill`. Default: all. An empty list keeps none.
-- **`outlineOnly`** (`boolean`, _optional_): PCB only. Draws outlines only.
+- **`pcbOutput`** (`"single_file" | "zip_per_layer" | "zip_per_drawing"`, _optional_): PCB only. One PDF, a ZIP with one PDF for each layer of the assembly and drill drawings (copper, silkscreen, outline, holes), or a ZIP with one PDF for each drawing.
+- **`pcbPages`** (`("designators" | "bom")[]`, _optional_): PCB only. Extra pages to keep. Default: both. An empty list keeps none. EasyEDA Pro 4.1.128 always includes the assembly and drill drawings.
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
 - **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.

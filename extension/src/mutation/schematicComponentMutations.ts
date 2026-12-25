@@ -299,6 +299,26 @@ async function executeReplaceDevice(
   };
 }
 
+/** The pins of a component carry no net, so a pin counts as connected when a wire passes through it. */
+function pinNet(pin: ResolvedComponentPin | undefined, wires: unknown[]): string | undefined {
+  if (!pin || pin.net) return pin?.net;
+  for (const wire of wires) {
+    if (!isRecord(wire)) continue;
+    // A wire is one polyline of flat numbers, or a list of them.
+    const raw = toArray(readComponentState(wire, ["getState_Line"], ["line"]));
+    const lines = (Array.isArray(raw[0]) ? raw : [raw]) as number[][];
+    for (const line of lines) {
+      for (let i = 0; i + 3 < line.length; i += 2) {
+        const [x1, y1, x2, y2] = line.slice(i, i + 4);
+        const length = Math.hypot(x2 - x1, y2 - y1);
+        const detour = Math.hypot(pin.x - x1, pin.y - y1) + Math.hypot(x2 - pin.x, y2 - pin.y) - length;
+        if (detour < 0.001) return stringOrUndefined(readComponentState(wire, ["getState_Net"], ["net"])) ?? "wire";
+      }
+    }
+  }
+  return undefined;
+}
+
 async function prepareNoConnect(
   api: () => EasyEdaApi,
   params: Record<string, any>,
@@ -315,6 +335,7 @@ async function prepareNoConnect(
   const { identity, detail } = await readSourceComponent(eda, comp);
   const sourcePins = detail.pins;
   const canvasPins = await readComponentPins(api, comp.primitiveId);
+  const wires = toArray(await optionalCall(() => eda.sch_PrimitiveWire?.getAll?.()));
   const pins = [...new Set(pinNumbers)].map((number) => {
     const matches = sourcePins.filter((pin) => String(pin.pinNumber) === number);
     if (matches.length !== 1) {
@@ -327,7 +348,10 @@ async function prepareNoConnect(
       pinId: matches[0].pinId,
       pinNumber: number,
       pinName: matches[0].pinName,
-      net: canvasPins.find((pin) => pin.pinNumber === number)?.net
+      net: pinNet(
+        canvasPins.find((pin) => pin.pinNumber === number),
+        wires
+      )
     };
   });
 
