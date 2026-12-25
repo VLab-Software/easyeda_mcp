@@ -71,6 +71,18 @@ describe("EasyEdaBridge", () => {
       await expect(bridge.call("getContext")).resolves.toBeDefined();
     });
 
+    it("lets a window that connects by itself wait while another one is connected", async () => {
+      const bridge = await start();
+      const automatic = `${bridge.endpoint}/?automatic=1`;
+      expect(await opens(automatic, "https://pro.easyeda.com")).toBe(true);
+      await waitFor(() => !bridge.getStatus().connected);
+      await connectEchoExtension(bridge.endpoint);
+      await waitFor(() => bridge.getStatus().connectionState === "connected");
+      expect(await opens(automatic, "https://pro.easyeda.com")).toBe(false);
+      expect(bridge.getStatus().connectionState).toBe("connected");
+      expect(await opens(bridge.endpoint, "https://pro.easyeda.com")).toBe(true);
+    });
+
     it("accepts configured origins and says how to add one", async () => {
       const bridge = await start(["https://eda.internal.test/"]);
       expect(await opens(bridge.endpoint, "https://eda.internal.test")).toBe(true);

@@ -113,7 +113,7 @@ export async function collectDiagnostics(
   bridgeConfig: ExtensionBridgeConfig,
   state: {
     phase: string;
-    connectedOnce: boolean;
+
     lastAttemptAt?: string;
     lastOpenAt?: string;
     lastHandshakeAt?: string;
@@ -136,7 +136,7 @@ export async function collectDiagnostics(
     },
     connection: {
       phase: state.phase,
-      connectedOnce: state.connectedOnce,
+      connectedOnce: Boolean(state.lastOpenAt),
       lastAttemptAt: state.lastAttemptAt,
       lastOpenAt: state.lastOpenAt,
       lastHandshakeAt: state.lastHandshakeAt,

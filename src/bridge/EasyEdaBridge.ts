@@ -251,12 +251,12 @@ export class EasyEdaBridge implements EditorClient {
   private acceptsConnection(request: http.IncomingMessage): boolean {
     const header = request.headers.origin;
     if (header === undefined) {
-      return true;
+      return this.acceptsEditor(request);
     }
     const origin = normalizeOrigin(header);
     const isPeer = getRequestPathname(request.url) === BRIDGE_PEER_PATH;
     if (!isPeer && origin !== undefined && (isEditorOrigin(origin) || this.allowedOrigins.has(origin))) {
-      return true;
+      return this.acceptsEditor(request);
     }
     const message = `Refused a connection from ${origin ?? "an unknown origin"}. If this is the address of your EasyEDA Pro editor, add it to EASYEDA_MCP_ALLOWED_ORIGINS and restart the MCP server.`;
     this.logger.warn(`[easyeda-mcp] ${message}`);
@@ -264,6 +264,12 @@ export class EasyEdaBridge implements EditorClient {
       this.setStatus(createDisconnectedStatus(message));
     }
     return false;
+  }
+
+  /** An editor window that connects by itself never replaces another one. A click on Connect does. */
+  private acceptsEditor(request: http.IncomingMessage): boolean {
+    const isAutomatic = request.url?.endsWith("?automatic=1") ?? false;
+    return !isAutomatic || this.socket?.readyState !== WebSocket.OPEN;
   }
 
   private handleHttp(req: http.IncomingMessage, res: http.ServerResponse): void {

@@ -7,7 +7,7 @@ import { DefaultTimeoutSchema, doctorNextSteps, registerReadTool } from "./commo
 
 const STATUS_REFRESH_TIMEOUT_MS = 3_000;
 
-/** The extension reports its status every 15 seconds, so ask which document is open now. */
+/** The extension reports its status every few seconds, so ask which document is open now. */
 async function readStatus(bridge: EditorClient): Promise<EditorStatus> {
   const status = bridge.getStatus();
   if (!status.connected || status.compatibility?.compatible === false) {

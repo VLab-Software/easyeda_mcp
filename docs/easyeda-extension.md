@@ -19,7 +19,7 @@ Choose whichever option is easiest:
 1. In EasyEDA Pro (`>= 2.3.0`), open **Advanced -> Extensions Manager** and import the `.eext` file.
 2. Enable **Allow interactive with external** for **EasyEDA MCP Bridge**.
 3. Open a schematic or PCB document.
-4. Click **Advanced -> MCP Bridge -> Reconnect**. Do this each time you open EasyEDA Pro: the extension does not connect by itself.
+4. The extension connects by itself a few seconds after EasyEDA Pro and the MCP server are open, and again after the server restarts. With several editor windows, the first one keeps the connection: click **Advanced -> MCP Bridge -> Reconnect** in another window to move it there.
 
 ::: warning Required Permission
 Without **Allow interactive with external**, EasyEDA Pro blocks `eda.sys_WebSocket` from connecting to `ws://127.0.0.1:8765` and `easyeda_doctor` will report `connected: false`.
