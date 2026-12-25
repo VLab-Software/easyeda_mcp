@@ -1,10 +1,36 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectTabsFromTree,
   convertBlobToDataUrl,
   createDocumentHandlers,
+  downscaleCapture,
   extractProjectDocuments
 } from "./documentHandlers.js";
+
+describe("downscaleCapture", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shrinks a large capture to JPEG and keeps the original without canvas support", async () => {
+    const png = new Blob(["x"], { type: "image/png" });
+    vi.stubGlobal("createImageBitmap", undefined);
+    expect(await downscaleCapture(png, 1800, 0.85)).toEqual({ blob: png, mimeType: "image/png" });
+
+    const jpeg = new Blob(["y"], { type: "image/jpeg" });
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 3600, height: 1200 }));
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext = () => ({ fillRect() {}, drawImage() {} });
+        convertToBlob = async () => jpeg;
+      }
+    );
+    expect(await downscaleCapture(png, 1800, 0.85)).toEqual({
+      blob: jpeg,
+      mimeType: "image/jpeg",
+      size: { width: 1800, height: 600, originalWidth: 3600, originalHeight: 1200 }
+    });
+  });
+});
 
 describe("Extension Document Handlers", () => {
   describe("collectTabsFromTree", () => {
@@ -266,7 +292,8 @@ describe("Extension Document Handlers", () => {
       expect(result.tabId).toBe("tab-1");
       expect(result.viewport.type).toBe("visible_canvas_area");
       expect(result.viewport.limits).toHaveLength(3);
-      expect(result.dataUrl).toContain("data:image/png;base64,");
+      expect(result.mimeType).toBe("image/png");
+      expect(result.dataUrl).toBeUndefined();
     });
 
     it("enforces target validation on renderDocumentView and rejects on target mismatch", async () => {

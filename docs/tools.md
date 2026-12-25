@@ -119,12 +119,11 @@ Captures the visible canvas rendering viewport image in EasyEDA Pro (via `eda.dm
 **Parameters:**
 - **`target`** (`object`, _optional_): Expected document target to guard against capturing wrong canvas.
 - **`tabId`** (`string`, _optional_): Target tab ID if capturing a specific open tab.
-- **`format`** (`"data_url" | "base64"`, _optional_, default: `"data_url"`): Image encoding format.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ::: warning Viewport and Capture Limits
 1. Captures only the currently rendered area of the active canvas viewport, not off-screen elements or entire multi-page projects.
-2. Resolution and scale correspond directly to the current zoom level in the editor.
+2. The scale follows the current zoom level. Images over 1800 px are reduced and sent as JPEG.
 3. Requires the editor canvas engine to have completed paint execution.
 :::
 
