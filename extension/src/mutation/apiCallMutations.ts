@@ -40,7 +40,7 @@ function resolveArgument(eda: EasyEdaApi, value: unknown, results: unknown[]): u
     const source = results[value.$ref];
     if (typeof value.path !== "string") return source;
     const found = value.path.split(".").reduce<unknown>((item, key) => readField(item, key), source);
-    if (found === undefined) {
+    if (found === undefined || typeof found === "function") {
       throw apiError("invalid_params", `The result of call ${value.$ref} has no "${value.path}".`);
     }
     return found;
@@ -188,6 +188,16 @@ async function readPrimitives(eda: EasyEdaApi, call: ApiCall): Promise<unknown[]
   return found;
 }
 
+/** What the calls are about to change. It is read again before the write, so that a newer edit is not overwritten. */
+export async function readAffected(eda: EasyEdaApi, calls: ApiCall[]): Promise<{ affected: unknown[] }> {
+  const affected: unknown[] = [];
+  for (const [index, call] of calls.entries()) {
+    const current = await readPrimitives(eda, call);
+    if (current.length > 0) affected.push({ call: index, current: serializeApiValue(current) });
+  }
+  return { affected };
+}
+
 export async function prepareApiCallsMutation(
   api: () => EasyEdaApi,
   params: Record<string, any>
@@ -221,19 +231,14 @@ export async function prepareApiCallsMutation(
     }
   }
 
-  const affected: unknown[] = [];
-  for (const [index, call] of calls.entries()) {
-    const current = await readPrimitives(eda, call);
-    if (current.length > 0) affected.push({ call: index, current: serializeApiValue(current) });
-  }
-
+  const before = await readAffected(eda, calls);
   const names = calls.map((call) => call.method);
   const record = extensionMutations.prepare({
     domain: "api",
     action: "apiCalls",
     target,
     operation: { action: "apiCalls", calls },
-    before: { affected },
+    before,
     requestedAfter: { calls },
     changedKeys: [...new Set(names)],
     scope: `document:${target.documentId ?? "active"}`,

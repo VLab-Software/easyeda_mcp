@@ -1,8 +1,8 @@
 import * as z from "zod/v4";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { EditorClient } from "../../editor/EditorClient.js";
-import { apiCatalog, searchApi, typesFor } from "../../api/catalog.js";
-import { classifyApiMethod } from "../../api/policy.js";
+import { apiCatalog, isDocumentedMethod, searchApi, typesFor } from "../../api/catalog.js";
+import { classifyApiMethod, type ApiPolicy } from "../../api/policy.js";
 import { ok, fail } from "../toolResult.js";
 import { DefaultTimeoutSchema, DocumentTargetSchema } from "./common.js";
 
@@ -12,6 +12,14 @@ const ArgsSchema = z
   .describe(
     'Positional arguments. Enums as raw values. Special values: "$undefined", {"$polygon":[...]}, {"$file":{"name","text"|"base64"}}.'
   );
+
+/** The policy judges methods by name, so a name that is not in the official API is refused instead of guessed. */
+function policyFor(method: string): ApiPolicy {
+  const policy = classifyApiMethod(method);
+  return policy.access === "blocked" || isDocumentedMethod(method)
+    ? policy
+    : { access: "blocked", reason: "It is not in the official API. Use easyeda_search_api to find the right name." };
+}
 
 export function registerApiTools(server: McpServer, bridge: EditorClient): void {
   server.registerTool(
@@ -76,7 +84,7 @@ export function registerApiTools(server: McpServer, bridge: EditorClient): void 
     },
     async ({ timeoutMs, ...params }) => {
       try {
-        const policy = classifyApiMethod(params.method);
+        const policy = policyFor(params.method);
         if (policy.access !== "read") {
           return fail(
             new Error(
@@ -112,7 +120,7 @@ export function registerApiTools(server: McpServer, bridge: EditorClient): void 
     async ({ timeoutMs, ...params }) => {
       try {
         const blocked = params.calls
-          .map((call) => ({ call, policy: classifyApiMethod(call.method) }))
+          .map((call) => ({ call, policy: policyFor(call.method) }))
           .find(({ policy }) => policy.access === "blocked");
         if (blocked) {
           return fail(new Error(`${blocked.call.method} is not available through MCP. ${blocked.policy.reason}`));

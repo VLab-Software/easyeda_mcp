@@ -23,13 +23,13 @@ Library, project and schematic-to-PCB sync mutations move between documents on p
 
 ## Full API Access {#full-api-access}
 
-`easyeda_call_api` and `easyeda_prepare_api_calls` accept any official method that `src/api/policy.ts` allows. The MCP server and the extension both apply that policy.
+`easyeda_call_api` and `easyeda_prepare_api_calls` accept any official method that `src/api/policy.ts` allows. The MCP server and the extension both apply that policy. The server also refuses names that are not in the official API.
 
 | Access | Examples | Rule |
 | --- | --- | --- |
 | Read | `get*`, `find*`, `check*`, unit and geometry helpers | Runs directly |
 | Write | Everything that is not read or blocked | Needs a preview and an exact confirmation |
-| Blocked | Purchase orders, project deletion and sharing, account data, network, disk, extension storage, editor interface, callbacks | Never runs |
+| Blocked | Purchase orders, project and folder deletion, project sharing, account data, network, disk, extension storage, editor interface, callbacks | Never runs |
 
 ## Defense-in-Depth for PCB DRC Edits
 

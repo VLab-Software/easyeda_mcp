@@ -1,11 +1,10 @@
+import { classifyApiMethod } from "../../src/api/policy.js";
 import { apiError, optionalCall } from "./helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity, type DocumentIdentity } from "./identity.js";
 import type { EasyEdaApi, RpcHandler } from "./types.js";
 
-const DOCUMENT_CLASS = /^(sch|pcb)_|^sys_FileManager$/;
-const PURE_CLASS = /^pcb_MathPolygon$/;
-const WRITE_METHOD =
-  /^(create|modify|delete|place|import|set|clear|auto|start|rebuild|fanout|add|remove|overwrite|save|un[rR]oute|flip|rename|replace|sync|update|undo|redo|begin|commit|rollback)/;
+const DOCUMENT_CLASS = /^(sch|pcb|pnl)_|^sys_FileManager$/;
+const PURE_CLASS = /^(pcb_MathPolygon|sch_Utils)$/;
 
 async function currentIdentity(eda: EasyEdaApi): Promise<DocumentIdentity> {
   return extractDocumentIdentity(await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.()));
@@ -47,7 +46,8 @@ export function guardDocumentWrites(api: () => EasyEdaApi, expected: DocumentIde
       get(_, key) {
         const value = target[key as string];
         if (typeof value !== "function") return value;
-        if (typeof key !== "string" || !WRITE_METHOD.test(key)) return value.bind(target);
+        // Everything that is not known to only read counts as a write.
+        if (typeof key !== "string" || classifyApiMethod(`${name}.${key}`).access === "read") return value.bind(target);
         return async (...args: unknown[]) => {
           await assertSameDocument();
           return value.apply(target, args);

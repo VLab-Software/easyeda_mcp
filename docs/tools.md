@@ -1402,7 +1402,9 @@ Stages 1 to 20 calls. The preview shows the current state of every primitive tha
 | `{"$file": {"name": "board.ses", "text": "..."}}` | A file, as `text` or `base64` |
 | `{"$ref": 0}` or `{"$ref": 0, "path": "primitiveId"}` | The result of an earlier call, or one of its fields |
 
-Orders, project deletion and sharing, network, disk, account data and editor interface methods are blocked. See [Safety Model](./safety.md#full-api-access).
+If one of those primitives changes after the preview, the confirmation is refused with `stale_mutation`.
+
+Orders, project and folder deletion, project sharing, network, disk, account data and editor interface methods are blocked. See [Safety Model](./safety.md#full-api-access).
 
 ```json
 {
@@ -1524,7 +1526,7 @@ Stages up to **100 ordered schematic operations** in a single preview and single
 
 Pin references and designators are looked up on the active sheet. A component that is only on another sheet is refused with `component_on_other_page`, because the editor does not write to a sheet that is not active.
 
-The editor needs up to 2 s per component, and a call waits 45 s. After that the result is `unknown` while the batch goes on. Poll `easyeda_get_mutation_result`, which shows `progress`, until `lockHeld` is false. Opening or closing documents is refused with `mutation_busy` until then.
+The editor needs up to 2 s per component, and a call waits 45 s. After that the result is `unknown` while the batch goes on. Poll `easyeda_get_mutation_result`, which shows `progress`, until `lockHeld` is false. Opening, closing or comparing documents is refused with `mutation_busy` until then.
 
 ---
 

@@ -2,7 +2,7 @@ import type { DrcRules } from "../drcRules.js";
 import { apiError, ensureApi, optionalCall, pickString } from "../helpers.js";
 import { extractDocumentIdentity } from "../identity.js";
 import { guardDocumentWrites } from "../documentGuard.js";
-import { executeApiCallsMutation } from "../mutation/apiCallMutations.js";
+import { executeApiCallsMutation, readAffected } from "../mutation/apiCallMutations.js";
 import { extensionMutations } from "../mutation/mutationManager.js";
 import { executeLibraryItemMutation } from "../mutation/libraryItemMutations.js";
 import { executeLibraryWizardMutation } from "../mutation/libraryMutations.js";
@@ -216,7 +216,7 @@ export function createActionHandlers(
         mutationId: params.params.mutationId,
         confirmation: String(params.confirmation ?? ""),
         currentTarget,
-        currentBefore: record.before,
+        currentBefore: record.domain === "api" ? await readAffected(eda, record.operation.calls) : record.before,
         execute: executeFn,
         readback: readbackFn,
         readbackTarget: currentTarget

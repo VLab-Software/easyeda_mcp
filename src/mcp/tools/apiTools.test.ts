@@ -47,6 +47,9 @@ describe("EasyEDA API tools", () => {
     expect((await run("easyeda_call_api", { method: order })).isError).toBe(true);
     expect((await run("easyeda_call_api", { method: "pcb_PrimitiveVia.delete" })).isError).toBe(true);
     expect((await run("easyeda_prepare_api_calls", { calls: [{ method: order }] })).isError).toBe(true);
+    const unknown = "pcb_Document.getAndDeleteEverything";
+    expect((await run("easyeda_call_api", { method: unknown })).isError).toBe(true);
+    expect((await run("easyeda_prepare_api_calls", { calls: [{ method: unknown }] })).isError).toBe(true);
     expect(call).not.toHaveBeenCalled();
     await run("easyeda_call_api", { method: "pcb_PrimitiveVia.getAll" });
     expect(call).toHaveBeenCalledWith("callApi", expect.objectContaining({ args: [] }), 30_000);

@@ -10,6 +10,10 @@ export function apiCatalog(): ApiCatalog {
   return (parsed ??= JSON.parse(CATALOG_JSON) as ApiCatalog);
 }
 
+/** Whether the official, non-deprecated API has this method. Case matters, as it does in the editor. */
+export const isDocumentedMethod = (method: string): boolean =>
+  apiCatalog().methods.some((entry) => entry.method === method);
+
 const words = (text: string): string[] =>
   text
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")

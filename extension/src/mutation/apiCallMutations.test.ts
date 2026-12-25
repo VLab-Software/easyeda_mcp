@@ -105,6 +105,31 @@ describe("prepareApiCallsMutation", () => {
     expect(eda.pcb_PrimitiveVia.delete).not.toHaveBeenCalled();
   });
 
+  it("refuses to run when the primitive changed after the preview, or with another confirmation text", async () => {
+    const { eda, run, actions } = setup();
+    const { prepared, confirm } = await run([{ method: "pcb_PrimitiveVia.delete", args: ["v1"] }]);
+    await expect(
+      actions.confirmedAction({
+        action: "mutation",
+        confirmation: "I confirm",
+        params: { mutationId: prepared.mutationId }
+      })
+    ).rejects.toMatchObject({ code: "confirmation_required" });
+    eda.pcb_PrimitiveVia.get = async () => new Via("v1", 30);
+    await expect(confirm()).rejects.toMatchObject({ code: "stale_mutation" });
+    expect(eda.pcb_PrimitiveVia.delete).not.toHaveBeenCalled();
+  });
+
+  it("does not pass functions of an earlier result on", async () => {
+    const { eda, run } = setup();
+    const { confirm } = await run([
+      { method: "pcb_PrimitiveVia.get", args: ["v1"] },
+      { method: "pcb_PrimitiveVia.delete", args: [{ $ref: 0, path: "constructor" }] }
+    ]);
+    await expect(confirm()).rejects.toThrow(/has no "constructor"/);
+    expect(eda.pcb_PrimitiveVia.delete).not.toHaveBeenCalled();
+  });
+
   it("passes earlier results on, runs as one undo step and reports ignored properties", async () => {
     const { groups, run, eda } = setup();
     const { confirm } = await run([

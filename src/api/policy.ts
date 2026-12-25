@@ -8,7 +8,8 @@ export type ApiPolicy = { access: ApiAccess; reason?: string };
 export const API_METHOD_PATTERN = /^[a-z]{3}_[A-Za-z0-9]+\.[A-Za-z][A-Za-z0-9_]*$/;
 
 const BLOCKED: Array<[RegExp, string]> = [
-  [/Order(Url)?$/, "It places or links to a purchase order. Orders stay with the user."],
+  [/Order(?![a-z])/, "It places or links to a purchase order. Orders stay with the user."],
+  [/^dmt_Folder\.deleteFolder$/, "It may delete the projects in the folder. Do this in EasyEDA Pro."],
   [
     /^dmt_Project\.(deleteProject|moveProject|modifyProjectCollaborationMode)$/,
     "It deletes a project or changes who can reach it. Do this in EasyEDA Pro."
@@ -25,7 +26,10 @@ const BLOCKED: Array<[RegExp, string]> = [
     "It only changes the editor's own interface."
   ],
   [/^[a-z]+_(Event|RightClickMenu)\./, "It needs a callback, which cannot be sent through MCP."],
-  [/\.registerExtendLibrary$|\.withLibReadyGuard$/, "It needs a callback, which cannot be sent through MCP."],
+  [
+    /\.(registerExtendLibrary|withLibReadyGuard|callDeviceStandardizationApi)$/,
+    "It needs a callback, which cannot be sent through MCP."
+  ],
   [/WithMouse$/, "It waits for the user to click on the canvas."],
   [
     /^pcb_Document\.(begin|commit|rollback)CommandGroup$/,
@@ -34,11 +38,16 @@ const BLOCKED: Array<[RegExp, string]> = [
 ];
 
 const READ_CLASSES = /^(sys_Math|sys_Unit|sys_Tool|sys_FormatConversion|sch_Utils|pcb_MathPolygon)\./;
-const READ_METHODS = /\.(get|is|find|search|check|convert|calculate|has|exists|extract|waitFor)(?![a-z])/;
+// "convert" is not here: pnl_EditControl.convertStrokeToShape and convertBaseShapeToPath change the panel.
+const READ_METHODS =
+  /\.(get|is|find|search|check|calculate|has|exists|extract|waitFor)(?![a-z])|^pcb_Document\.convert(Canvas|Data)Origin/;
 
 export function classifyApiMethod(method: string): ApiPolicy {
   if (!API_METHOD_PATTERN.test(method)) {
     return { access: "blocked", reason: 'Use the form "pcb_Document.getPrimitivesInRegion".' };
+  }
+  if (method.split(".")[1] in Object.prototype) {
+    return { access: "blocked", reason: "It is not an EasyEDA Pro API method." };
   }
   const blocked = BLOCKED.find(([pattern]) => pattern.test(method));
   if (blocked) return { access: "blocked", reason: blocked[1] };

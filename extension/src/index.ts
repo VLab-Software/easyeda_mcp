@@ -96,8 +96,15 @@ const activeDocument = trackActiveDocument(getApi, {
   prepareSchematicWire: (params) => prepareSchematicWireMutation(getApi, params),
   prepareSchematicPort: (params) => prepareSchematicPortMutation(getApi, params),
   prepareSchematicBus: (params) => prepareSchematicBusMutation(getApi, params),
-  prepareSchematicPcbSync: (params) => prepareSchematicPcbSyncMutation(getApi, params),
-  compareSchematicPcb: (params) => compareSchematicPcb(getApi, params),
+  // Both may switch tabs to read the other side, which would stop a mutation that is still writing.
+  prepareSchematicPcbSync: async (params) => {
+    extensionMutations.assertIdle();
+    return prepareSchematicPcbSyncMutation(getApi, params);
+  },
+  compareSchematicPcb: async (params) => {
+    extensionMutations.assertIdle();
+    return compareSchematicPcb(getApi, params);
+  },
   evaluateSpiceFeasibility: (params) => evaluateSpiceFeasibility(getApi, params),
   generateSpiceNetlist: (params) => generateSpiceNetlist(getApi, exportHandlers.saveApiFile as any, params),
   ...contextHandlers,

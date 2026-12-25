@@ -1,5 +1,6 @@
 import { apiError, ensureApi, inferDocumentType, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
+import { extensionMutations } from "../mutation/mutationManager.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
 export function createWorkspaceHandlers(api: () => EasyEdaApi): Record<string, RpcHandler> {
@@ -138,6 +139,8 @@ export function createWorkspaceHandlers(api: () => EasyEdaApi): Record<string, R
     const eda = api();
     const action = String(params.action ?? "");
     const tabId = typeof params.tabId === "string" && params.tabId.trim() ? params.tabId.trim() : undefined;
+    // Everything but zooming may change the active tab, which would stop a mutation that is still writing.
+    if (action !== "zoom_all") extensionMutations.assertIdle();
     const splitScreenId =
       typeof params.splitScreenId === "string" && params.splitScreenId.trim() ? params.splitScreenId.trim() : undefined;
 
