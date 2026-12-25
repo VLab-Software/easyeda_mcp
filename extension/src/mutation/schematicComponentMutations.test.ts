@@ -466,4 +466,23 @@ describe("Schematic Component Mutations", () => {
     });
     expect(result.readback).toMatchObject({ designator: "R1", changedPins: ["2"] });
   });
+
+  it("replaceDevice trusts the uuid over a name given with it", async () => {
+    const api = () => ({
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: "page-1", documentType: 1 }) },
+      dmt_Schematic: {
+        getCurrentSchematicInfo: async () => ({ name: "Main", parentProjectUuid: "proj-1" }),
+        getCurrentSchematicPageInfo: async () => ({ name: "P1" })
+      },
+      lib_Device: { get: async () => ({ name: "RIGHT", libraryUuid: "lib-1" }) },
+      sch_PrimitiveComponent: { getAll: async () => [{ primitiveId: "r1", designator: "R1", x: 0, y: 0 }] },
+      sch_SourcePrimitiveComponent: { get: async () => ({ ok: true, value: { pins: [] } }), replace: vi.fn() }
+    });
+    const prepared: any = await prepareSchematicComponentMutation(api, {
+      action: "replaceDevice",
+      component: "R1",
+      device: { uuid: "d1", libraryUuid: "lib-1", name: "WRONG" }
+    });
+    expect(prepared.preview.requestedAfter.device).toEqual({ name: "RIGHT", libraryUuid: "lib-1" });
+  });
 });

@@ -136,7 +136,7 @@ Prepares a typed schematic component mutation (`create`, `move`, `update`, `dele
 - **`action`** (`"create" | "move" | "update" | "delete" | "createShortCircuitFlag" | "createCbbSymbol" | "setNoConnect" | "replaceDevice"`, **required**): Mutation action to perform.
 - **`component`** (`string`, _optional_): Primitive ID or designator (e.g. `'R1'`, `'U2'`) for `move`, `update`, `delete`, `setNoConnect`, or `replaceDevice`.
 - `replaceDevice` puts another library device, with its symbol and footprint, in place of a component. `device` is an LCSC number or an object with `libraryUuid` and `uuid` or `name`. The designator and unique ID stay. After `easyeda_prepare_schematic_pcb_sync`, the part keeps its place on the PCB. The result lists pins that moved. To change only a footprint, edit a copy of the device in your library and use that copy.
-- **`pins`** (`string[]`, _optional_): Pin numbers for `setNoConnect`. A pin that is on a net is refused.
+- **`pins`** (`string[]`, _optional_): Pin numbers for `setNoConnect`. A pin that a wire touches is refused.
 - **`noConnect`** (`boolean`, _optional_, default: `true`): For `setNoConnect`; `false` clears the mark.
 - **`device`** (`string | object`, _optional_): LCSC part code, device name, or device query for `create` (e.g. `'10k 0603'`, `'C1523'`, `'ESP32'`).
 - **`x`**, **`y`** (`number`, _optional_): Coordinates for placement or absolute move.

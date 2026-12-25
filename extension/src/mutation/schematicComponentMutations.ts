@@ -209,7 +209,7 @@ async function resolveReplacementDevice(
     }
     ensureApi("lib_Device", "getByLcscIds", eda);
     found = toArray(await eda.lib_Device.getByLcscIds([device.trim().toUpperCase()]))[0];
-  } else if (isRecord(device) && device.uuid && device.libraryUuid && !device.name) {
+  } else if (isRecord(device) && device.uuid && device.libraryUuid) {
     ensureApi("lib_Device", "get", eda);
     found = await eda.lib_Device.get(device.uuid, device.libraryUuid);
   }
