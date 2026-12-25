@@ -1420,7 +1420,7 @@ Lists direct and involved EasyEDA Pro teams plus the current active team via `ed
 
 **Scope:** Workspace Control RPC (`readOnlyHint: false`, `destructiveHint: false`, default timeout: `20000` ms)
 
-Closes an open document tab via `eda.dmt_EditorControl.closeDocument(tabId)`. Accepts `tabId`, `documentId`, or omits both to close the currently active tab.
+Closes an open document tab via `eda.dmt_EditorControl.closeDocument(tabId)`. Accepts `tabId`, `documentId`, or omits both to close the currently active tab. EasyEDA Pro drops unsaved changes without asking, so save first and pass `discardUnsavedChanges: true`.
 
 ---
 
@@ -1459,7 +1459,7 @@ Stages up to **100 ordered schematic operations** in a single preview and single
 Stages up to **100 ordered PCB operations** in a single preview and single confirmation:
 - `moveComponent` (supports `x`, `y`, `rotation`, `layer`), `rotateComponent`, `flipComponent`
 - `createTrack` (supports `startX`/`startY`/`endX`/`endY` or multi-segment `points: [x1, y1, x2, y2, ...]`)
-- `createVia`, `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone`, `createKeepout`, `rebuildCopper`
+- `createVia` (requires `holeDiameter` and a larger `diameter`), `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone`, `createKeepout`, `rebuildCopper`
 
 ---
 

@@ -122,12 +122,17 @@ export function registerWorkspaceTools(server: McpServer, bridge: EditorClient):
         ]),
         tabId: z.string().min(1).optional(),
         splitScreenId: z.string().min(1).optional(),
-        direction: z.enum(["left", "right", "top", "bottom"]).optional(),
+        direction: z.enum(["horizontal", "vertical"]).optional(),
+        discardUnsavedChanges: z
+          .boolean()
+          .optional()
+          .describe("Must be true to close a tab. EasyEDA Pro drops unsaved changes without asking."),
+
         timeoutMs: DefaultTimeoutSchema
       },
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: false,
         openWorldHint: false
       }

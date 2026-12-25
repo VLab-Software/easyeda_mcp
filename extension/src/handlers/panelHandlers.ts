@@ -8,7 +8,8 @@ export function createPanelHandlers(api: () => EasyEdaApi): Record<string, RpcHa
     if (!eda.pnl_Document && !eda.dmt_Panel) {
       return {
         available: false,
-        reason: "Front Panel Editor APIs (eda.pnl_Document / eda.dmt_Panel) are unavailable in this EasyEDA Pro version."
+        reason:
+          "Front Panel Editor APIs (eda.pnl_Document / eda.dmt_Panel) are unavailable in this EasyEDA Pro version."
       };
     }
 

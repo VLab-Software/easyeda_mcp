@@ -39,7 +39,9 @@ export function detectCapabilities(
     symbolPinEdit: Boolean(eda.sch_PrimitivePin?.create),
     projectCreation: Boolean(eda.dmt_Project?.createProject && eda.dmt_Schematic?.createSchematic),
     schematicBatch: Boolean(eda.sch_PrimitiveComponent?.create && eda.sch_PrimitiveWire?.create),
-    pcbBatch: Boolean(eda.pcb_PrimitiveComponent?.modify && (eda.pcb_PrimitiveLine?.create || eda.pcb_PrimitiveTrack?.create)),
+    pcbBatch: Boolean(
+      eda.pcb_PrimitiveComponent?.modify && (eda.pcb_PrimitiveLine?.create || eda.pcb_PrimitiveTrack?.create)
+    ),
     batchDeviceLookup: Boolean(eda.lib_Device?.getByLcscIds || eda.lib_Device?.batchSearchDevices),
     advancedExports: Boolean(
       eda.pcb_ManufactureData?.getOpenDatabaseDoublePlusFile ||

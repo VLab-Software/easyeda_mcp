@@ -106,7 +106,9 @@ export async function prepareProjectDocumentMutation(
   const panels = toArray(await optionalCall(() => eda.dmt_Panel?.getAllPanelsInfo?.()));
 
   const before: Record<string, unknown> = {
-    currentProjectUuid: currentProject ? pickString(currentProject as Record<string, unknown>, ["uuid", "id"]) : undefined,
+    currentProjectUuid: currentProject
+      ? pickString(currentProject as Record<string, unknown>, ["uuid", "id"])
+      : undefined,
     schematicCount: schematics.length,
     schematicPageCount: pages.length,
     pcbCount: pcbs.length,
@@ -114,7 +116,11 @@ export async function prepareProjectDocumentMutation(
     boardCount: boards.length
   };
 
-  if (action === "openProject" || action === "bootstrapProject") {
+  const opensProject =
+    action === "openProject" ||
+    action === "bootstrapProject" ||
+    (action === "createProject" && params.openAfterCreate !== false);
+  if (opensProject) {
     before.warning =
       "Opening or switching projects in EasyEDA Pro discards any unsaved changes in the currently open project without prompting. Save open documents first if needed.";
   }
@@ -145,9 +151,9 @@ export async function prepareProjectDocumentMutation(
   };
 
   const impactMap: Partial<Record<ProjectDocumentAction, string>> = {
-    createProject: `Creates a new EasyEDA Pro project "${projectFriendlyName}"${params.openAfterCreate !== false ? " and opens it" : ""}`,
+    createProject: `Creates a new EasyEDA Pro project "${projectFriendlyName}"${params.openAfterCreate !== false ? " and opens it (unsaved changes in the current project will be discarded)" : ""}`,
     openProject: `Opens EasyEDA Pro project ${params.projectUuid} (unsaved changes in the current project will be discarded)`,
-    bootstrapProject: `Creates a new EasyEDA Pro project "${projectFriendlyName}", initializes schematic${params.createPcb !== false ? ", PCB, and board" : ""}, and opens the schematic ready for AI design`
+    bootstrapProject: `Creates a new EasyEDA Pro project "${projectFriendlyName}", initializes schematic${params.createPcb !== false ? ", PCB, and board" : ""}, and opens the schematic ready for AI design (unsaved changes in the current project will be discarded)`
   };
 
   const record = extensionMutations.prepare({
@@ -278,8 +284,7 @@ export async function executeProjectDocumentMutation(
       }
 
       const pages = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicPagesInfo?.()));
-      let schematicPageUuid =
-        pages.length > 0 ? extractUuid(pages[0]) : undefined;
+      let schematicPageUuid = pages.length > 0 ? extractUuid(pages[0]) : undefined;
       if (!schematicPageUuid && schematicUuid && eda.dmt_Schematic?.createSchematicPage) {
         schematicPageUuid = extractUuid(await optionalCall(() => eda.dmt_Schematic.createSchematicPage(schematicUuid)));
       }

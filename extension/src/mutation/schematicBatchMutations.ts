@@ -1,4 +1,4 @@
-import { apiError, ensureApi, isNumber, isRecord, optionalCall, sanitize, toArray } from "../helpers.js";
+import { apiError, ensureApi, isNumber, isRecord, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import {
@@ -90,7 +90,10 @@ function validateOperation(raw: unknown, index: number): Record<string, any> {
       throw apiError("invalid_params", `operations[${index}] (createPort) requires 'name'.`);
     }
     if (!raw.attachToPin && (!isNumber(raw.x) || !isNumber(raw.y))) {
-      throw apiError("invalid_params", `operations[${index}] (createPort) requires numeric 'x' and 'y' or 'attachToPin'.`);
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (createPort) requires numeric 'x' and 'y' or 'attachToPin'.`
+      );
     }
     if (typeof raw.attachToPin === "string") parsePinReference(raw.attachToPin);
   } else if (type === "createWire") {
@@ -114,7 +117,10 @@ function validateOperation(raw: unknown, index: number): Record<string, any> {
       throw apiError("invalid_params", `operations[${index}] (addNetLabel) requires 'net'.`);
     }
     if (!raw.attachToPin && (!isNumber(raw.x) || !isNumber(raw.y))) {
-      throw apiError("invalid_params", `operations[${index}] (addNetLabel) requires numeric 'x' and 'y' or 'attachToPin'.`);
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (addNetLabel) requires numeric 'x' and 'y' or 'attachToPin'.`
+      );
     }
     if (typeof raw.attachToPin === "string") parsePinReference(raw.attachToPin);
   } else if (type === "createText") {
@@ -123,7 +129,10 @@ function validateOperation(raw: unknown, index: number): Record<string, any> {
     }
   } else if (type === "createRectangle") {
     if (!isNumber(raw.x) || !isNumber(raw.y) || !isNumber(raw.width) || !isNumber(raw.height)) {
-      throw apiError("invalid_params", `operations[${index}] (createRectangle) requires 'x', 'y', 'width', and 'height'.`);
+      throw apiError(
+        "invalid_params",
+        `operations[${index}] (createRectangle) requires 'x', 'y', 'width', and 'height'.`
+      );
     }
   }
 
@@ -184,7 +193,8 @@ export async function prepareSchematicBatchMutation(
     requestedAfter: {
       operationCount: validatedOps.length,
       stopOnError,
-      countsByType
+      countsByType,
+      operations: validatedOps
     },
     changedKeys: Object.keys(countsByType),
     scope: `document:${currentTarget.documentId ?? "active"}`,
@@ -208,14 +218,13 @@ async function resolveDeviceForCreate(eda: EasyEdaApi, op: Record<string, any>):
     if (found.length > 0) {
       return attachSystemLibraryUuid(eda, found[0]);
     }
+    // lib_Device.search is fuzzy, so falling back to it could place a different part.
+    throw apiError("device_not_found", `LCSC part "${op.lcscId}" was not found. No substitute was placed.`);
   }
   const query = op.device ?? op.lcscId;
   if (typeof query === "string") {
-    const searchFn = eda.lib_Device?.search ?? eda.lib_Search?.search;
-    if (!searchFn) {
-      throw apiError("capability_unavailable", "Device search (lib_Device.search) is unavailable.");
-    }
-    const results = toArray(await searchFn(query));
+    ensureApi("lib_Device", "search", eda);
+    const results = toArray(await eda.lib_Device.search(query));
     if (results.length === 0) {
       throw apiError("device_not_found", `Device matching "${query}" was not found in library.`);
     }
@@ -225,12 +234,7 @@ async function resolveDeviceForCreate(eda: EasyEdaApi, op: Record<string, any>):
 }
 
 async function attachSystemLibraryUuid(eda: EasyEdaApi, deviceObj: unknown): Promise<unknown> {
-  if (
-    isRecord(deviceObj) &&
-    deviceObj.uuid &&
-    !deviceObj.libraryUuid &&
-    eda.lib_LibrariesList?.getSystemLibraryUuid
-  ) {
+  if (isRecord(deviceObj) && deviceObj.uuid && !deviceObj.libraryUuid && eda.lib_LibrariesList?.getSystemLibraryUuid) {
     const sysLibUuid = await optionalCall(() => eda.lib_LibrariesList.getSystemLibraryUuid());
     if (typeof sysLibUuid === "string" && sysLibUuid) {
       return { ...deviceObj, libraryUuid: sysLibUuid };
@@ -262,7 +266,9 @@ async function resolvePinCoords(
     pins.find((p) => p.pinName.toUpperCase() === targetUpper);
 
   if (!matched) {
-    const available = pins.map((p) => `${p.pinNumber}${p.pinName && p.pinName !== p.pinNumber ? `(${p.pinName})` : ""}`);
+    const available = pins.map(
+      (p) => `${p.pinNumber}${p.pinName && p.pinName !== p.pinNumber ? `(${p.pinName})` : ""}`
+    );
     throw apiError(
       "pin_not_found",
       `Pin "${ref.pin}" not found on component "${ref.component}". Available pins: [${available.join(", ")}].`
@@ -270,6 +276,21 @@ async function resolvePinCoords(
   }
 
   return { x: matched.x, y: matched.y, component: ref.component, pin: matched };
+}
+
+function requirePrimitiveId(created: any, type: string): string {
+  const id =
+    created?.getState_PrimitiveId?.() ??
+    created?.primitiveId ??
+    created?.id ??
+    (typeof created === "string" ? created : undefined);
+  if (!id) {
+    throw apiError(
+      "creation_failed",
+      `${type} did not return a created primitive; EasyEDA Pro rejected the operation.`
+    );
+  }
+  return String(id);
 }
 
 export async function executeSchematicBatchMutation(
@@ -361,8 +382,7 @@ export async function executeSchematicBatchMutation(
           y = resolved.y + offsetY;
           if ((offsetX !== 0 || offsetY !== 0) && eda.sch_PrimitiveWire?.create) {
             const stub = await eda.sch_PrimitiveWire.create([resolved.x, resolved.y, x, y], op.net);
-            stubWireId =
-              stub?.getState_PrimitiveId?.() ?? stub?.primitiveId ?? stub?.id ?? (typeof stub === "string" ? stub : undefined);
+            stubWireId = requirePrimitiveId(stub, "createNetFlag stub wire");
           }
         }
 
@@ -375,8 +395,7 @@ export async function executeSchematicBatchMutation(
           isNumber(op.rotation) ? Number(op.rotation) : 0,
           Boolean(op.mirror)
         );
-        const primitiveId =
-          created?.getState_PrimitiveId?.() ?? created?.primitiveId ?? created?.id ?? (typeof created === "string" ? created : undefined);
+        const primitiveId = requirePrimitiveId(created, op.type);
 
         const entry = {
           index: i,
@@ -424,8 +443,7 @@ export async function executeSchematicBatchMutation(
           ensureApi("sch_PrimitiveComponent", "createNetPort", eda);
         }
 
-        const c = created as any;
-        const primitiveId = c?.getState_PrimitiveId?.() ?? c?.primitiveId ?? c?.id ?? (typeof c === "string" ? c : undefined);
+        const primitiveId = requirePrimitiveId(created, op.type);
         const entry = {
           index: i,
           type: op.type,
@@ -456,11 +474,7 @@ export async function executeSchematicBatchMutation(
           op.color,
           op.lineWidth
         );
-        const primitiveId =
-          created?.getState_PrimitiveId?.() ??
-          created?.primitiveId ??
-          created?.id ??
-          (typeof created === "string" ? created : undefined);
+        const primitiveId = requirePrimitiveId(created, op.type);
 
         const entry = {
           index: i,
@@ -484,7 +498,15 @@ export async function executeSchematicBatchMutation(
         }
         ensureApi("sch_PrimitiveAttribute", "createNetLabel", eda);
         const created = await eda.sch_PrimitiveAttribute.createNetLabel(x, y, String(op.net).trim());
-        results.push({ index: i, type: op.type, ok: true, net: String(op.net).trim(), x, y, result: sanitize(created) });
+        results.push({
+          index: i,
+          type: op.type,
+          ok: true,
+          primitiveId: requirePrimitiveId(created, op.type),
+          net: String(op.net).trim(),
+          x,
+          y
+        });
         succeeded++;
       } else if (op.type === "createText") {
         ensureApi("sch_PrimitiveText", "create", eda);
@@ -497,7 +519,7 @@ export async function executeSchematicBatchMutation(
           op.fontName,
           op.fontSize
         );
-        results.push({ index: i, type: op.type, ok: true, result: sanitize(created) });
+        results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
         succeeded++;
       } else if (op.type === "createRectangle") {
         ensureApi("sch_PrimitiveRectangle", "create", eda);
@@ -513,7 +535,7 @@ export async function executeSchematicBatchMutation(
           op.fillColor,
           op.lineWidth
         );
-        results.push({ index: i, type: op.type, ok: true, result: sanitize(created) });
+        results.push({ index: i, type: op.type, ok: true, primitiveId: requirePrimitiveId(created, op.type) });
         succeeded++;
       }
     } catch (error) {
@@ -521,21 +543,14 @@ export async function executeSchematicBatchMutation(
       const message = error instanceof Error ? error.message : String(error);
       results.push({ index: i, type: op.type, ok: false, error: message });
       if (stopOnError) {
-        return {
-          executed: false,
-          readback: {
-            action: "batchSchematic",
-            totalOperations: ops.length,
-            succeeded,
-            failed,
-            abortedAtIndex: i,
-            createdComponents,
-            createdWires,
-            createdFlags,
-            createdPorts,
-            results
-          }
-        };
+        const applied = results.filter((entry) => entry.ok);
+        throw apiError(
+          "batch_aborted",
+          `Batch stopped at operations[${i}] (${String(op.type)}): ${message}. ` +
+            `${applied.length} earlier operation(s) were already applied and were NOT rolled back: ${JSON.stringify(
+              applied.map(({ index, type, primitiveId, primitiveIds }) => ({ index, type, primitiveId, primitiveIds }))
+            )}`
+        );
       }
     }
   }

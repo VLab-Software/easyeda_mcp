@@ -16,7 +16,9 @@ describe("projectStructureHandlers", () => {
       },
       dmt_Pcb: { getAllPcbsInfo: vi.fn().mockResolvedValue([{ uuid: "pcb-1" }]) },
       dmt_Panel: { getAllPanelsInfo: vi.fn().mockResolvedValue([]) },
-      sch_ManufactureData: { getAssemblyVariantsConfigs: vi.fn().mockResolvedValue([{ text: "Default", value: "def" }]) },
+      sch_ManufactureData: {
+        getAssemblyVariantsConfigs: vi.fn().mockResolvedValue([{ text: "Default", value: "def" }])
+      },
       sys_Environment: {
         getEditorCurrentVersion: vi.fn().mockResolvedValue("4.2.0"),
         isEasyEDAProEdition: vi.fn().mockResolvedValue(true)

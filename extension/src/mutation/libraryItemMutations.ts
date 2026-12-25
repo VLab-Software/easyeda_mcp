@@ -27,7 +27,8 @@ export async function prepareLibraryItemMutation(
     throw apiError("invalid_params", `Field 'name' is required for ${action}.`);
   }
 
-  let libraryUuid = typeof params.libraryUuid === "string" && params.libraryUuid.trim() ? params.libraryUuid.trim() : undefined;
+  let libraryUuid =
+    typeof params.libraryUuid === "string" && params.libraryUuid.trim() ? params.libraryUuid.trim() : undefined;
   if (!libraryUuid) {
     const personal = await optionalCall(() => eda.lib_LibrariesList?.getPersonalLibraryUuid?.());
     if (typeof personal === "string" && personal.trim()) {
@@ -40,7 +41,8 @@ export async function prepareLibraryItemMutation(
     libraryUuid,
     name,
     classification: params.classification ?? [],
-    symbolType: params.symbolType ?? 1,
+    // ELIB_SymbolType.COMPONENT
+    symbolType: params.symbolType ?? 2,
     association: params.association,
     description: params.description ?? "",
     property: params.property,
@@ -103,7 +105,7 @@ export async function executeLibraryItemMutation(
         libraryUuid,
         operation.name,
         operation.classification ?? [],
-        operation.symbolType ?? 1,
+        operation.symbolType ?? 2,
         operation.description ?? "",
         operation.otherProperty
       );

@@ -11,16 +11,16 @@ describe("pcbBatchMutations", () => {
     const createPad = vi.fn().mockResolvedValue({ getState_PrimitiveId: () => "pad-1" });
     const createArc = vi.fn().mockResolvedValue({ getState_PrimitiveId: () => "arc-1" });
     const createString = vi.fn().mockResolvedValue({ getState_PrimitiveId: () => "str-1" });
-    const rebuildAll = vi.fn().mockResolvedValue(true);
+    const rebuildAll = vi.fn().mockResolvedValue([]);
 
     const eda: Record<string, any> = {
       dmt_SelectControl: {
         getCurrentDocumentInfo: vi.fn().mockResolvedValue({ uuid: "pcb-1", name: "Board1", documentType: 3 })
       },
       pcb_PrimitiveComponent: {
-        getAll: vi.fn().mockResolvedValue([
-          { primitiveId: "c-r1", designator: "R1", x: 0, y: 0, rotation: 0, layer: 1 }
-        ]),
+        getAll: vi
+          .fn()
+          .mockResolvedValue([{ primitiveId: "c-r1", designator: "R1", x: 0, y: 0, rotation: 0, layer: 1 }]),
         modify: modifyComp
       },
       pcb_PrimitiveLine: { create: createLine },
@@ -28,7 +28,7 @@ describe("pcbBatchMutations", () => {
       pcb_PrimitivePad: { create: createPad },
       pcb_PrimitiveArc: { create: createArc },
       pcb_PrimitiveString: { create: createString },
-      pcb_PrimitivePour: { rebuildAll }
+      pcb_PrimitivePour: { rebuildAllCopperRegions: rebuildAll }
     };
 
     const prepared = await preparePcbBatchMutation(() => eda, {
@@ -37,7 +37,17 @@ describe("pcbBatchMutations", () => {
         { type: "createTrack", net: "VCC", layer: 1, points: [1000, 500, 1200, 500, 1200, 700], lineWidth: 12 },
         { type: "createVia", net: "VCC", x: 1200, y: 700, holeDiameter: 12, diameter: 24 },
         { type: "createPad", x: 100, y: 100, padNumber: "MH1", layer: 12 },
-        { type: "createArc", net: "", layer: 3, startX: 0, startY: 0, endX: 100, endY: 100, arcAngle: 90, lineWidth: 6 },
+        {
+          type: "createArc",
+          net: "",
+          layer: 3,
+          startX: 0,
+          startY: 0,
+          endX: 100,
+          endY: 100,
+          arcAngle: 90,
+          lineWidth: 6
+        },
         { type: "createString", layer: 3, x: 500, y: 200, text: "REV 1.0" },
         { type: "rebuildCopper" }
       ]
@@ -63,8 +73,72 @@ describe("pcbBatchMutations", () => {
     expect(createLine).toHaveBeenNthCalledWith(2, "VCC", 1, 1200, 500, 1200, 700, 12, false);
     expect(createVia).toHaveBeenCalledWith("VCC", 1200, 700, 12, 24);
     expect(createPad).toHaveBeenCalledTimes(1);
-    expect(createArc).toHaveBeenCalledTimes(1);
-    expect(createString).toHaveBeenCalledTimes(1);
+    // Argument positions follow PCB_PrimitiveArc.create and PCB_PrimitiveString.create
+    expect(createArc).toHaveBeenCalledWith("", 3, 0, 0, 100, 100, 90, 6, undefined, false);
+    expect(createString).toHaveBeenCalledWith(3, 500, 200, "REV 1.0", "default", 45, 6, 3, 0, false, 0, false, false);
     expect(rebuildAll).toHaveBeenCalledTimes(1);
+  });
+
+  function setup(pcb: Record<string, any>): Record<string, any> {
+    return {
+      dmt_SelectControl: {
+        getCurrentDocumentInfo: vi.fn().mockResolvedValue({ uuid: "pcb-1", name: "Board1", documentType: 3 })
+      },
+      ...pcb
+    };
+  }
+
+  async function run(eda: Record<string, any>, operations: unknown[]) {
+    const prepared = await preparePcbBatchMutation(() => eda, { operations });
+    const actions = createActionHandlers(() => eda, new DrcRules(() => eda));
+    return {
+      prepared: prepared as Record<string, any>,
+      apply: () =>
+        actions.confirmedAction({
+          action: "mutation",
+          confirmation: prepared.confirmation,
+          params: { mutationId: prepared.mutationId }
+        }) as Promise<Record<string, any>>
+    };
+  }
+
+  it("passes copper zone arguments in the official order", async () => {
+    const create = vi.fn().mockResolvedValue({ getState_PrimitiveId: () => "pour-1" });
+    const { apply } = await run(setup({ pcb_PrimitivePour: { create } }), [
+      {
+        type: "createCopperZone",
+        net: "GND",
+        layer: 1,
+        polygon: [0, 0],
+        pourName: "GND top",
+        preserveSilos: true,
+        pourFillMethod: "solid",
+        lineWidth: 8
+      }
+    ]);
+    await apply();
+    expect(create).toHaveBeenCalledWith("GND", 1, [0, 0], "solid", true, "GND top", undefined, 8, false);
+  });
+
+  it("shows every operation in the preview", async () => {
+    const operations = [{ type: "createTrack", net: "A", startX: 0, startY: 0, endX: 5, endY: 5 }];
+    const { prepared } = await run(setup({}), operations);
+    expect(prepared.preview.requestedAfter.operations).toEqual(operations);
+  });
+
+  it("reports what was already applied when the editor rejects a later operation", async () => {
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce({ getState_PrimitiveId: () => "trk-1" })
+      .mockResolvedValueOnce(undefined);
+    const track = { type: "createTrack", startX: 0, startY: 0, endX: 5, endY: 5 };
+    const { apply } = await run(setup({ pcb_PrimitiveLine: { create } }), [track, track]);
+    await expect(apply()).rejects.toThrow(/operations\[1\].*NOT rolled back.*trk-1/);
+  });
+
+  it("rejects a via whose pad is not larger than its hole", async () => {
+    await expect(run(setup({}), [{ type: "createVia", x: 0, y: 0, holeDiameter: 24, diameter: 24 }])).rejects.toThrow(
+      /diameter > holeDiameter/
+    );
   });
 });

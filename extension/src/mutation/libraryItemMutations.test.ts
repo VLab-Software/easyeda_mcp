@@ -33,7 +33,7 @@ describe("libraryItemMutations & symbolPinMutations", () => {
     })) as Record<string, any>;
 
     expect(appliedSym.status).toBe("applied");
-    expect(createSymbol).toHaveBeenCalledWith("personal-lib-uuid", "CUSTOM_SENSOR", [], 1, "", undefined);
+    expect(createSymbol).toHaveBeenCalledWith("personal-lib-uuid", "CUSTOM_SENSOR", [], 2, "", undefined);
     expect(openDocument).toHaveBeenCalledWith("sym-uuid-1");
 
     const fpRes = await executeLibraryItemMutation(() => eda, {

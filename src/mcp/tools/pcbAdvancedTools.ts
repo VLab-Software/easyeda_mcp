@@ -236,7 +236,10 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
               startY: z.number().optional(),
               endX: z.number().optional(),
               endY: z.number().optional(),
-              points: z.array(z.number()).optional().describe("Multi-segment polyline [x1,y1,x2,y2,...] for createTrack"),
+              points: z
+                .array(z.number())
+                .optional()
+                .describe("Multi-segment polyline [x1,y1,x2,y2,...] for createTrack"),
               arcAngle: z.number().optional(),
               lineWidth: z.number().positive().optional(),
               diameter: z.number().positive().optional(),
@@ -271,11 +274,10 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
     },
     async ({ operations, stopOnError, target, timeoutMs }) => {
       try {
-        const result = (await bridge.call(
-          "preparePcbBatch",
-          { operations, stopOnError, target },
-          timeoutMs
-        )) as Record<string, unknown>;
+        const result = (await bridge.call("preparePcbBatch", { operations, stopOnError, target }, timeoutMs)) as Record<
+          string,
+          unknown
+        >;
         const mutationId = String(result.mutationId ?? "");
         const confirmation = String(result.confirmation ?? "");
         const preview = (result.preview as { impact?: string }) ?? {};

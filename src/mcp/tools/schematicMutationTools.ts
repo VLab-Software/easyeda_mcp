@@ -137,10 +137,7 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
         x: z.number().optional().describe("X coordinate for net label"),
         y: z.number().optional().describe("Y coordinate for net label"),
         kind: z.enum(["label", "flag"]).optional().describe("Kind of net label (label or power/ground flag)"),
-        flagType: z
-          .string()
-          .optional()
-          .describe("Flag type for net flag (Power, Ground, AnalogGround, ProtectGround)"),
+        flagType: z.string().optional().describe("Flag type for net flag (Power, Ground, AnalogGround, ProtectGround)"),
         rotation: z.number().optional().describe("Rotation angle for net label or flag"),
         mirror: z.boolean().optional().describe("Mirror state for net flag"),
         color: z.string().optional().describe("Wire color string"),

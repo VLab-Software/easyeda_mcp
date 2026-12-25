@@ -80,8 +80,7 @@ export function createPcbAdvancedHandlers(api: () => EasyEdaApi): Record<string,
       };
     }
 
-    const rulesList =
-      params.includeRules !== false ? await optionalCall(() => dfmApi.getDfmRules?.()) : undefined;
+    const rulesList = params.includeRules !== false ? await optionalCall(() => dfmApi.getDfmRules?.()) : undefined;
 
     if (params.rulesOnly === true) {
       return {

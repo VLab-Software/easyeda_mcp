@@ -729,8 +729,7 @@ export async function executeSchematicComponentMutation(
   if (op.action === "createShortCircuitFlag") {
     ensureApi("sch_PrimitiveComponent", "createShortCircuitFlag", eda);
     const created = await eda.sch_PrimitiveComponent.createShortCircuitFlag(op.x, op.y, op.rotation, op.mirror);
-    const primitiveId =
-      created?.getState_PrimitiveId?.() ?? created?.primitiveId ?? created?.id ?? created?.uuid;
+    const primitiveId = created?.getState_PrimitiveId?.() ?? created?.primitiveId ?? created?.id ?? created?.uuid;
     return {
       executed: created !== false && created !== undefined,
       readback: {
@@ -747,8 +746,7 @@ export async function executeSchematicComponentMutation(
   if (op.action === "createCbbSymbol") {
     ensureApi("sch_PrimitiveComponent", "createCbbSymbol", eda);
     const created = await eda.sch_PrimitiveComponent.createCbbSymbol(op.cbb, op.x, op.y, op.rotation, op.mirror);
-    const primitiveId =
-      created?.getState_PrimitiveId?.() ?? created?.primitiveId ?? created?.id ?? created?.uuid;
+    const primitiveId = created?.getState_PrimitiveId?.() ?? created?.primitiveId ?? created?.id ?? created?.uuid;
     return {
       executed: created !== false && created !== undefined,
       readback: {

@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  buildRoutedCoordinates,
-  parsePinReference,
-  prepareSchematicBatchMutation
-} from "./schematicBatchMutations.js";
+import { buildRoutedCoordinates, parsePinReference, prepareSchematicBatchMutation } from "./schematicBatchMutations.js";
 import { createActionHandlers } from "../handlers/actionHandlers.js";
 import { DrcRules } from "../drcRules.js";
 
@@ -107,5 +103,30 @@ describe("schematicBatchMutations", () => {
     // Ground flag at offset (260, 210)
     expect(createNetFlag).toHaveBeenNthCalledWith(2, "Ground", "GND", 260, 210, 0, false);
     expect(createText).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not substitute a fuzzy match when an LCSC part is missing", async () => {
+    const search = vi.fn().mockResolvedValue([{ uuid: "wrong-part" }]);
+    const create = vi.fn();
+    const eda: Record<string, any> = {
+      dmt_SelectControl: {
+        getCurrentDocumentInfo: vi.fn().mockResolvedValue({ uuid: "sch-1", name: "Main", documentType: 1 })
+      },
+      lib_Device: { getByLcscIds: vi.fn().mockResolvedValue([]), search },
+      sch_PrimitiveComponent: { getAll: vi.fn().mockResolvedValue([]), create }
+    };
+    const prepared = await prepareSchematicBatchMutation(() => eda, {
+      operations: [{ type: "createComponent", lcscId: "C404", x: 0, y: 0 }]
+    });
+    const actions = createActionHandlers(() => eda, new DrcRules(() => eda));
+    await expect(
+      actions.confirmedAction({
+        action: "mutation",
+        confirmation: prepared.confirmation,
+        params: { mutationId: prepared.mutationId }
+      })
+    ).rejects.toThrow(/C404/);
+    expect(search).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
 });

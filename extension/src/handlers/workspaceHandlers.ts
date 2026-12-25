@@ -27,7 +27,10 @@ export function createWorkspaceHandlers(api: () => EasyEdaApi): Record<string, R
 
     const markers = toArray(params.markers);
     if (markers.length === 0) {
-      throw apiError("invalid_params", "markers array must contain at least one indicator marker when action is 'set'.");
+      throw apiError(
+        "invalid_params",
+        "markers array must contain at least one indicator marker when action is 'set'."
+      );
     }
 
     ensureApi("dmt_EditorControl", "generateIndicatorMarkers", eda);
@@ -151,7 +154,7 @@ export function createWorkspaceHandlers(api: () => EasyEdaApi): Record<string, R
         if (!tabId) {
           throw apiError("invalid_params", "tabId is required for create_split_screen.");
         }
-        result = await eda.dmt_EditorControl.createSplitScreen(params.direction ?? "right", tabId);
+        result = await eda.dmt_EditorControl.createSplitScreen(params.direction ?? "horizontal", tabId);
         break;
       case "tile_all":
         ensureApi("dmt_EditorControl", "tileAllDocumentToSplitScreen", eda);
@@ -165,6 +168,12 @@ export function createWorkspaceHandlers(api: () => EasyEdaApi): Record<string, R
         ensureApi("dmt_EditorControl", "closeDocument", eda);
         if (!tabId) {
           throw apiError("invalid_params", "tabId is required for close_tab.");
+        }
+        if (params.discardUnsavedChanges !== true) {
+          throw apiError(
+            "confirmation_required",
+            "Closing a tab discards its unsaved changes. Save first, then pass discardUnsavedChanges=true."
+          );
         }
         result = await eda.dmt_EditorControl.closeDocument(tabId);
         break;
@@ -217,7 +226,10 @@ export function createWorkspaceHandlers(api: () => EasyEdaApi): Record<string, R
       if (typeof params.scale === "number") pose.scale = params.scale;
       if (typeof params.isOrth === "boolean") pose.isOrth = params.isOrth;
       if (Object.keys(pose).length === 0) {
-        throw apiError("invalid_params", "Provide at least one camera pose property (position, target, up, scale, isOrth).");
+        throw apiError(
+          "invalid_params",
+          "Provide at least one camera pose property (position, target, up, scale, isOrth)."
+        );
       }
       const applied = await eda.pcb_3DPreview.setCamera(pose);
       const currentCamera = await optionalCall(() => eda.pcb_3DPreview.getCamera?.());

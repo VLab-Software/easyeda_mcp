@@ -141,7 +141,19 @@ export async function executeSymbolPinMutation(
         pin.pinType
       );
       const primitiveId =
-        res?.getState_PrimitiveId?.() ?? res?.primitiveId ?? res?.id ?? res?.uuid ?? (typeof res === "string" ? res : undefined);
+        res?.getState_PrimitiveId?.() ??
+        res?.primitiveId ??
+        res?.id ??
+        res?.uuid ??
+        (typeof res === "string" ? res : undefined);
+      if (!primitiveId) {
+        throw apiError(
+          "creation_failed",
+          `Pin "${pin.pinNumber}" was rejected by EasyEDA Pro. ${created.length} earlier pin(s) were already created: ${JSON.stringify(
+            created.map((entry) => entry.primitiveId)
+          )}`
+        );
+      }
       created.push({
         primitiveId,
         pinNumber: pin.pinNumber,

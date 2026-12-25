@@ -153,14 +153,31 @@ export function registerProjectTools(server: McpServer, bridge: EditorClient): v
           .min(1)
           .optional()
           .describe("Optional internal project slug (letters, digits, hyphens) for createProject / bootstrapProject"),
-        teamUuid: z.string().min(1).optional().describe("Optional team UUID from easyeda_list_teams (defaults to personal)"),
+        teamUuid: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional team UUID from easyeda_list_teams (defaults to personal)"),
         folderUuid: z.string().min(1).optional().describe("Optional destination folder UUID"),
         collaborationMode: z.union([z.string(), z.number()]).optional(),
         fileFormat: z.union([z.string(), z.number()]).optional(),
-        openAfterCreate: z.boolean().optional().describe("Open project automatically after createProject (default true)"),
-        openSchematic: z.boolean().optional().describe("Open created schematic page automatically after bootstrapProject (default true)"),
-        createPcb: z.boolean().optional().describe("Also create a linked PCB document in bootstrapProject (default true)"),
-        boardName: z.string().min(1).optional().describe("Optional board name for bootstrapProject/createSchematic/createPcb/deleteBoard"),
+        openAfterCreate: z
+          .boolean()
+          .optional()
+          .describe("Open project automatically after createProject (default true)"),
+        openSchematic: z
+          .boolean()
+          .optional()
+          .describe("Open created schematic page automatically after bootstrapProject (default true)"),
+        createPcb: z
+          .boolean()
+          .optional()
+          .describe("Also create a linked PCB document in bootstrapProject (default true)"),
+        boardName: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional board name for bootstrapProject/createSchematic/createPcb/deleteBoard"),
         schematicUuid: z.string().min(1).optional(),
         schematicPageUuid: z.string().min(1).optional(),
         pcbUuid: z.string().min(1).optional(),

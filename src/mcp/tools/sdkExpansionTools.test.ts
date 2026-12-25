@@ -93,7 +93,11 @@ describe("Official SDK expansion tools registration & dispatch", () => {
     expect(call).toHaveBeenLastCalledWith("getPcbStackup", expect.any(Object), 15_000);
 
     await client.callTool({ name: "easyeda_batch_lookup_devices", arguments: { lcscIds: ["C1523"] } });
-    expect(call).toHaveBeenLastCalledWith("batchLookupDevices", expect.objectContaining({ lcscIds: ["C1523"] }), 30_000);
+    expect(call).toHaveBeenLastCalledWith(
+      "batchLookupDevices",
+      expect.objectContaining({ lcscIds: ["C1523"] }),
+      30_000
+    );
 
     await client.callTool({ name: "easyeda_get_project_structure", arguments: {} });
     expect(call).toHaveBeenLastCalledWith("getProjectStructure", expect.any(Object), 15_000);

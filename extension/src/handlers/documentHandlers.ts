@@ -370,6 +370,12 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
   }
 
   async function closeDocument(params: Record<string, any>): Promise<Record<string, unknown>> {
+    if (params.discardUnsavedChanges !== true) {
+      throw apiError(
+        "confirmation_required",
+        "Closing a document discards its unsaved changes. Save first, then pass discardUnsavedChanges=true."
+      );
+    }
     const eda = api();
     const currentDocInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
     const currentTarget = extractDocumentIdentity(currentDocInfo);

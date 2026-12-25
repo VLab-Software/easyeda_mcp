@@ -11,11 +11,7 @@ export function createLibraryHandlers(api: () => EasyEdaApi): Record<string, Rpc
 
     if (lcscIds.length > 0) {
       ensureApi("lib_Device", "getByLcscIds", eda);
-      const devices = await eda.lib_Device.getByLcscIds(
-        lcscIds,
-        libraryUuid,
-        params.allowMultiMatch === true
-      );
+      const devices = await eda.lib_Device.getByLcscIds(lcscIds, libraryUuid, params.allowMultiMatch === true);
       const list = toArray(devices);
       return {
         mode: "lcsc_ids",

@@ -21,6 +21,32 @@ const VALID_ACTIONS = [
   "deleteLine"
 ] as const;
 
+/** Arguments after `text` in PCB_PrimitiveString.create, all of which the SDK declares as required. */
+export function pcbStringStyleArgs(op: Record<string, any>): unknown[] {
+  const LEFT_BOTTOM = 3;
+  return [
+    op.fontName ?? "default",
+    op.fontSize ?? 45,
+    op.lineWidth ?? 6,
+    LEFT_BOTTOM,
+    op.rotation ?? 0,
+    false,
+    0,
+    false,
+    Boolean(op.primitiveLock)
+  ];
+}
+
+/** The SDK returns undefined, rather than throwing, when the polygon source is invalid. */
+export function toPcbPolygon(eda: EasyEdaApi, source: unknown): unknown {
+  if (!eda.pcb_MathPolygon?.createPolygon) return source;
+  const polygon = eda.pcb_MathPolygon.createPolygon(source);
+  if (!polygon) {
+    throw apiError("invalid_params", "EasyEDA Pro rejected the polygon source data.");
+  }
+  return polygon;
+}
+
 type PcbAnnotationAction = (typeof VALID_ACTIONS)[number];
 
 export async function preparePcbAnnotationMutation(
@@ -146,12 +172,7 @@ export async function executePcbAnnotationMutation(
         operation.x,
         operation.y,
         operation.text,
-        operation.fontName,
-        operation.fontSize,
-        operation.lineWidth,
-        undefined,
-        undefined,
-        operation.rotation
+        ...pcbStringStyleArgs(operation)
       );
       break;
     case "modifyString":
@@ -168,7 +189,10 @@ export async function executePcbAnnotationMutation(
         operation.dimensionType,
         operation.coordinates,
         operation.layer,
-        operation.properties
+        operation.properties?.unit,
+        operation.lineWidth ?? operation.properties?.lineWidth,
+        operation.properties?.precision,
+        Boolean(operation.primitiveLock)
       );
       break;
     case "modifyDimension":
@@ -181,9 +205,7 @@ export async function executePcbAnnotationMutation(
       break;
     case "createFill": {
       ensureApi("pcb_PrimitiveFill", "create", eda);
-      const poly = eda.pcb_MathPolygon?.createPolygon
-        ? eda.pcb_MathPolygon.createPolygon(operation.polygon)
-        : operation.polygon;
+      const poly = toPcbPolygon(eda, operation.polygon);
       result = await eda.pcb_PrimitiveFill.create(operation.layer ?? 1, poly, operation.net);
       break;
     }
@@ -206,6 +228,7 @@ export async function executePcbAnnotationMutation(
         operation.endY,
         operation.arcAngle,
         operation.lineWidth ?? 10,
+        undefined,
         Boolean(operation.primitiveLock)
       );
       break;
