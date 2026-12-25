@@ -83,6 +83,19 @@ export function extractProjectDocuments(projectData: unknown): Record<string, un
   return docs;
 }
 
+/** Names of the sheets that are not open. The editor does not return their components. */
+export async function findUnopenedPages(eda: EasyEdaApi): Promise<string[]> {
+  const current = toArray(await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicAllSchematicPagesInfo?.()));
+  // With a PCB in front there may be no current schematic.
+  const pages = (
+    current.length > 0 ? current : toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicPagesInfo?.()))
+  ) as Array<{ uuid?: string; name?: string }>;
+  const tree = await optionalCall(() => eda.dmt_EditorControl?.getSplitScreenTree?.());
+  if (!tree) return [];
+  const open = new Set(collectTabsFromTree(tree).map((tab) => tab.documentUuid));
+  return pages.filter((page) => page.uuid && !open.has(page.uuid)).map((page) => page.name ?? String(page.uuid));
+}
+
 /**
  * Shrinks a canvas capture to at most maxEdge pixels on its longer side and re-encodes it as JPEG.
  * Falls back to the original capture when the sandbox has no canvas support.

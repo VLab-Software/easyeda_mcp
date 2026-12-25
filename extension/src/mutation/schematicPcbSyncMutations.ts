@@ -9,7 +9,7 @@ import {
   toArray
 } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity, type DocumentIdentity } from "../identity.js";
-import { collectTabsFromTree, extractProjectDocuments } from "../handlers/documentHandlers.js";
+import { collectTabsFromTree, extractProjectDocuments, findUnopenedPages } from "../handlers/documentHandlers.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
 import type { MutationRecord } from "../../../src/mutation/contracts.js";
@@ -561,6 +561,14 @@ export async function compareSchematicPcb(
       }
       if (switched.warning) warnings.push(switched.warning);
     }
+  }
+
+  const unopened = await findUnopenedPages(eda);
+  if (unopened.length > 0) {
+    warnings.push(
+      `EasyEDA Pro only reads sheets that are open. Not compared: ${unopened.join(", ")}. Their components may show ` +
+        "as pcb_only although they are in the schematic. Open these sheets and compare again before deleting anything."
+    );
   }
 
   const { schCompMap } = schSide;

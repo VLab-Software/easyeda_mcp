@@ -31,6 +31,28 @@ describe("schematicPcbSyncMutations", () => {
   });
 
   describe("compareSchematicPcb", () => {
+    it("warns about sheets that are not open, because their parts look like PCB-only parts", async () => {
+      const report = await compareSchematicPcb(() => ({
+        dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ documentType: 1, uuid: "p1" }) },
+        dmt_EditorControl: { getSplitScreenTree: async () => ({ tabs: [{ tabId: "t1", documentUuid: "p1" }] }) },
+        dmt_Schematic: {
+          getAllSchematicPagesInfo: async () => [
+            { uuid: "p1", name: "Power" },
+            { uuid: "p2", name: "Relays" }
+          ]
+        },
+        sch_PrimitiveComponent: { getAll: async () => [{ primitiveId: "s1", designator: "R1" }] },
+        pcb_PrimitiveComponent: {
+          getAll: async () => [
+            { primitiveId: "b1", designator: "R1" },
+            { primitiveId: "b2", designator: "K1" }
+          ]
+        }
+      }));
+      expect(report.summary.untrackedComponentCount).toBe(1);
+      expect(report.warnings?.join(" ")).toMatch(/Not compared: Relays\./);
+    });
+
     it("reports in_sync when schematic and PCB match completely", async () => {
       const mockApi: EasyEdaApi = {
         dmt_SelectControl: {

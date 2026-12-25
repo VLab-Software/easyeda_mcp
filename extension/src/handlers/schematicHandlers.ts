@@ -25,7 +25,7 @@ import {
 } from "../helpers.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 import { fetchSchematicPortsBusesReport } from "../mutation/schematicPortBusMutations.js";
-import { collectTabsFromTree } from "./documentHandlers.js";
+import { findUnopenedPages } from "./documentHandlers.js";
 import { getPcbComponents, getPcbNetNames } from "./pcbHandlers.js";
 
 export async function getSchematicComponents(api: () => EasyEdaApi): Promise<unknown[]> {
@@ -83,16 +83,6 @@ export async function collectSchematicSnapshot(
     );
   }
   return snapshot;
-}
-
-async function findUnopenedPages(eda: EasyEdaApi): Promise<string[]> {
-  const pages = toArray(
-    await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicAllSchematicPagesInfo?.())
-  ) as Array<{ uuid?: string; name?: string }>;
-  const tree = await optionalCall(() => eda.dmt_EditorControl?.getSplitScreenTree?.());
-  if (!tree) return [];
-  const open = new Set(collectTabsFromTree(tree).map((tab) => tab.documentUuid));
-  return pages.filter((page) => page.uuid && !open.has(page.uuid)).map((page) => page.name ?? String(page.uuid));
 }
 
 export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, RpcHandler> {
