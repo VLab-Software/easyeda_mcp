@@ -360,4 +360,139 @@ describe("Schematic Component Mutations", () => {
       expect(modifySpy).not.toHaveBeenCalled();
     });
   });
+
+  describe("setNoConnect", () => {
+    const setup = (net?: string, wires: unknown[] = []) => {
+      const marked = new Set<string>();
+      const setNoConnect = vi.fn(async (o: any) => {
+        if (o.noConnect) marked.add(o.pinId);
+        else marked.delete(o.pinId);
+        return { ok: true, value: { primitiveId: o.primitiveId, pinId: o.pinId, noConnect: o.noConnect } };
+      });
+      const api = () => ({
+        dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: "page-1", documentType: 1 }) },
+        dmt_Schematic: {
+          getCurrentSchematicInfo: async () => ({ name: "Main", parentProjectUuid: "proj-1" }),
+          getCurrentSchematicPageInfo: async () => ({ name: "P1" })
+        },
+        sch_PrimitiveComponent: {
+          getAll: async () => [{ primitiveId: "u1", designator: "U1", x: 0, y: 0 }],
+          getAllPinsByPrimitiveId: async () => [
+            { pinNumber: "3", pinName: "IO3", x: 0, y: 0, net, noConnected: marked.has("u1-a") },
+            { pinNumber: "4", pinName: "IO4", x: 0, y: 10, noConnected: marked.has("u1-b") }
+          ]
+        },
+        sch_SourcePrimitiveComponent: {
+          get: async () => ({
+            ok: true,
+            value: {
+              pins: [
+                { pinId: "u1-a", pinNumber: "3", pinName: "IO3" },
+                { pinId: "u1-b", pinNumber: "4", pinName: "IO4" }
+              ]
+            }
+          })
+        },
+        sch_PrimitiveWire: { getAll: async () => wires },
+        sch_SourcePin: { setNoConnect }
+      });
+      return { api, setNoConnect };
+    };
+
+    it("marks the pins and reads them back from the canvas", async () => {
+      const { api, setNoConnect } = setup();
+      const prepared = await prepareSchematicComponentMutation(api, {
+        action: "setNoConnect",
+        component: "U1",
+        pins: ["3", "4"]
+      });
+      expect(setNoConnect).not.toHaveBeenCalled();
+      const record = extensionMutations.get(String(prepared.mutationId))!;
+      const result = await executeSchematicComponentMutation(record as any, api);
+      expect(setNoConnect).toHaveBeenCalledWith({
+        projectId: "proj-1",
+        schematicName: "Main",
+        pageName: "P1",
+        primitiveId: "u1",
+        pinId: "u1-a",
+        noConnect: true
+      });
+      expect(result.readback).toMatchObject({ pins: ["3", "4"], noConnect: true, verified: true });
+    });
+
+    it("refuses pins that a wire touches", async () => {
+      const { api } = setup(undefined, [{ line: [-20, 0, 20, 0], net: "SIG" }]);
+      const prepare = (pins: string[]) =>
+        prepareSchematicComponentMutation(api, { action: "setNoConnect", component: "U1", pins });
+      await expect(prepare(["3"])).rejects.toThrow(/3 \(SIG\)/);
+      await expect(prepare(["4"])).resolves.toMatchObject({ action: "setNoConnect" });
+    });
+
+    it("refuses pins that are on a net or do not exist", async () => {
+      const { api } = setup("GND");
+      const prepare = (pins: string[]) =>
+        prepareSchematicComponentMutation(api, { action: "setNoConnect", component: "U1", pins });
+      await expect(prepare(["3"])).rejects.toThrow(/on a net/);
+      await expect(prepare(["99"])).rejects.toThrow(/0 pins with number "99"/);
+    });
+  });
+
+  it("replaceDevice keeps the component and reports the pins that moved", async () => {
+    let pins = [
+      { pinId: "a", pinNumber: "1", pinName: "1", x: 0, y: 0 },
+      { pinId: "b", pinNumber: "2", pinName: "2", x: 40, y: 0 }
+    ];
+    const replace = vi.fn(async (o: any) => {
+      pins = [pins[0], { ...pins[1], x: 60 }];
+      return { ok: true, value: { primitiveId: o.primitiveId, designator: "R1" } };
+    });
+    const api = () => ({
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: "page-1", documentType: 1 }) },
+      dmt_Schematic: {
+        getCurrentSchematicInfo: async () => ({ name: "Main", parentProjectUuid: "proj-1" }),
+        getCurrentSchematicPageInfo: async () => ({ name: "P1" })
+      },
+      lib_Device: { getByLcscIds: async () => [{ name: "NEW", libraryUuid: "lib-1" }] },
+      sch_PrimitiveComponent: { getAll: async () => [{ primitiveId: "r1", designator: "R1", x: 0, y: 0 }] },
+      sch_SourcePrimitiveComponent: {
+        get: async () => ({ ok: true, value: { properties: { Footprint: "fp" }, pins } }),
+        replace
+      }
+    });
+    const prepared = await prepareSchematicComponentMutation(api, {
+      action: "replaceDevice",
+      component: "R1",
+      device: "C25744"
+    });
+    const record = extensionMutations.get(String(prepared.mutationId));
+    const result = await executeSchematicComponentMutation(record as any, api);
+    expect(replace).toHaveBeenCalledWith({
+      projectId: "proj-1",
+      schematicName: "Main",
+      pageName: "P1",
+      primitiveId: "r1",
+      name: "NEW",
+      libraryUuid: "lib-1"
+    });
+    expect(result.readback).toMatchObject({ designator: "R1", changedPins: ["2"] });
+  });
+
+  it("replaceDevice trusts the uuid over a name given with it", async () => {
+    const api = () => ({
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: "page-1", documentType: 1 }) },
+      dmt_Schematic: {
+        getCurrentSchematicInfo: async () => ({ name: "Main", parentProjectUuid: "proj-1" }),
+        getCurrentSchematicPageInfo: async () => ({ name: "P1" })
+      },
+      lib_Device: { get: async () => ({ name: "RIGHT", libraryUuid: "lib-1" }) },
+      sch_PrimitiveComponent: { getAll: async () => [{ primitiveId: "r1", designator: "R1", x: 0, y: 0 }] },
+      sch_SourcePrimitiveComponent: { get: async () => ({ ok: true, value: { pins: [] } }), replace: vi.fn() }
+    });
+    const prepared: any = await prepareSchematicComponentMutation(api, {
+      action: "replaceDevice",
+      component: "R1",
+      device: { uuid: "d1", libraryUuid: "lib-1", name: "WRONG" }
+    });
+    expect(prepared.preview.requestedAfter.device).toEqual({ name: "RIGHT", libraryUuid: "lib-1" });
+  });
 });

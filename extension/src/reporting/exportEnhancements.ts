@@ -12,6 +12,7 @@ export interface ExportImageParams {
   theme?: ExportImageTheme;
   transparentBackground?: boolean;
   dpi?: number;
+  width?: number;
   layers?: string[];
   destinationPath?: string;
   timeoutMs?: number;
@@ -387,17 +388,25 @@ export async function exportImage(
   let rawResult: unknown;
   const mimeType = format === "svg" ? "image/svg+xml" : format === "jpg" ? "image/jpeg" : "image/png";
 
-  if (targetScope === "schematic") {
+  if (params.width !== undefined) {
+    if (targetScope !== "schematic" || format !== "png") {
+      throw apiError("invalid_params", "width works only for a PNG of a schematic.");
+    }
+    if (!eda.sch_ManufactureData?.getPngFile) {
+      throw apiError("capability_unavailable", "This EasyEDA Pro version cannot export a PNG with a chosen width.");
+    }
+    rawResult = await eda.sch_ManufactureData.getPngFile(baseName, { width: params.width });
+  } else if (targetScope === "schematic") {
     if (format === "svg" && eda.sch_Document?.exportSvg) {
       rawResult = await eda.sch_Document.exportSvg(exportOptions);
     } else if (format === "png" && eda.sch_Document?.exportPng) {
       rawResult = await eda.sch_Document.exportPng(exportOptions);
     } else if (format !== "svg" && eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
       rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
+    } else if (format === "svg" && eda.sch_ManufactureData?.getSvgFile) {
+      rawResult = await eda.sch_ManufactureData.getSvgFile(baseName);
     } else if (eda.sch_ManufactureData?.getExportDocumentFile) {
-      rawResult = await eda.sch_ManufactureData.getExportDocumentFile(baseName, format);
-    } else if (eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
-      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
+      rawResult = await eda.sch_ManufactureData.getExportDocumentFile(baseName, format.toUpperCase());
     }
   } else {
     // PCB scope
@@ -409,33 +418,34 @@ export async function exportImage(
       rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     } else if (eda.pcb_ManufactureData?.getExportDocumentFile) {
       rawResult = await eda.pcb_ManufactureData.getExportDocumentFile(baseName, format);
-    } else if (eda.dmt_EditorControl?.getCurrentRenderedAreaImage) {
-      rawResult = await eda.dmt_EditorControl.getCurrentRenderedAreaImage();
     }
   }
 
   if (!rawResult) {
     throw apiError(
       "capability_unavailable",
-      `Image export (${format}) is unavailable in the connected EasyEDA Pro SDK version. Refusing to write a synthetic stub image.`
+      `Image export (${format}) is unavailable for a ${targetScope} in the connected EasyEDA Pro version.${format === "svg" ? " Use png." : ""}`
     );
   }
 
   const normalizedFile = normalizeOutputToFile(rawResult, fileName, mimeType);
-  const validation = validateExportContent(format, rawResult, fileName, params.destinationPath);
-  const saveResult = await saveFileFn(normalizedFile, fileName);
+  // A schematic with several sheets comes back as a ZIP of images.
+  const isZip = /\.zip$/i.test(String(normalizedFile?.name ?? ""));
+  const savedName = isZip ? fileName.replace(/\.(png|svg)$/i, ".zip") : fileName;
+  const validation = validateExportContent(isZip ? "zip" : format, rawResult, savedName, params.destinationPath);
+  const saveResult = await saveFileFn(normalizedFile, savedName);
 
   return {
     ...saveResult,
-    format,
+    format: isZip ? "zip" : format,
     scope: targetScope,
-    resolutionDpi: exportOptions.dpi,
+    ...(params.width !== undefined ? { width: params.width } : { resolutionDpi: exportOptions.dpi }),
     transparentBackground: exportOptions.transparentBackground,
     theme: exportOptions.theme,
     validation: sanitize(validation),
     metadata: {
       documentType: docType,
-      fileName,
+      fileName: savedName,
       destinationPath: validation.destinationPath
     }
   };

@@ -535,12 +535,15 @@ export async function compareSchematicPcb(
   if (activeIdentity.documentType === "pcb") {
     pcbSide = await collectPcbSide(eda);
     schSide = await collectSchematicSide(eda);
-    if (allowDocumentSwitch && schSide.schCompMap.size === 0 && schSide.netNames.size === 0) {
+    // Components can be read from the PCB tab, but nets often need the schematic tab in front.
+    const netsMissing = !schSide.netsComplete && pcbSide.netNames.size > 0;
+    if (allowDocumentSwitch && (netsMissing || (schSide.schCompMap.size === 0 && schSide.netNames.size === 0))) {
       const switched = await collectFromCounterpartTab(eda, activeIdentity, "schematic", params, () =>
         collectSchematicSide(eda)
       );
       if (switched.result) {
-        schSide = switched.result;
+        schSide =
+          schSide.schCompMap.size > 0 ? { ...switched.result, schCompMap: schSide.schCompMap } : switched.result;
         schematicTarget = switched.identity;
       }
       if (switched.warning) warnings.push(switched.warning);
@@ -1054,7 +1057,7 @@ export async function executeSchematicPcbSyncMutation(
           : {
               note:
                 afterComparison.syncStatus === "components_in_sync"
-                  ? "Components match. Nets were not compared, because that needs an open schematic tab."
+                  ? "Components match. Nets were not compared, because the schematic nets could not be read. Open a schematic sheet and run easyeda_compare_schematic_pcb."
                   : "Differences remain after the import. Run easyeda_compare_schematic_pcb for the details."
             }),
         verified:

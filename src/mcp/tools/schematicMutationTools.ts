@@ -13,17 +13,30 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
         "Prepares a create, move, update, or delete operation on a schematic component with full preview, ID/designator resolution, and exact confirmation phrase. Does not modify the schematic until confirmed via easyeda_confirmed_action.",
       inputSchema: {
         action: z
-          .enum(["create", "move", "update", "delete", "createShortCircuitFlag", "createCbbSymbol"])
+          .enum([
+            "create",
+            "move",
+            "update",
+            "delete",
+            "createShortCircuitFlag",
+            "createCbbSymbol",
+            "setNoConnect",
+            "replaceDevice"
+          ])
           .describe("Component mutation action to perform"),
         component: z
           .string()
           .optional()
-          .describe("Primitive ID or designator (e.g. 'R1', 'U2') for move, update, or delete"),
+          .describe("Primitive ID or designator (e.g. 'R1', 'U2') for every action except the create ones"),
+        pins: z.array(z.string().min(1)).min(1).max(200).optional().describe("Pin numbers for setNoConnect"),
+        noConnect: z.boolean().optional().describe("setNoConnect: false clears the mark. Default true"),
         target: DocumentTargetSchema.optional().describe("Expected active schematic target to guard against drift"),
         device: z
           .union([z.string(), z.record(z.string(), z.unknown())])
           .optional()
-          .describe("Device name, LCSC code, or device query to create (e.g. '10k 0603', 'C1523', 'ESP32')"),
+          .describe(
+            "Device name, LCSC code, or device query to create (e.g. '10k 0603', 'C1523', 'ESP32'). For replaceDevice: LCSC number, or {libraryUuid, uuid | name}"
+          ),
         cbb: z
           .union([z.string(), z.record(z.string(), z.unknown())])
           .optional()
@@ -56,6 +69,8 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
     async ({
       action,
       component,
+      pins,
+      noConnect,
       target,
       device,
       cbb,
@@ -80,6 +95,8 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
           {
             action,
             component,
+            pins,
+            noConnect,
             target,
             device,
             cbb,

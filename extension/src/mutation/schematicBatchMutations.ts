@@ -564,8 +564,7 @@ export async function executeSchematicBatchMutation(
           Number(op.width),
           Number(op.height),
           undefined,
-          undefined,
-          undefined,
+          op.rotation,
           op.color,
           op.fillColor,
           op.lineWidth

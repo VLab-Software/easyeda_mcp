@@ -652,4 +652,28 @@ describe("schematicPcbSyncMutations", () => {
       expect(backAnnotated).toBe(true);
     });
   });
+
+  it("opens the schematic to read nets when the PCB tab shows components but no nets", async () => {
+    let active = "pcb-1";
+    const part = [{ primitiveId: "x1", designator: "R1", footprint: "0603" }];
+    const api: EasyEdaApi = {
+      dmt_SelectControl: {
+        getCurrentDocumentInfo: async () => ({ uuid: active, documentType: active === "pcb-1" ? 3 : 1 })
+      },
+      dmt_Schematic: { getAllSchematicsInfo: async () => [{ uuid: "sch-1", name: "Main" }] },
+      dmt_EditorControl: {
+        openDocument: async (id: string) => {
+          active = id;
+          return true;
+        }
+      },
+      sch_PrimitiveComponent: { getAll: async () => part },
+      sch_Net: { getAllNetsName: async () => (active === "sch-1" ? ["GND"] : []) },
+      pcb_PrimitiveComponent: { getAll: async () => part },
+      pcb_Net: { getAllNetsName: async () => ["GND", "EXTRA"] }
+    };
+    const report = await compareSchematicPcb(() => api);
+    expect(report.summary).toMatchObject({ matchedNetCount: 1, extraPcbNetCount: 1 });
+    expect(active).toBe("pcb-1");
+  });
 });
