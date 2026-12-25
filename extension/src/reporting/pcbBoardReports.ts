@@ -1,5 +1,5 @@
 import { MM_PER_MIL, milToMm, mmToMil, readPrimitiveBounds, readRatlines, withoutKnownPads } from "../pcbNative.js";
-import { apiError, extractFootprintName, numeric, optionalCall, stringOrUndefined, toArray } from "../helpers.js";
+import { apiError, extractFootprintName, numeric, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { getBoardOutlineSummary } from "../mutation/pcbOutlineMutations.js";
 import { fetchPcbCopperZones } from "../mutation/pcbCopperKeepoutMutations.js";

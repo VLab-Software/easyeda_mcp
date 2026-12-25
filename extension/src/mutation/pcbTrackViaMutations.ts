@@ -2,7 +2,6 @@ import { collectModifyProperties, same } from "./modifyProperties.js";
 import {
   apiError,
   ensureApi,
-  isRecord,
   numeric,
   optionalCall,
   pickString,
