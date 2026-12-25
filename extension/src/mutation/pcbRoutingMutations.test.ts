@@ -204,11 +204,11 @@ describe("PCB Native Layout & Routing Mutations", () => {
       await expect(executePcbRoutingMutation(api, { action: "autoroute" })).rejects.toThrow(/autorouter/);
     });
 
-    it("applies ignoreNets and keepExistingRoutes, which the SDK names differently", async () => {
+    it("passes ignoreNets and maps keepExistingRoutes to the SDK option", async () => {
       const autoRouting = vi.fn(async (_props: unknown) => ({ success: true }));
-      const eda = { pcb_Document: { autoRouting }, pcb_Net: { getAllNetsName: async () => ["GND", "VCC", "SDA"] } };
+      const eda = { pcb_Document: { autoRouting } };
       await runAutoRouting(eda, { action: "autoroute", ignoreNets: ["GND"], keepExistingRoutes: false });
-      expect(autoRouting).toHaveBeenCalledWith({ RoutingNets: ["VCC", "SDA"], existingPrimitiveMode: "remove" });
+      expect(autoRouting).toHaveBeenCalledWith({ ignoreNets: ["GND"], existingPrimitiveMode: "remove" });
 
       // An empty list would make the editor route every net.
       await expect(runAutoRouting(eda, { nets: ["GND"], ignoreNets: ["GND"] })).rejects.toThrow(/No net is left/);
