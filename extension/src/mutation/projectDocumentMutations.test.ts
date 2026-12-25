@@ -86,6 +86,21 @@ describe("projectDocumentMutations & actionHandlers fixes", () => {
     });
   });
 
+  it("names what a deletion removes and refuses an unknown document", async () => {
+    const eda: Record<string, any> = {
+      dmt_Pcb: { getAllPcbsInfo: async () => [{ uuid: "pcb-1", name: "Main PCB" }] },
+      dmt_Board: { getAllBoardsInfo: async () => [{ name: "Board1" }] }
+    };
+    const prepare = (params: Record<string, unknown>) =>
+      prepareProjectDocumentMutation(() => eda, params) as Promise<Record<string, any>>;
+
+    const pcb = await prepare({ action: "deletePcb", pcbUuid: "pcb-1" });
+    expect(pcb.preview.impact).toMatch(/Permanently deletes the PCB "Main PCB"/);
+    const board = await prepare({ action: "deleteBoard", boardName: "Board1" });
+    expect(board.preview.impact).toMatch(/Permanently deletes the board "Board1"/);
+    await expect(prepare({ action: "deletePcb", pcbUuid: "pcb-2" })).rejects.toThrow(/no PCB "pcb-2"/);
+  });
+
   it("supports createPanel, createSchematic, createPcb, and deleteBoard", async () => {
     const eda: Record<string, any> = {
       dmt_Schematic: { createSchematic: vi.fn().mockResolvedValue("sch-2") },

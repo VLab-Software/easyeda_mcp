@@ -116,6 +116,27 @@ export async function prepareProjectDocumentMutation(
     boardCount: boards.length
   };
 
+  const deletions: Partial<Record<ProjectDocumentAction, [kind: string, items: unknown[], key: string, id: unknown]>> =
+    {
+      deleteSchematic: ["schematic", schematics, "uuid", params.schematicUuid],
+      deleteSchematicPage: ["schematic page", pages, "uuid", params.schematicPageUuid],
+      deletePcb: ["PCB", pcbs, "uuid", params.pcbUuid],
+      deletePanel: ["panel", panels, "uuid", params.panelUuid],
+      deleteBoard: ["board", boards, "name", params.boardName ?? params.originalBoardName]
+    };
+  let deletionImpact: string | undefined;
+  const deletion = deletions[action];
+  if (deletion) {
+    const [kind, items, key, id] = deletion;
+    const found = (items as Array<Record<string, unknown>>).find((item) => item?.[key] === id);
+    if (!found && items.length > 0) {
+      throw apiError("not_found", `The open project has no ${kind} "${String(id)}".`);
+    }
+    const name = found ? pickString(found, ["name"]) : undefined;
+    before.deletes = { kind, id, name };
+    deletionImpact = `Permanently deletes the ${kind} "${name ?? String(id)}" from the open project`;
+  }
+
   const opensProject =
     action === "openProject" ||
     action === "bootstrapProject" ||
@@ -164,7 +185,7 @@ export async function prepareProjectDocumentMutation(
     before,
     requestedAfter: sanitize(operation),
     scope: `project:${action}`,
-    impact: impactMap[action] ?? `Modifies project document structure (${action})`
+    impact: deletionImpact ?? impactMap[action] ?? `Modifies project document structure (${action})`
   });
 
   return {
