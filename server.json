@@ -6,12 +6,12 @@
     "url": "https://github.com/VLab-Software/easyeda_mcp",
     "source": "github"
   },
-  "version": "1.5.0",
+  "version": "1.6.0-beta.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@vlabsoftware/easyeda-pro-mcp",
-      "version": "1.5.0",
+      "version": "1.6.0-beta.0",
       "transport": {
         "type": "stdio"
       },

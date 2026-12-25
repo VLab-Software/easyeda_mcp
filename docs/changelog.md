@@ -4,6 +4,23 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.6.0-beta.0` (Extension `0.7.0-beta.0`)
+
+- fix: report what the editor did not apply and verify project switches
+- fix: name what a project deletion removes in its preview
+- fix(bridge): harden local connection
+- fix: refuse fill widths and explain rejected track segments
+- fix: use the native ignoreNets option when autorouting
+- fix: correct units, routing options and batch reports found in review
+- chore: remove two unused imports
+- fix: correct the failures found by running every tool in the real editor
+- docs: format the symbol type description
+- docs: correct the default symbol type
+- chore: merge develop (v1.5.0) into feature/sdk-expansion
+- fix: align new batch tools with the official EasyEDA Pro API
+- feature: expand SDK coverage with project, library, panel and batch tools
+- chore: add maintainer guide and maintenance skill
+
 ## `1.5.0` (Extension `0.6.2`)
 
 - fix(schematic): recover Protel2 nets in findNet and unwrap package object in searchLibrary
