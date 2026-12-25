@@ -1,6 +1,6 @@
 # Tools Reference
 
-EasyEDA Pro MCP exposes **106 tools** across 12 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
+EasyEDA Pro MCP exposes **109 tools** across 13 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
 
 ## Tool Catalog
 
@@ -22,11 +22,17 @@ EasyEDA Pro MCP exposes **106 tools** across 12 categories. All inspection, trac
   - [`easyeda_get_panel_snapshot`](#easyeda_get_panel_snapshot) · [`easyeda_run_panel_drc`](#easyeda_run_panel_drc) · [`easyeda_export_panel`](#easyeda_export_panel)
 - **[SPICE Simulation Feasibility](#spice-simulation-feasibility)** (2 tools)
   - [`easyeda_evaluate_spice_support`](#easyeda_evaluate_spice_support) · [`easyeda_generate_spice_netlist`](#easyeda_generate_spice_netlist)
+- **[Full EasyEDA Pro API Access](#full-api-access)** (3 tools)
+  - [`easyeda_search_api`](#easyeda_search_api) · [`easyeda_call_api`](#easyeda_call_api) · [`easyeda_prepare_api_calls`](#easyeda_prepare_api_calls)
 - **[Confirmation-Gated Actions](#confirmation-gated-actions)** (1 tool)
   - [`easyeda_confirmed_action`](#easyeda_confirmed_action)
 
 ::: info Common Timeout Parameter
 Every RPC tool accepts an optional **`timeoutMs`** (`integer`, `1`–`120000`). Default is `10000` ms for fast lookups, `30000` ms for schematic analysis/BOM/netlist exports, and `60000` ms for Gerber/PDF exports and confirmed actions.
+:::
+
+::: info Which document is changed
+Every `prepare` tool works on the active tab. Pass `target` (from any earlier result) to require a specific document. Without it, a prepare call is refused once with `active_document_changed` if another document became active since the last one reported to the client. Repeat the call to accept the new document. If the active document changes while a schematic, PCB or API mutation is running, the remaining writes are not sent (`document_changed`).
 :::
 
 ---
@@ -113,12 +119,11 @@ Captures the visible canvas rendering viewport image in EasyEDA Pro (via `eda.dm
 **Parameters:**
 - **`target`** (`object`, _optional_): Expected document target to guard against capturing wrong canvas.
 - **`tabId`** (`string`, _optional_): Target tab ID if capturing a specific open tab.
-- **`format`** (`"data_url" | "base64"`, _optional_, default: `"data_url"`): Image encoding format.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ::: warning Viewport and Capture Limits
 1. Captures only the currently rendered area of the active canvas viewport, not off-screen elements or entire multi-page projects.
-2. Resolution and scale correspond directly to the current zoom level in the editor.
+2. The scale follows the current zoom level. Images over 1800 px are reduced and sent as JPEG.
 3. Requires the editor canvas engine to have completed paint execution.
 :::
 
@@ -319,6 +324,8 @@ Inspects net ports (hierarchical/sheet connectors and global net flags), multi-b
 **Scope:** Project / Cross-Domain RPC (`readOnlyHint: true`, `idempotentHint: true`, default timeout: `30000` ms)
 
 Performs comprehensive cross-domain differential analysis between Schematic and PCB documents. Identifies unplaced schematic components, untracked PCB parts, package/footprint mismatches, pin/pad count discrepancies, unrouted nets, and overall project synchronicity score (`syncScore`, 0–100%). Generates prioritized recommendations for syncing or board generation.
+
+EasyEDA Pro only reads sheets that are open. `warnings` names the others, whose components may show as `pcb_only`. Open every sheet before you act on that result.
 
 **Parameters:**
 - **`schematicTarget`** (`object`, _optional_): Expected schematic document target.
@@ -531,6 +538,7 @@ Executes the native EasyEDA Pro PCB Design Rule Check (DRC) against the active b
 - **`severity`** (`"all" | "error" | "warning"`, _optional_, default: `"all"`): Filter reported violations by severity.
 - **`rule`** (`string`, _optional_): Filter violations by rule code or name (e.g. `Clearance`, `ShortCircuit`, `UnroutedNet`, `TrackWidth`, `HoleSize`, `KeepoutViolation`).
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum detailed violation records returned.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`compareWithEditor`** (`boolean`, _optional_, default: `true`): Compare check results with editor-side live DRC error list when supported.
 - **`target`** (`object`, _optional_): Asserts execution against the expected PCB document (`documentId`, `projectId`, `tabId`, etc.).
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
@@ -613,6 +621,7 @@ Inspects PCB pads across the board or for specific devices. Inspects pad number,
 - **`includeComponentPads`** (`boolean`, _optional_, default: `true`): Include pads belonging to footprint devices.
 - **`includeStandalonePads`** (`boolean`, _optional_, default: `true`): Include standalone / free canvas pads.
 - **`limit`** (`number`, _optional_, default: `200`, max: `1000`): Maximum pads returned.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw primitive fields.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -738,6 +747,7 @@ Lists and inspects copper tracks and traces on the active PCB layout with net, l
 - **`layer`** (`string | number`, _optional_): Filter tracks by placement layer name or ID (e.g. `1`, `"TopLayer"`, `2`, `"BottomLayer"`).
 - **`primitiveId`** (`string`, _optional_): Query a single track by its primitive ID.
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum number of tracks to return.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw underlying primitive data.
 - **`target`** (`object`, _optional_): Asserts execution against the expected active PCB document.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -754,6 +764,7 @@ Lists and inspects vias on the active PCB layout with net, center coordinates (`
 - **`net`** (`string`, _optional_): Filter vias by connected electrical net name (e.g. `"GND"`, `"VCC"`).
 - **`primitiveId`** (`string`, _optional_): Query a single via by its primitive ID.
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum number of vias to return.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw underlying primitive data.
 - **`target`** (`object`, _optional_): Asserts execution against the expected active PCB document.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -1350,6 +1361,66 @@ Generates a syntactically valid SPICE circuit netlist (`.cir` / `.sp`) from the 
 
 ---
 
+## Full EasyEDA Pro API Access {#full-api-access}
+
+These three tools reach the parts of the official EasyEDA Pro API that have no tool of their own: BGA fanout, background autorouting jobs, pad pair groups, named stackups and rule sets, net colors, region queries, document source and more. Prefer a specific `easyeda_*` tool when one exists.
+
+The method list comes from `@jlceda/pro-api-types`. A documented method can be missing from the installed editor, so `easyeda_search_api` also reports `availableInEditor` while EasyEDA Pro is connected.
+
+### `easyeda_search_api`
+
+**Scope:** Local MCP Server (`readOnlyHint: true`)
+
+Searches methods by English keywords. An exact name also returns the types it needs.
+
+**Parameters:** `query` (required), `limit` (`1`–`50`, default `12`).
+
+### `easyeda_call_api`
+
+**Scope:** Read RPC (`readOnlyHint: true`, default timeout: `30000` ms)
+
+Calls one method that only reads. Methods that change something are refused.
+
+**Parameters:** `method` (required), `args`, `fields` (keep only these fields), `maxItems` (default `100`), `maxChars` (default `12000`), `target`, `timeoutMs`.
+
+```json
+{
+  "method": "pcb_Primitive.findPrimitives",
+  "args": [{ "net": "GND", "layers": [1], "limit": 50 }],
+  "fields": ["items", "nextCursor"]
+}
+```
+
+### `easyeda_prepare_api_calls`
+
+**Scope:** Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
+
+Stages 1 to 20 calls. The preview shows the current state of every primitive that a `modify` or `delete` names. Confirm with `easyeda_confirmed_action` (`action: "mutation"`).
+
+| Argument value | Meaning |
+| --- | --- |
+| `"$undefined"` | Skip an optional argument |
+| `{"$polygon": [0, 0, "L", 100, 0, 100, 100, 0, 0]}` | A PCB polygon |
+| `{"$file": {"name": "board.ses", "text": "..."}}` | A file, as `text` or `base64` |
+| `{"$ref": 0}` or `{"$ref": 0, "path": "primitiveId"}` | The result of an earlier call, or one of its fields |
+
+If one of those primitives changes after the preview, the confirmation is refused with `stale_mutation`.
+
+Orders, project and folder deletion, project sharing, network, disk, account data and editor interface methods are blocked. See [Safety Model](./safety.md#full-api-access).
+
+```json
+{
+  "calls": [
+    {
+      "method": "pcb_Document.fanout",
+      "args": [{ "componentIds": ["<U1 primitive id>"], "fanoutType": "BGA" }]
+    }
+  ]
+}
+```
+
+---
+
 ## Confirmation-Gated Actions
 
 ### `easyeda_confirmed_action`
@@ -1455,6 +1526,10 @@ Stages up to **100 ordered schematic operations** in a single preview and single
 - `createNetFlag` (`Power`, `Ground`, `AnalogGround`, `ProtectGround` — supports `attachToPin` with optional `offsetX`/`offsetY` stub wire)
 - `createPort`, `addNetLabel`, `createText`, `createRectangle`
 
+Pin references and designators are looked up on the active sheet. A component that is only on another sheet is refused with `component_on_other_page`, because the editor does not write to a sheet that is not active.
+
+The editor needs up to 2 s per component, and a call waits 45 s. After that the result is `unknown` while the batch goes on. Poll `easyeda_get_mutation_result`, which shows `progress`, until `lockHeld` is false. Opening, closing or comparing documents is refused with `mutation_busy` until then.
+
 ---
 
 ### `easyeda_prepare_pcb_batch`
@@ -1463,8 +1538,11 @@ Stages up to **100 ordered schematic operations** in a single preview and single
 
 Stages up to **100 ordered PCB operations** in a single preview and single confirmation:
 - `moveComponent` (supports `x`, `y`, `rotation`, `layer`), `rotateComponent`, `flipComponent`
+- `modifyComponentText`: changes the designator text of a `component` (`x`, `y`, `rotation`, `layer`, `fontName`, `fontSize`, `lineWidth`, `visible`, `primitiveLock`). `x`, `y`, `fontSize` and `lineWidth` are in mil (1 mm is 39.37 mil). Capital letters are drawn at about 0.7 of `fontSize`, so letters 1.0 mm high need a `fontSize` of about 57. `rotation` is the absolute angle, and 0 keeps the text upright. The text turns around its `x`, `y` corner, so to turn a text of 180 to 0 without moving it, also set `x` and `y` to the `minX` and `minY` of its `bounds`. Set `key` to change another attribute text. The preview shows the current values, and each text is read back after the change. `easyeda_get_pcb_annotations` with `includeComponentTexts: true` lists the texts with their bounds
 - `createTrack` (supports `startX`/`startY`/`endX`/`endY` or multi-segment `points: [x1, y1, x2, y2, ...]`)
-- `createVia` (requires `holeDiameter` and a larger `diameter`), `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone`, `createKeepout`, `rebuildCopper`
+- `createVia` (requires `holeDiameter` and a larger `diameter`), `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone` (needs an existing `net`), `createKeepout`, `rebuildCopper`. The `polygon` of a zone or keepout is `[x1, y1, x2, y2, ...]`, `[{x, y}, ...]` or the editor's own source such as `["R", x, y, width, height, 0, 0]`
+
+On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back, and the error says whether the editor confirmed the rollback. On older versions the error lists what was already applied.
 
 ---
 

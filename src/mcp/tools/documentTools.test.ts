@@ -151,9 +151,7 @@ describe("Document MCP Tools", () => {
 
     const result = await client.callTool({
       name: "easyeda_render_document_view",
-      arguments: {
-        format: "data_url"
-      }
+      arguments: {}
     });
 
     expect(result.isError).toBeFalsy();
@@ -161,8 +159,7 @@ describe("Document MCP Tools", () => {
       "renderDocumentView",
       {
         target: undefined,
-        tabId: undefined,
-        format: "data_url"
+        tabId: undefined
       },
       30_000
     );
@@ -172,6 +169,8 @@ describe("Document MCP Tools", () => {
         expect.objectContaining({ type: "image", mimeType: "image/png" })
       ])
     );
+    // The image travels once, never as text or structured data.
+    expect(JSON.stringify(result).split("iVBORw0KGgo")).toHaveLength(2);
   });
 
   it("handles errors when document rendering capability is missing", async () => {

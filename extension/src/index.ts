@@ -3,6 +3,7 @@ declare const eda: EasyEdaApi;
 import { getBridgeConfig, getBridgeUri } from "./bridgeConfig.js";
 import { createBridgeConnection, type BridgeConnection } from "./connection.js";
 import { detectCapabilities, formatDiagnostics, formatStatusSummary } from "./diagnostics.js";
+import { trackActiveDocument } from "./documentGuard.js";
 import { createDispatcher } from "./dispatcher.js";
 import { DrcRules } from "./drcRules.js";
 import { createActionHandlers } from "./handlers/actionHandlers.js";
@@ -19,6 +20,7 @@ import { createProjectStructureHandlers } from "./handlers/projectStructureHandl
 import { createSchematicHandlers } from "./handlers/schematicHandlers.js";
 import { createWorkspaceHandlers } from "./handlers/workspaceHandlers.js";
 import { log, showMessage } from "./helpers.js";
+import { callApi, checkApiMethods, prepareApiCallsMutation } from "./mutation/apiCallMutations.js";
 import { extensionMutations } from "./mutation/mutationManager.js";
 import { prepareLibraryItemMutation } from "./mutation/libraryItemMutations.js";
 import { prepareLibraryWizardMutation } from "./mutation/libraryMutations.js";
@@ -41,7 +43,7 @@ import { prepareSchematicBusMutation, prepareSchematicPortMutation } from "./mut
 import { prepareSchematicWireMutation } from "./mutation/schematicWireMutations.js";
 import { prepareSymbolPinMutation } from "./mutation/symbolPinMutations.js";
 import { evaluateSpiceFeasibility, generateSpiceNetlist } from "./reporting/spiceFeasibilityReport.js";
-import type { EasyEdaApi, RpcHandler } from "./types.js";
+import type { EasyEdaApi } from "./types.js";
 
 const getApi = (): EasyEdaApi => (typeof eda !== "undefined" ? eda : (globalThis as any).eda);
 
@@ -65,7 +67,10 @@ let bridgeConnection: BridgeConnection;
 
 const contextHandlers = createContextHandlers(getApi, () => bridgeConnection.getStatus());
 
-const handlers: Record<string, RpcHandler> = {
+const activeDocument = trackActiveDocument(getApi, {
+  callApi: (params) => callApi(getApi, params),
+  checkApiMethods: (params) => checkApiMethods(getApi, params),
+  prepareApiCalls: (params) => prepareApiCallsMutation(getApi, params),
   getDrcRules: (params) => drcRules.read(params),
   prepareDrcEdit: (params) => drcRules.prepare(params),
   getDrcEditResult: (params) => drcRules.result(params),
@@ -91,8 +96,15 @@ const handlers: Record<string, RpcHandler> = {
   prepareSchematicWire: (params) => prepareSchematicWireMutation(getApi, params),
   prepareSchematicPort: (params) => prepareSchematicPortMutation(getApi, params),
   prepareSchematicBus: (params) => prepareSchematicBusMutation(getApi, params),
-  prepareSchematicPcbSync: (params) => prepareSchematicPcbSyncMutation(getApi, params),
-  compareSchematicPcb: (params) => compareSchematicPcb(getApi, params),
+  // Both may switch tabs to read the other side, which would stop a mutation that is still writing.
+  prepareSchematicPcbSync: async (params) => {
+    extensionMutations.assertIdle();
+    return prepareSchematicPcbSyncMutation(getApi, params);
+  },
+  compareSchematicPcb: async (params) => {
+    extensionMutations.assertIdle();
+    return compareSchematicPcb(getApi, params);
+  },
   evaluateSpiceFeasibility: (params) => evaluateSpiceFeasibility(getApi, params),
   generateSpiceNetlist: (params) => generateSpiceNetlist(getApi, exportHandlers.saveApiFile as any, params),
   ...contextHandlers,
@@ -108,7 +120,7 @@ const handlers: Record<string, RpcHandler> = {
   ...pcbHandlers,
   ...pcbAdvancedHandlers,
   ...actionHandlers
-};
+});
 
 bridgeConnection = createBridgeConnection({
   api: getApi,
@@ -116,12 +128,13 @@ bridgeConnection = createBridgeConnection({
   onMessage: (raw) => dispatchMessage(raw),
   getCapabilities: () => detectCapabilities(getApi, () => drcRules.capabilities()),
   onConnectionChanged: () => {
+    activeDocument.reset();
     drcRules.connectionChanged();
     extensionMutations.invalidateAll();
   }
 });
 
-const dispatchMessage = createDispatcher(handlers, (msg) => bridgeConnection.send(msg));
+const dispatchMessage = createDispatcher(activeDocument.handlers, (msg) => bridgeConnection.send(msg));
 
 export function activate(status?: "onStartupFinished", arg?: string): void {
   log("warn", `EasyEDA MCP Bridge activated: ${status ?? "manual"} ${arg ?? ""}`);

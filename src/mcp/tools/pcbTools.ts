@@ -30,6 +30,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         .max(500)
         .optional()
         .describe("Maximum number of detailed violation records to return."),
+      offset: z.number().int().nonnegative().optional(),
       compareWithEditor: z
         .boolean()
         .optional()
@@ -111,6 +112,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
       includeComponentPads: z.boolean().default(true).describe("Include pads belonging to footprint components."),
       includeStandalonePads: z.boolean().default(true).describe("Include standalone / free canvas pads."),
       limit: z.number().int().positive().max(1000).default(200),
+      offset: z.number().int().nonnegative().optional(),
       includeRaw: z.boolean().default(false),
       target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
@@ -412,6 +414,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         .describe("Optional filter by layer name or layer ID (e.g. 1, 'TopLayer', 2, 'BottomLayer')."),
       primitiveId: z.string().min(1).optional().describe("Optional filter by track primitive ID."),
       limit: z.number().int().positive().max(500).default(100).describe("Maximum number of tracks to return."),
+      offset: z.number().int().nonnegative().optional(),
       includeRaw: z.boolean().default(false).describe("Include raw underlying primitive data."),
       target: DocumentTargetSchema.optional(),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
@@ -429,6 +432,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
       net: z.string().min(1).optional().describe("Optional filter by net name (e.g. 'GND', 'VCC')."),
       primitiveId: z.string().min(1).optional().describe("Optional filter by via primitive ID."),
       limit: z.number().int().positive().max(500).default(100).describe("Maximum number of vias to return."),
+      offset: z.number().int().nonnegative().optional(),
       includeRaw: z.boolean().default(false).describe("Include raw underlying primitive data."),
       target: DocumentTargetSchema.optional(),
       timeoutMs: DefaultTimeoutSchema.default(30_000)

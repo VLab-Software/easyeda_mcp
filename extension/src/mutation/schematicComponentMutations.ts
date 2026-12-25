@@ -105,8 +105,21 @@ export async function readComponentPins(api: () => EasyEdaApi, primitiveId: stri
 export async function findComponentInSchematic(api: () => EasyEdaApi, identifier: string): Promise<ResolvedComponent> {
   const eda = api();
   ensureApi("sch_PrimitiveComponent", "getAll", eda);
-  const rawComponents = toArray(await eda.sch_PrimitiveComponent.getAll(undefined, true));
+  const onActivePage = matchComponent(toArray(await eda.sch_PrimitiveComponent.getAll(undefined, false)), identifier);
+  if (onActivePage) return onActivePage;
 
+  // The editor rejects writes to a component of another sheet, with errors that do not say why.
+  if (matchComponent(toArray(await eda.sch_PrimitiveComponent.getAll(undefined, true)), identifier)) {
+    throw apiError(
+      "component_on_other_page",
+      `Schematic component "${identifier}" is on another sheet. Nothing was changed. Call easyeda_open_document for ` +
+        "that sheet, then repeat this call."
+    );
+  }
+  throw apiError("component_not_found", `Schematic component "${identifier}" was not found in the active schematic.`);
+}
+
+function matchComponent(rawComponents: unknown[], identifier: string): ResolvedComponent | undefined {
   const trimmed = identifier.trim();
   const upper = trimmed.toUpperCase();
 
@@ -151,7 +164,7 @@ export async function findComponentInSchematic(api: () => EasyEdaApi, identifier
     }
   }
 
-  throw apiError("component_not_found", `Schematic component "${identifier}" was not found in the active schematic.`);
+  return undefined;
 }
 
 export async function prepareSchematicComponentMutation(

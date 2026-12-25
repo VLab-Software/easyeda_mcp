@@ -11,6 +11,7 @@ import {
   unappliedProperties
 } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
+import { toPcbPolygon } from "./pcbAnnotationMutations.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
 
@@ -343,6 +344,25 @@ function buildComplexPolygonFromPoints(eda: EasyEdaApi, points: Array<{ x: numbe
   const last = points[points.length - 1];
   if (last.x !== points[0].x || last.y !== points[0].y) polyArgs.push(points[0].x, points[0].y);
   return eda.pcb_MathPolygon.createPolygon(polyArgs);
+}
+
+/**
+ * Accepts an outline as [{x, y}, ...], [[x, y], ...] or [x1, y1, x2, y2, ...], and also the editor's own polygon
+ * source, such as ["R", x, y, width, height, rotation, radius].
+ */
+export function toOutlinePolygon(eda: EasyEdaApi, source: unknown): unknown {
+  const list = Array.isArray(source) ? source : [];
+  let points: Array<{ x: number; y: number }> | undefined;
+  if (list.length >= 6 && list.length % 2 === 0 && list.every((value) => typeof value === "number")) {
+    points = list.flatMap((x, i) => (i % 2 === 0 ? [{ x, y: list[i + 1] }] : []));
+  } else if (list.length >= 3 && list.every((value) => Array.isArray(value) && value.length === 2)) {
+    points = list.map(([x, y]) => ({ x, y }));
+  } else if (list.length >= 3 && list.every((value) => typeof value?.x === "number" && typeof value?.y === "number")) {
+    points = list;
+  }
+  return points && eda.pcb_MathPolygon?.createPolygon
+    ? buildComplexPolygonFromPoints(eda, points)
+    : toPcbPolygon(eda, source);
 }
 
 function mapKeepoutTypeToRuleTypes(keepoutType?: string): number[] {
