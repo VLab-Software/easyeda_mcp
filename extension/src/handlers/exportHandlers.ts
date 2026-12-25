@@ -122,6 +122,13 @@ export async function saveApiFile(
   };
 }
 
+/** Values of EPCB_PdfOutputMethod. */
+const PDF_OUTPUTS: Record<string, string> = {
+  single_file: "paged",
+  zip_all_pages: "separated",
+  zip_one_per_layer: "merged"
+};
+
 export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcHandler> {
   async function exportBom(params: Record<string, any>): Promise<Record<string, unknown>> {
     const fileName = params.fileName ?? `easyeda-bom-${timestamp()}`;
@@ -142,7 +149,10 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
     const eda = api();
     ensureApi("pcb_ManufactureData", "getGerberFile", eda);
     const fileName = params.fileName ?? `easyeda-gerber-${timestamp()}`;
-    const file = await eda.pcb_ManufactureData.getGerberFile(fileName);
+    const layers = toArray(params.layers).map((layer) => ({ layerId: Number(layer), isMirror: false }));
+    const file = layers.length
+      ? await eda.pcb_ManufactureData.getGerberFile(fileName, undefined, undefined, undefined, undefined, layers)
+      : await eda.pcb_ManufactureData.getGerberFile(fileName);
     return saveApiFile(api, file, `${fileName}.zip`, true, params.destinationPath, "zip");
   }
 
@@ -172,8 +182,20 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
       return saveApiFile(api, file, `${fileName}.pdf`, true, params.destinationPath, "pdf");
     }
     ensureApi("pcb_ManufactureData", "getPdfFile", eda);
-    const file = await eda.pcb_ManufactureData.getPdfFile(fileName);
-    return saveApiFile(api, file, `${fileName}.pdf`, true, params.destinationPath, "pdf");
+    const output = PDF_OUTPUTS[String(params.pcbOutput ?? "")];
+    const pages = toArray(params.pcbPages).map((name) => ({ checked: true, name: String(name) }));
+    const custom = Boolean(output || pages.length || params.outlineOnly);
+    const file = custom
+      ? await eda.pcb_ManufactureData.getPdfFile(
+          fileName,
+          output ?? PDF_OUTPUTS.single_file,
+          { displayAttributesAsMenu: false, showOutlineOnly: params.outlineOnly === true },
+          undefined,
+          pages.length ? pages : undefined
+        )
+      : await eda.pcb_ManufactureData.getPdfFile(fileName);
+    const extension = output && output !== PDF_OUTPUTS.single_file ? "zip" : "pdf";
+    return saveApiFile(api, file, `${fileName}.${extension}`, true, params.destinationPath, extension);
   }
 
   async function exportCpl(params: Record<string, any>): Promise<Record<string, unknown>> {
@@ -242,7 +264,8 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
     exportImage: (params: Record<string, any>) =>
       exportImageEnhancement(
         api,
-        (file, name) => saveApiFile(api, file, name, true, params.destinationPath, params.format),
+        (file, name) =>
+          saveApiFile(api, file, name, true, params.destinationPath, name.endsWith(".zip") ? "zip" : params.format),
         params
       ),
     export3dModel: (params: Record<string, any>) =>

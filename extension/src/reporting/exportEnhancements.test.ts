@@ -334,4 +334,17 @@ describe("exportEnhancements", () => {
       expect(saveFile).not.toHaveBeenCalled();
     });
   });
+
+  it("exports the schematic at a chosen width, as a ZIP when there are several sheets", async () => {
+    const getPngFile = vi.fn(async () => ({ file: { name: "schematic.zip" } }));
+    const api = () => ({
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ documentType: 1 }) },
+      sch_ManufactureData: { getPngFile }
+    });
+    const saveFile = vi.fn(async (_file, name) => ({ saved: true, fileName: name }));
+    const res = await exportImage(api as any, saveFile, { fileName: "s", width: 3000 });
+    expect(getPngFile).toHaveBeenCalledWith("s", { width: 3000 });
+    expect(res).toMatchObject({ fileName: "s.zip", format: "zip", width: 3000 });
+    await expect(exportImage(api as any, saveFile, { scope: "pcb", width: 3000 })).rejects.toThrow(/only for a PNG/);
+  });
 });

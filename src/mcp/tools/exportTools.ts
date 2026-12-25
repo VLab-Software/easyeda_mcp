@@ -92,6 +92,13 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
     method: "exportGerber",
     inputSchema: {
       fileName: z.string().min(1).optional(),
+      layers: z
+        .array(z.number().int().positive())
+        .min(1)
+        .optional()
+        .describe(
+          "Only these layer IDs, e.g. [1, 3, 11] for top copper, top silkscreen and outline. Default: all used."
+        ),
       destinationPath: z
         .string()
         .min(1)
@@ -112,6 +119,16 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
     inputSchema: {
       fileName: z.string().min(1).optional(),
       scope: z.enum(["pcb", "schematic", "auto"]).default("auto"),
+      pcbOutput: z
+        .enum(["single_file", "zip_all_pages", "zip_one_per_layer"])
+        .optional()
+        .describe("PCB only: one PDF, or a ZIP with separate PDFs."),
+      pcbPages: z
+        .array(z.string().min(1))
+        .min(1)
+        .optional()
+        .describe("PCB only: names of the pages to export, as the editor's PDF export window shows them."),
+      outlineOnly: z.boolean().optional().describe("PCB only: draw outlines only."),
       destinationPath: z
         .string()
         .min(1)
@@ -158,7 +175,20 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
       scope: z.enum(["pcb", "schematic", "auto"]).default("auto").describe("Scope of document to export."),
       theme: z.enum(["light", "dark", "default"]).default("default").describe("Visual theme for rendering."),
       transparentBackground: z.boolean().default(false).describe("Whether to use transparent background."),
-      dpi: z.number().int().positive().max(1200).default(300).describe("Resolution in dots-per-inch (raster formats)."),
+      dpi: z
+        .number()
+        .int()
+        .positive()
+        .max(1200)
+        .default(300)
+        .describe("EasyEDA Pro 4.1 ignores this. Use width for the size of a schematic PNG."),
+      width: z
+        .number()
+        .int()
+        .positive()
+        .max(4096)
+        .optional()
+        .describe("Schematic PNG only: width in pixels. Exports the sheets instead of the visible canvas."),
       layers: z
         .array(z.string())
         .optional()

@@ -154,6 +154,139 @@ export async function findComponentInSchematic(api: () => EasyEdaApi, identifier
   throw apiError("component_not_found", `Schematic component "${identifier}" was not found in the active schematic.`);
 }
 
+async function prepareNoConnect(
+  api: () => EasyEdaApi,
+  params: Record<string, any>,
+  target: ReturnType<typeof extractDocumentIdentity>
+): Promise<Record<string, unknown>> {
+  const eda = api();
+  const pinNumbers = toArray(params.pins).map((pin) => String(pin).trim());
+  if (!params.component || pinNumbers.length === 0 || pinNumbers.some((pin) => !pin)) {
+    throw apiError("invalid_params", "Fields 'component' and 'pins' (pin numbers) are required for setNoConnect.");
+  }
+  ensureApi("sch_SourcePin", "setNoConnect", eda);
+  ensureApi("sch_SourcePrimitiveComponent", "get", eda);
+
+  const comp = await findComponentInSchematic(api, String(params.component));
+  const schematic = await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicInfo?.());
+  const page = await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicPageInfo?.());
+  const identity = {
+    projectId: (schematic as any)?.parentProjectUuid,
+    schematicName: (schematic as any)?.name,
+    pageName: (page as any)?.name
+  };
+  if (!identity.projectId || !identity.schematicName || !identity.pageName) {
+    throw apiError("document_unresolved", "EasyEDA Pro did not report the project, schematic and sheet that are open.");
+  }
+
+  const detail = await eda.sch_SourcePrimitiveComponent.get({ ...identity, primitiveId: comp.primitiveId });
+  if (!detail?.ok) {
+    throw apiError(
+      "component_not_found",
+      `EasyEDA Pro could not read the pins of ${comp.designator}: ${detail?.error?.message ?? "no details"}`
+    );
+  }
+  const sourcePins = toArray(detail.value?.pins) as Array<{ pinId: string; pinNumber: string; pinName: string }>;
+  const canvasPins = await readComponentPins(api, comp.primitiveId);
+  const pins = [...new Set(pinNumbers)].map((number) => {
+    const matches = sourcePins.filter((pin) => String(pin.pinNumber) === number);
+    if (matches.length !== 1) {
+      throw apiError(
+        matches.length ? "ambiguous_pin" : "pin_not_found",
+        `${comp.designator} has ${matches.length} pins with number "${number}". Pins: ${sourcePins.map((pin) => pin.pinNumber).join(", ")}`
+      );
+    }
+    return {
+      pinId: matches[0].pinId,
+      pinNumber: number,
+      pinName: matches[0].pinName,
+      net: canvasPins.find((pin) => pin.pinNumber === number)?.net
+    };
+  });
+
+  const noConnect = params.noConnect !== false;
+  const connected = noConnect ? pins.filter((pin) => pin.net) : [];
+  if (connected.length > 0) {
+    throw apiError(
+      "pin_connected",
+      `These pins of ${comp.designator} are on a net, so they cannot be marked as not connected: ${connected
+        .map((pin) => `${pin.pinNumber} (${pin.net})`)
+        .join(", ")}`
+    );
+  }
+
+  const record = extensionMutations.prepare({
+    domain: "schematic",
+    action: "setNoConnect",
+    target,
+    operation: { action: "setNoConnect", identity, primitiveId: comp.primitiveId, pins, noConnect },
+    before: { designator: comp.designator, pins },
+    requestedAfter: { noConnect },
+    changedKeys: ["noConnect"],
+    scope: `component:${comp.designator || comp.primitiveId}`,
+    impact: `${noConnect ? "Marks" : "Clears the no-connect mark of"} ${pins.length} pin(s) of ${comp.designator}${noConnect ? " as not connected" : ""}: ${pins.map((pin) => pin.pinNumber).join(", ")}.`,
+    ttlMs: 5 * 60_000
+  });
+  return {
+    mutationId: record.mutationId,
+    confirmation: record.confirmation,
+    action: record.action,
+    target: record.target,
+    preview: record.preview,
+    expiresAt: record.expiresAt
+  };
+}
+
+async function executeNoConnect(
+  eda: EasyEdaApi,
+  op: Record<string, any>
+): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
+  const done: string[] = [];
+  for (const pin of op.pins) {
+    const result = await eda.sch_SourcePin.setNoConnect({
+      ...op.identity,
+      primitiveId: op.primitiveId,
+      pinId: pin.pinId,
+      noConnect: op.noConnect
+    });
+    if (!result?.ok || result.value?.noConnect !== op.noConnect) {
+      throw apiError(
+        "mutation_rejected",
+        `EasyEDA Pro did not change pin ${pin.pinNumber}: ${result?.error?.message ?? "no details"}. Pins already changed: ${done.join(", ") || "none"}.`
+      );
+    }
+    done.push(pin.pinNumber);
+  }
+
+  // The canvas is refreshed about a second after the source data changes.
+  let verified = false;
+  for (let attempt = 0; attempt < 6 && !verified; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 500));
+    const canvasPins = toArray(
+      await optionalCall(() => eda.sch_PrimitiveComponent?.getAllPinsByPrimitiveId?.(op.primitiveId))
+    ) as any[];
+    verified = done.every((number) =>
+      canvasPins.some(
+        (pin) =>
+          String(readComponentState(pin, ["getState_PinNumber"], ["pinNumber"])) === number &&
+          readComponentState(pin, ["getState_NoConnected"], ["noConnected"]) === op.noConnect
+      )
+    );
+  }
+  return {
+    executed: true,
+    readback: {
+      primitiveId: op.primitiveId,
+      pins: done,
+      noConnect: op.noConnect,
+      verified,
+      ...(verified
+        ? {}
+        : { note: "EasyEDA Pro accepted the change, but the canvas does not show it yet. Run ERC to check." })
+    }
+  };
+}
+
 export async function prepareSchematicComponentMutation(
   api: () => EasyEdaApi,
   params: Record<string, any>
@@ -494,6 +627,10 @@ export async function prepareSchematicComponentMutation(
     };
   }
 
+  if (action === "setnoconnect") {
+    return prepareNoConnect(api, params, currentTarget);
+  }
+
   if (action === "createcbbsymbol" || action === "create_cbb_symbol") {
     const cbb = params.cbb ?? params.device;
     if (!cbb) {
@@ -741,6 +878,10 @@ export async function executeSchematicComponentMutation(
         mirror: op.mirror
       }
     };
+  }
+
+  if (op.action === "setNoConnect") {
+    return executeNoConnect(eda, op);
   }
 
   if (op.action === "createCbbSymbol") {

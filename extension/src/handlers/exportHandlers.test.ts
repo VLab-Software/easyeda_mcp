@@ -116,4 +116,50 @@ describe("exportHandlers", () => {
       expect(res.results[0].package).toBe("R0402");
     });
   });
+
+  describe("PCB PDF and Gerber options", () => {
+    const setup = () => {
+      const getPdfFile = vi.fn(async (..._args: unknown[]) => new Uint8Array([1]));
+      const getGerberFile = vi.fn(async (..._args: unknown[]) => new Uint8Array([1]));
+      const handlers = createExportHandlers(
+        () =>
+          ({
+            dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ documentType: 3 }) },
+            pcb_ManufactureData: { getPdfFile, getGerberFile },
+            sys_FileSystem: { saveFile: vi.fn() }
+          }) as any
+      );
+      return { handlers, getPdfFile, getGerberFile };
+    };
+
+    it("passes the PDF output, pages and outline options", async () => {
+      const { handlers, getPdfFile } = setup();
+      const res = (await handlers.exportPdf({
+        fileName: "b",
+        scope: "pcb",
+        pcbOutput: "zip_one_per_layer",
+        pcbPages: ["BOM"],
+        outlineOnly: true
+      })) as any;
+      expect(getPdfFile).toHaveBeenCalledWith(
+        "b",
+        "merged",
+        { displayAttributesAsMenu: false, showOutlineOnly: true },
+        undefined,
+        [{ checked: true, name: "BOM" }]
+      );
+      expect(res.fileName).toBe("b.zip");
+      await handlers.exportPdf({ fileName: "b", scope: "pcb" });
+      expect(getPdfFile).toHaveBeenLastCalledWith("b");
+    });
+
+    it("passes the Gerber layers", async () => {
+      const { handlers, getGerberFile } = setup();
+      await handlers.exportGerber({ fileName: "g", layers: [1, 11] });
+      expect(getGerberFile.mock.calls[0][5]).toEqual([
+        { layerId: 1, isMirror: false },
+        { layerId: 11, isMirror: false }
+      ]);
+    });
+  });
 });

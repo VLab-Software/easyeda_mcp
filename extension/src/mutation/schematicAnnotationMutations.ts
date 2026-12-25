@@ -191,8 +191,7 @@ export async function executeSchematicAnnotationMutation(
         operation.width,
         operation.height,
         undefined,
-        undefined,
-        undefined,
+        operation.rotation,
         operation.color,
         operation.fillColor,
         operation.lineWidth

@@ -177,7 +177,8 @@ describe("schematic analysis", () => {
       components: [],
       texts: [
         { primitiveId: "$txt1", text: "Pull-up", x: 10, y: 10 },
-        { primitiveId: "$txt2", text: "GPIO", x: 20, y: 20 }
+        { primitiveId: "$txt2", text: "GPIO", x: 20, y: 20 },
+        { primitiveId: "$txt3", text: "Rele_1:", x: 30, y: 30 }
       ],
       includeRaw: false
     });

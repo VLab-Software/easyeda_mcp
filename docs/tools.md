@@ -133,8 +133,10 @@ Captures the visible canvas rendering viewport image in EasyEDA Pro (via `eda.dm
 Prepares a typed schematic component mutation (`create`, `move`, `update`, `delete`) with full preview, ID/designator resolution, and exact confirmation phrase. Does not modify the schematic until confirmed via `easyeda_confirmed_action`.
 
 **Parameters:**
-- **`action`** (`"create" | "move" | "update" | "delete"`, **required**): Mutation action to perform.
-- **`component`** (`string`, _optional_): Primitive ID or designator (e.g. `'R1'`, `'U2'`) for `move`, `update`, or `delete`.
+- **`action`** (`"create" | "move" | "update" | "delete" | "createShortCircuitFlag" | "createCbbSymbol" | "setNoConnect"`, **required**): Mutation action to perform.
+- **`component`** (`string`, _optional_): Primitive ID or designator (e.g. `'R1'`, `'U2'`) for `move`, `update`, `delete`, or `setNoConnect`.
+- **`pins`** (`string[]`, _optional_): Pin numbers for `setNoConnect`. A pin that is on a net is refused.
+- **`noConnect`** (`boolean`, _optional_, default: `true`): For `setNoConnect`; `false` clears the mark.
 - **`device`** (`string | object`, _optional_): LCSC part code, device name, or device query for `create` (e.g. `'10k 0603'`, `'C1523'`, `'ESP32'`).
 - **`x`**, **`y`** (`number`, _optional_): Coordinates for placement or absolute move.
 - **`dx`**, **`dy`** (`number`, _optional_): Relative coordinate offsets for `move`.
@@ -1050,6 +1052,12 @@ Validates and stages external layout or routing geometries into a safe 2-phase m
 - **`target`** (`object`, _optional_): Expected document target specification.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
+**Routing with an external autorouter:**
+1. Export the board with `easyeda_export_eda_interop`, `format: "dsn"` and a `destinationPath`.
+2. Route the `.dsn` file in a Specctra router such as Freerouting, and save the session as `.ses`. Set the net rules there. The MCP server does not run the router.
+3. Call this tool with `format: "specctra_ses"`, `filePath` and `dryRunOnly: true` to check what would be imported.
+4. Call it again without `dryRunOnly`, confirm the import, and run `easyeda_run_drc`.
+
 ---
 
 ### `easyeda_get_drc_rules`
@@ -1181,6 +1189,7 @@ Exports Gerber fabrication files from the active PCB.
 
 **Parameters:**
 - **`fileName`** (`string`, _optional_): Custom output archive filename.
+- **`layers`** (`number[]`, _optional_): Export only these layer IDs, e.g. `[1, 3, 11]` for top copper, top silkscreen and board outline. Default: every layer in use.
 - **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
@@ -1190,9 +1199,12 @@ Exports Gerber fabrication files from the active PCB.
 
 **Scope:** Manufacture RPC (`readOnlyHint: true`, default timeout: `60000` ms)
 
-Exports a PDF of the active schematic or PCB document.
+Exports a PDF of the active schematic or PCB document. EasyEDA Pro does not let an extension choose copper or silkscreen layers for the PDF, only whole pages. To get chosen layers, use `layers` in [`easyeda_export_gerber`](#easyeda_export_gerber).
 
 **Parameters:**
+- **`pcbOutput`** (`"single_file" | "zip_all_pages" | "zip_one_per_layer"`, _optional_): PCB only. One PDF, or a ZIP with separate PDFs.
+- **`pcbPages`** (`string[]`, _optional_): PCB only. Names of the pages to export, as the PDF export window of the editor shows them.
+- **`outlineOnly`** (`boolean`, _optional_): PCB only. Draws outlines only.
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
 - **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
@@ -1212,7 +1224,8 @@ Exports a high-resolution visual rendering or vector graphic (PNG, SVG, JPG) of 
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`theme`** (`"light" | "dark" | "default"`, _optional_, default: `"default"`): Visual color theme for rendering.
 - **`transparentBackground`** (`boolean`, _optional_, default: `false`): Render with transparent canvas background.
-- **`dpi`** (`integer`, _optional_, default: `300`): Raster resolution in dots per inch (max 1200).
+- **`dpi`** (`integer`, _optional_, default: `300`): EasyEDA Pro 4.1 ignores it.
+- **`width`** (`integer`, _optional_, max `4096`): Schematic PNG only. Exports the sheets at this width in pixels, instead of the visible canvas. Several sheets come as a ZIP.
 - **`layers`** (`string[]`, _optional_): Specific PCB layers to include (e.g., `["TopLayer", "TopSilkLayer"]`).
 - **`destinationPath`** (`string`, _optional_): Target destination directory or output file path.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
