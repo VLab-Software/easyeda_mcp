@@ -4,6 +4,11 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.6.0-beta.1` (Extension `0.8.0-beta.0`)
+
+- feature: connect the extension automatically and recover after a server restart
+- fix: make the pre-release setup and the first connection match the guide
+
 ## `1.6.0-beta.0` (Extension `0.7.0-beta.0`)
 
 - fix: report what the editor did not apply and verify project switches
