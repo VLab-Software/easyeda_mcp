@@ -4,6 +4,11 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.6.0-beta.3` (Extension `0.9.1-beta.0`)
+
+- fix: keep the board clearance and replace old routes in the external router round trip
+- fix: put the routes of a Specctra session in the right place
+
 ## `1.6.0-beta.2` (Extension `0.9.0-beta.0`)
 
 - fix: read outlines made of several pieces and avoid false open nets in the routing check
