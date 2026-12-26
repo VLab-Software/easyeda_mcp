@@ -1,5 +1,6 @@
 import { runInCommandGroup } from "../commandGroup.js";
-import { createPcbSegment, MM_PER_MIL, readState } from "../pcbNative.js";
+import { createPcbSegment, isCopperLayer, MM_PER_MIL, readState } from "../pcbNative.js";
+import { checkPcbPlan, describePlanCheck, type PlanCheck } from "../pcbPlanBoard.js";
 import { readSpecctraSession, sessionOffset, type SessionPlacement } from "./specctraSession.js";
 import { apiError, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
@@ -73,6 +74,8 @@ export interface PrepareExternalImportParams {
   netMapping?: Record<string, string>;
   /** Unit of the JSON and DXF coordinates. DXF files that declare their unit do not need it. */
   unit?: ImportUnit;
+  /** Specctra only: delete the other unlocked routes of the nets in the file. */
+  replaceExistingRoutes?: boolean;
   dryRunOnly?: boolean;
   target?: Record<string, unknown>;
   timeoutMs?: number;
@@ -627,8 +630,9 @@ function shiftParsed(data: ParsedExternalData, dx: number, dy: number): ParsedEx
 /** Moves the routes of a Specctra session to where the board really is. */
 async function alignSession(
   eda: EasyEdaApi,
-  data: ParsedExternalData
-): Promise<{ data: ParsedExternalData; warnings: string[] }> {
+  data: ParsedExternalData,
+  replace: boolean
+): Promise<{ data: ParsedExternalData; warnings: string[]; remove: OldRoutes }> {
   const warnings: string[] = [];
   const board = new Map<string, { x: number; y: number }>();
   for (const raw of toArray(await optionalCall(() => eda.pcb_PrimitiveComponent?.getAll?.()))) {
@@ -648,40 +652,105 @@ async function alignSession(
   const unknown = known.length > 0 ? data.nets.filter((net) => !known.includes(net)) : [];
   if (unknown.length > 0) warnings.push(`Nets that are not on this board: ${unknown.slice(0, 20).join(", ")}.`);
   const placed = offset ? shiftParsed(data, offset.dx, offset.dy) : data;
-  const fresh = await withoutExistingRoutes(eda, placed);
+  const fresh = await withoutExistingRoutes(eda, withoutRepeats(placed));
   if (fresh.repeated > 0)
     warnings.push(`${fresh.repeated} route(s) of the file are already on the board and are left out.`);
-  if (fresh.others > 0) {
+  const remove: OldRoutes = replace ? fresh.others : { tracks: [], arcs: [], vias: [] };
+  if (countOf(remove) > 0) {
     warnings.push(
-      `${fresh.others} other track(s) or via(s) of these nets stay on the board. If the router was meant to replace them, unroute those nets first.`
+      `${countOf(remove)} other track(s) or via(s) of these nets will be deleted, because the file replaces them.`
+    );
+  } else if (countOf(fresh.others) > 0) {
+    warnings.push(
+      `${countOf(fresh.others)} other track(s) or via(s) of these nets stay on the board. A router usually sends back the whole route of a net, so pass 'replaceExistingRoutes: true' to delete the old ones in the same step.`
     );
   }
-  return { data: fresh.data, warnings };
+  if (fresh.locked > 0) warnings.push(`${fresh.locked} locked track(s) or via(s) of these nets stay on the board.`);
+  if (toArray(await optionalCall(() => eda.pcb_PrimitivePour?.getAll?.())).length > 0) {
+    warnings.push(
+      "The copper zones of this board do not move away from the new routes by themselves. Rebuild them after the import, before the DRC."
+    );
+  }
+  return { data: fresh.data, warnings, remove };
+}
+
+/** Some routers write the same piece of a route more than once. */
+function withoutRepeats(data: ParsedExternalData): ParsedExternalData {
+  const seen = new Set<string>();
+  const first = (parts: Array<string | number>): boolean => {
+    const key = parts.map((part) => (typeof part === "number" ? part.toFixed(4) : part)).join("|");
+    return !seen.has(key) && Boolean(seen.add(key));
+  };
+  const tracks = data.tracks.filter(({ net, layer, width, ...track }) => {
+    const ends = [
+      [track.startX, track.startY],
+      [track.endX, track.endY]
+    ].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return first(["track", net, String(layer), width, ...ends.flat()]);
+  });
+  const vias = data.vias.filter((via) => first(["via", via.net, via.x, via.y]));
+  return { ...data, tracks, vias, totalPrimitives: tracks.length + vias.length };
+}
+
+/** Ids of the routes that an import deletes. */
+interface OldRoutes {
+  tracks: string[];
+  arcs: string[];
+  vias: string[];
+}
+const countOf = (old: OldRoutes): number => old.tracks.length + old.arcs.length + old.vias.length;
+
+/** Compares the new routes with the spacing rules and the connections of the board. */
+async function checkRoutes(
+  eda: EasyEdaApi,
+  data: ParsedExternalData,
+  remove: OldRoutes
+): Promise<PlanCheck | undefined> {
+  const mil = scaleParsed(data, 1 / MM_PER_MIL);
+  return checkPcbPlan(eda, [
+    ...(countOf(remove) > 0
+      ? [
+          { type: "deleteTrack", primitiveIds: [...remove.tracks, ...remove.arcs] },
+          { type: "deleteVia", primitiveIds: remove.vias }
+        ]
+      : []),
+    ...mil.tracks.map(({ width, ...track }) => ({ type: "createTrack", ...track, lineWidth: width })),
+    ...mil.vias.map(({ hole, ...via }) => ({ type: "createVia", ...via, holeDiameter: hole }))
+  ]);
 }
 
 /** A DSN carries the existing routes and the router sends them back, so the same track would be drawn twice. */
 async function withoutExistingRoutes(
   eda: EasyEdaApi,
   data: ParsedExternalData
-): Promise<{ data: ParsedExternalData; repeated: number; others: number }> {
+): Promise<{ data: ParsedExternalData; repeated: number; others: OldRoutes; locked: number }> {
   const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.02;
   const read = (raw: unknown, field: string): any =>
     readState(raw, `getState_${field[0].toUpperCase()}${field.slice(1)}`, field);
   const mm = (raw: unknown, field: string): number => Number(read(raw, field)) * MM_PER_MIL;
   const nets = new Set(data.nets);
   const ofTheseNets = (raw: unknown): boolean => nets.has(String(read(raw, "net") ?? ""));
+  const common = (raw: unknown): { id: string; net: string; locked: boolean } => ({
+    id: String(read(raw, "primitiveId") ?? ""),
+    net: String(read(raw, "net")),
+    locked: Boolean(read(raw, "primitiveLock"))
+  });
+  const onCopper = (raw: unknown): boolean => isCopperLayer(Number(read(raw, "layer")));
 
   const trackApi = eda.pcb_PrimitiveTrack?.getAll ? eda.pcb_PrimitiveTrack : eda.pcb_PrimitiveLine;
   const oldTracks = toArray(await optionalCall(() => trackApi?.getAll?.()))
-    .filter(ofTheseNets)
+    .filter((raw) => ofTheseNets(raw) && onCopper(raw))
     .map((raw) => ({
-      net: String(read(raw, "net")),
+      ...common(raw),
       layer: Number(read(raw, "layer")),
       ends: ["startX", "startY", "endX", "endY"].map((field) => mm(raw, field))
     }));
   const oldVias = toArray(await optionalCall(() => eda.pcb_PrimitiveVia?.getAll?.()))
     .filter(ofTheseNets)
-    .map((raw) => ({ net: String(read(raw, "net")), x: mm(raw, "x"), y: mm(raw, "y") }));
+    .map((raw) => ({ ...common(raw), x: mm(raw, "x"), y: mm(raw, "y") }));
+  const oldArcs = toArray(await optionalCall(() => eda.pcb_PrimitiveArc?.getAll?.()))
+    .filter((raw) => ofTheseNets(raw) && onCopper(raw))
+    .map(common);
 
   const matched = new Set<object>();
   const tracks = data.tracks.filter((track) => {
@@ -701,10 +770,17 @@ async function withoutExistingRoutes(
     if (same) matched.add(same);
     return !same;
   });
+  const left = <T extends { id: string; locked: boolean }>(items: T[]): T[] =>
+    items.filter((item) => !matched.has(item));
+  const free = (items: Array<{ id: string; locked: boolean }>): string[] =>
+    left(items)
+      .filter((item) => !item.locked)
+      .map((item) => item.id);
   return {
     data: { ...data, tracks, vias, totalPrimitives: tracks.length + vias.length },
-    repeated: data.totalPrimitives - tracks.length - vias.length,
-    others: oldTracks.length + oldVias.length - matched.size
+    repeated: data.tracks.length + data.vias.length - tracks.length - vias.length,
+    others: { tracks: free(oldTracks), arcs: free(oldArcs), vias: free(oldVias) },
+    locked: [...left(oldTracks), ...left(oldArcs), ...left(oldVias)].filter((item) => item.locked).length
   };
 }
 
@@ -743,12 +819,19 @@ export async function preparePcbExternalImportMutation(
     throw apiError("empty_import", `No valid geometry primitives found in ${params.format} content.`);
   }
 
-  const { data: parsed, warnings } =
-    params.format === "specctra_ses" ? await alignSession(eda, file) : { data: file, warnings: [] };
+  const {
+    data: parsed,
+    warnings,
+    remove
+  } = params.format === "specctra_ses"
+    ? await alignSession(eda, file, params.replaceExistingRoutes === true)
+    : { data: file, warnings: [], remove: { tracks: [], arcs: [], vias: [] } };
 
   if (parsed.totalPrimitives === 0) {
     throw apiError("empty_import", "Every route of the file is already on the board, so there is nothing to import.");
   }
+
+  const check = await checkRoutes(eda, parsed, remove);
 
   // Read current PCB status
   let initialTracksCount = 0;
@@ -777,19 +860,21 @@ export async function preparePcbExternalImportMutation(
     filePath: params.filePath,
     tracksToCreate: parsed.tracks.length,
     viasToCreate: parsed.vias.length,
+    ...(countOf(remove) > 0 ? { routesToDelete: countOf(remove) } : {}),
     placementsToApply: parsed.placements.length,
     linesToCreate: parsed.lines.length,
     netsAffected: parsed.nets,
     layersAffected: parsed.layers,
     boundingBox: { ...parsed.boundingBox, unit: "mm" },
     totalPrimitivesToImport: parsed.totalPrimitives,
-    impact: `Import ${parsed.totalPrimitives} external primitives (${parsed.tracks.length} tracks, ${parsed.vias.length} vias, ${parsed.placements.length} placements, ${parsed.lines.length} lines) onto active PCB.${warnings.length > 0 ? ` WARNING: ${warnings.join(" ")}` : ""}`,
+    impact: `Import ${parsed.totalPrimitives} external primitives (${parsed.tracks.length} tracks, ${parsed.vias.length} vias, ${parsed.placements.length} placements, ${parsed.lines.length} lines) onto active PCB.${warnings.length > 0 ? ` WARNING: ${warnings.join(" ")}` : ""}${describePlanCheck(check)}`,
     ...(warnings.length > 0 ? { warnings } : {}),
+    ...(check ? { check } : {}),
     scope: `PCB: ${currentTarget.documentName ?? currentTarget.documentId ?? "active document"}`,
     before: beforeSummary,
     requestedAfter: {
-      estimatedTracks: initialTracksCount + parsed.tracks.length,
-      estimatedVias: initialViasCount + parsed.vias.length,
+      estimatedTracks: initialTracksCount - remove.tracks.length + parsed.tracks.length,
+      estimatedVias: initialViasCount - remove.vias.length + parsed.vias.length,
       estimatedLines: parsed.lines.length
     },
     changedKeys: ["tracks", "vias", "components", "lines"],
@@ -814,6 +899,7 @@ export async function preparePcbExternalImportMutation(
       action: "import_external",
       format: params.format,
       parsedData: parsed,
+      remove,
       targetLayer: params.targetLayer
     },
     before: preview.before,
@@ -911,6 +997,19 @@ async function runExternalImport(
     }
   }
 
+  // The old routes go first, so that the new ones are not joined to them.
+  const remove = (op.remove ?? op.operation?.remove) as OldRoutes | undefined;
+  for (const [className, ids] of [
+    ["pcb_PrimitiveLine", remove?.tracks],
+    ["pcb_PrimitiveArc", remove?.arcs],
+    ["pcb_PrimitiveVia", remove?.vias]
+  ] as const) {
+    if (!ids?.length) continue;
+    if ((await eda[className].delete(ids)) === false) {
+      throw apiError("delete_failed", "EasyEDA Pro did not delete the routes that the file replaces.");
+    }
+  }
+
   // 2. Execute tracks creation
   if (parsedData.tracks.length > 0) {
     if (!eda.pcb_PrimitiveTrack?.create && !eda.pcb_PrimitiveLine?.create) {
@@ -1001,8 +1100,8 @@ async function runExternalImport(
   const expectedVias = parsedData.vias.length;
 
   const beforeObj = isRecord(expectedBefore) ? expectedBefore : {};
-  const beforeTracks = numeric(beforeObj.totalTracks) ?? 0;
-  const beforeVias = numeric(beforeObj.totalVias) ?? 0;
+  const beforeTracks = (numeric(beforeObj.totalTracks) ?? 0) - (remove?.tracks.length ?? 0);
+  const beforeVias = (numeric(beforeObj.totalVias) ?? 0) - (remove?.vias.length ?? 0);
 
   // Verify that newly created items are accounted for
   if (
@@ -1022,6 +1121,7 @@ async function runExternalImport(
       createdTracksCount: createdTrackIds.length,
       createdViasCount: createdViaIds.length,
       createdLinesCount: createdLineIds.length,
+      ...(remove && countOf(remove) > 0 ? { deletedRoutesCount: countOf(remove) } : {}),
       modifiedComponentsCount: modifiedComponents.length,
       ...(missingComponents.length > 0 ? { componentsNotOnBoard: missingComponents } : {}),
       totalImportedPrimitives: parsedData.totalPrimitives,

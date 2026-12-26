@@ -65,6 +65,8 @@ function planLayer(value: unknown, fallback: number): number {
   }
 }
 
+const shown = (value: number): number => Math.round(value * 100) / 100;
+
 type Route = { net: string; layer: number; width: number; points: Point[] };
 
 const trackItem = (route: Route, fresh: boolean): CopperItem => {
@@ -73,7 +75,7 @@ const trackItem = (route: Route, fresh: boolean): CopperItem => {
     kind: "Track",
     net: route.net,
     layer: route.layer,
-    label: `track ${route.net || "(no net)"} (${start.join(", ")}) to (${end.join(", ")})`,
+    label: `track ${route.net || "(no net)"} (${start.map(shown).join(", ")}) to (${end.map(shown).join(", ")})`,
     fresh,
     points: route.points,
     closed: false,
@@ -88,7 +90,7 @@ const viaItem = (
   kind: "Via",
   net: via.net,
   layer: ALL_LAYERS,
-  label: `via ${via.net || "(no net)"} (${via.x}, ${via.y})`,
+  label: `via ${via.net || "(no net)"} (${shown(via.x)}, ${shown(via.y)})`,
   fresh,
   points: [[via.x, via.y]],
   closed: false,

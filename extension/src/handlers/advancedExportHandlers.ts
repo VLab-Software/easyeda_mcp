@@ -1,5 +1,6 @@
-import { apiError, ensureApi, sanitize } from "../helpers.js";
+import { apiError, ensureApi, optionalCall, sanitize } from "../helpers.js";
 import { extractFile, saveApiFile } from "./exportHandlers.js";
+import { withBoardClearances } from "../specctraDesign.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
 /** A custom name without an extension gets the one of the format, because the editor does not add it. */
@@ -118,11 +119,17 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
 
     let file: unknown;
     let fallbackName: string;
+    let raised: string[] = [];
 
     switch (format) {
       case "dsn":
         ensureApi("pcb_ManufactureData", "getDsnFile", eda);
-        file = await eda.pcb_ManufactureData.getDsnFile(fileName ?? "board");
+        file = extractFile(await eda.pcb_ManufactureData.getDsnFile(fileName ?? "board"));
+        if (typeof (file as File | undefined)?.text === "function") {
+          // The correction is an extra, so a failure in it never blocks the export.
+          const corrected = await optionalCall(() => withBoardClearances(eda, file as File));
+          if (corrected) ({ file, raised } = corrected);
+        }
         fallbackName = exportFileName(fileName, "board.dsn");
         break;
       case "altium":
@@ -143,6 +150,13 @@ export function createAdvancedExportHandlers(api: () => EasyEdaApi): Record<stri
     return {
       format,
       ...saved,
+      ...(raised.length > 0
+        ? {
+            clearancesRaised: raised.length,
+            clearanceNote:
+              "EasyEDA Pro wrote a smaller clearance for these nets than the board's spacing rule. The file now has the clearance of the board."
+          }
+        : {}),
       rawSummary: sanitize({ format, fallbackName })
     };
   }

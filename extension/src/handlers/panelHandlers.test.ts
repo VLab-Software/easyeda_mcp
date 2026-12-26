@@ -30,6 +30,19 @@ describe("advancedExportHandlers & panelHandlers", () => {
     expect(saveFile).toHaveBeenCalledTimes(1);
   });
 
+  it("saves the DSN with the clearance of the board", async () => {
+    const saveFile = vi.fn();
+    const dsn = "(pcb b (unit mil) (network (class GND GND (rule (width 10) (clearance 4.02)))))";
+    const rule = { isSetDefault: true, unit: "mil", row: ["Track"], tables: { 1: { content: [[8]] } } };
+    const handlers = createAdvancedExportHandlers(() => ({
+      pcb_ManufactureData: { getDsnFile: async () => new File([dsn], "b.dsn") },
+      pcb_Drc: { getCurrentRuleConfiguration: async () => ({ config: { Spacing: { "Safe Spacing": { rule } } } }) },
+      sys_FileSystem: { saveFile }
+    }));
+    expect(await handlers.exportEdaInterop({ format: "dsn" })).toMatchObject({ clearancesRaised: 1 });
+    expect(await (saveFile.mock.calls[0][0] as File).text()).toContain("(clearance 8)");
+  });
+
   it("reads panel snapshot and runs panel DRC", async () => {
     const handlers = createPanelHandlers(() => ({
       dmt_Panel: {

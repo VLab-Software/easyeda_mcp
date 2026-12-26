@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseSpecctraSes, preparePcbExternalImportMutation } from "./pcbExternalImportMutations.js";
+import { extensionMutations } from "./mutationManager.js";
+import {
+  executePcbExternalImportMutation,
+  parseSpecctraSes,
+  preparePcbExternalImportMutation
+} from "./pcbExternalImportMutations.js";
 
 // The parts are at (500, 500) and (900, 500) mil on the board; the exported file uses the board corner as its origin.
 const session = (options: { x2?: number; layer?: string; placement?: boolean } = {}) => `
@@ -91,6 +96,77 @@ describe("Specctra session import", () => {
     })) as any;
     expect(preview).toMatchObject({ tracksToCreate: 1, viasToCreate: 0 });
     expect(preview.warnings.join()).toMatch(/2 route.*already on the board.*1 other track/);
+  });
+
+  it("draws once a piece that the router wrote twice, in either direction", async () => {
+    const wire = "(wire (path TopLayer 10000 500000 1100000 317000 1100000))";
+    const preview = await dryRun(session().replace("(via ", `${wire} ${wire} (via "Via 0" 600000 1200000) (via `));
+    expect(preview).toMatchObject({ tracksToCreate: 2, viasToCreate: 1 });
+    expect(preview.warnings.join()).not.toContain("already on the board");
+  });
+
+  it("checks the routes against the board before anything is drawn", async () => {
+    const pad = (net: string, x: number, y: number) => ({
+      primitiveId: `${net}${x}`,
+      padNumber: "1",
+      net,
+      layer: 1,
+      x,
+      y,
+      rotation: 0,
+      pad: ["RECT", 20, 20, 0]
+    });
+    const board = {
+      ...api(),
+      // The first is on the route, and the second belongs to another net and is in the way.
+      pcb_PrimitivePad: { getAll: async () => [pad("NET (A) 1", 517, 500), pad("GND", 600, 505)] }
+    };
+    const { preview } = (await preparePcbExternalImportMutation(() => board, {
+      format: "specctra_ses",
+      content: session(),
+      dryRunOnly: true
+    })) as any;
+    expect(preview.check).toMatchObject({ state: "checked", violationCount: 1 });
+    expect(preview.impact).toContain("1 spacing violation(s)");
+  });
+
+  it("replaces the old routes of its nets when asked, but not the locked ones or other nets", async () => {
+    const old = (primitiveId: string, net: string, primitiveLock = false) => ({
+      primitiveId,
+      net,
+      primitiveLock,
+      layer: 1,
+      startX: 0,
+      startY: 0,
+      endX: 50,
+      endY: 0,
+      lineWidth: 10
+    });
+    const removed: string[] = [];
+    let created = 0;
+    const board = {
+      ...api(),
+      pcb_PrimitiveLine: {
+        getAll: async () => [old("a", "NET (A) 1"), old("b", "NET (A) 1", true), old("c", "GND")],
+        delete: async (ids: string[]) => Boolean(removed.push(...ids)),
+        create: async () => `new${created++}`
+      },
+      pcb_PrimitiveVia: { getAll: async () => [], create: async () => `new${created++}` }
+    };
+    const prepare = async (replaceExistingRoutes: boolean): Promise<any> =>
+      preparePcbExternalImportMutation(() => board, {
+        format: "specctra_ses",
+        content: session(),
+        replaceExistingRoutes
+      });
+    expect((await prepare(false)).preview.warnings.join()).toMatch(/1 other track.*replaceExistingRoutes/);
+    const { mutationId, preview } = await prepare(true);
+    expect(preview).toMatchObject({ routesToDelete: 1 });
+    expect(preview.warnings.join()).toMatch(/1 other.*will be deleted.*1 locked/);
+    const { operation, before } = extensionMutations.get(mutationId) as any;
+    const { readback } = await executePcbExternalImportMutation(() => board, operation, before);
+    expect(removed).toEqual(["a"]);
+    expect(readback).toMatchObject({ deletedRoutesCount: 1, createdTracksCount: 2, createdViasCount: 1 });
   });
 
   it("refuses a file that was cut short", () => {

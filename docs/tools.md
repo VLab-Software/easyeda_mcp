@@ -1077,17 +1077,20 @@ Validates and stages external layout or routing geometries into a safe 2-phase m
 - **`layerMapping`** (`object`, _optional_): Dictionary mapping external layer identifiers to EasyEDA layer IDs.
 - **`netMapping`** (`object`, _optional_): Dictionary mapping external net names to project net names.
 - **`unit`** (`"mm" | "mil" | "inch"`, _optional_): Unit of the JSON or DXF coordinates. Default: mm, or the unit the DXF declares. Specctra files declare their own.
+- **`replaceExistingRoutes`** (`boolean`, _optional_, default: `false`): Specctra SES only. Also deletes the other unlocked tracks, arcs and vias of the nets in the file, in the same undo step. Use it when the board already had routes when it was exported, because a router can move them. Locked routes stay.
 - **`dryRunOnly`** (`boolean`, _optional_, default: `false`): When `true`, validates syntax and returns parsed geometry preview without staging a mutation.
 - **`target`** (`object`, _optional_): Expected document target specification.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 **Routing with an external autorouter:**
 1. Export the board with `easyeda_export_eda_interop`, `format: "dsn"` and a `destinationPath` folder. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
-2. Route the `.dsn` file in a Specctra router such as Freerouting, and save the session as `.ses`. Set the net rules there. The MCP server does not run the router.
+2. Route the `.dsn` file in a Specctra router such as Freerouting, and save the session as `.ses`. The MCP server does not run the router.
 3. Call this tool with `format: "specctra_ses"`, `filePath` and `dryRunOnly: true` to check what would be imported.
-4. Call it again without `dryRunOnly`, confirm the import, and run `easyeda_run_drc`.
+4. Call it again without `dryRunOnly` and confirm the import. If the board has copper zones, rebuild them. Then run `easyeda_run_drc`.
 
-The DSN has its own origin, so the import uses the parts in the `.ses` to put the routes in place. It refuses the file with `placement_mismatch` when parts were moved after the export, and with `unknown_layer` when a layer needs `layerMapping`. Routes that are already on the board are not drawn again. The `.ses` does not carry the hole size of a via, so the hole is half of its diameter. The import is one undo step.
+EasyEDA Pro writes a smaller clearance in the net classes of the DSN than the board asks for. The export raises it to the largest routing clearance of the rule of each net, and reports how many nets changed in `clearancesRaised`. A `.dsn` exported from the editor menu does not have this correction.
+
+The DSN has its own origin, so the import uses the parts in the `.ses` to put the routes in place. It refuses the file with `placement_mismatch` when parts were moved after the export, and with `unknown_layer` when a layer needs `layerMapping`. Routes that are already on the board, and pieces that the file repeats, are not drawn again. The preview has a `check` with the spacing violations, open nets and loose copper that the import would leave. The `.ses` does not carry the hole size of a via, so the hole is half of its diameter. The import is one undo step.
 
 ---
 
