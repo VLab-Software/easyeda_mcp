@@ -332,8 +332,10 @@ export async function placeParts(model: PlacementModel, options: PlacerOptions =
   let heat = hot;
   for (let step = 0; step < steps; step++) {
     if ((step & 1023) === 0) {
-      // Without enough time for every step the cooling follows the clock, so that it always reaches the end.
-      const progress = Math.max(step / steps, (Date.now() - started) / annealTime);
+      // Without enough time for every step the cooling follows the clock, so that it always reaches the end. The clock
+      // has no say in the first tenth of the time, or a short pause of the computer would change the result.
+      const time = (Date.now() - started) / annealTime;
+      const progress = time > 0.1 ? Math.max(step / steps, time) : step / steps;
       if (progress >= 1) break;
       heat = hot * (1 - progress);
       await pause();
