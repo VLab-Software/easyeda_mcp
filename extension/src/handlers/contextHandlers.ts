@@ -1,5 +1,6 @@
 import { optionalCall, sanitize, toArray } from "../helpers.js";
 import { detectMethodCapabilities, extractDocumentIdentity } from "../identity.js";
+import { readState } from "../pcbNative.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 import { getPcbComponents, getPcbNetNames } from "./pcbHandlers.js";
 import { getSchematicComponents } from "./schematicHandlers.js";
@@ -39,21 +40,27 @@ export function createContextHandlers(
     const documentIdentity = extractDocumentIdentity(documentInfo);
     let selectedPrimitives: unknown[] = [];
 
-    if (eda.dmt_SelectControl?.getSelectedPrimitives) {
-      selectedPrimitives = toArray(await optionalCall(() => eda.dmt_SelectControl.getSelectedPrimitives()));
-    } else if (eda.dmt_SelectControl?.getAllSelectedPrimitives) {
-      selectedPrimitives = toArray(await optionalCall(() => eda.dmt_SelectControl.getAllSelectedPrimitives()));
-    } else if (eda.dmt_SelectControl?.getSelected) {
-      selectedPrimitives = toArray(await optionalCall(() => eda.dmt_SelectControl.getSelected()));
+    // The selection belongs to the active editor. Older versions kept it in dmt_SelectControl.
+    const controls =
+      documentIdentity.documentType === "pcb" || documentIdentity.documentType === "footprint"
+        ? [eda.pcb_SelectControl, eda.dmt_SelectControl]
+        : [eda.sch_SelectControl, eda.dmt_SelectControl];
+    for (const control of controls) {
+      const method = ["getAllSelectedPrimitives", "getSelectedPrimitives", "getSelected"].find(
+        (name) => typeof control?.[name] === "function"
+      );
+      if (!method) continue;
+      selectedPrimitives = toArray(await optionalCall(() => control[method]()));
+      break;
     }
 
     const items = selectedPrimitives.map((item: any) => {
       if (!item || typeof item !== "object") return item;
       return {
-        id: item.primitiveId ?? item.id ?? item.uuid,
-        type: item.type ?? item.primitiveType ?? item.sourceType,
-        name: item.designator ?? item.name ?? item.title,
-        layer: item.layer ?? item.layerId
+        id: readState(item, "getState_PrimitiveId", "primitiveId") ?? item.id ?? item.uuid,
+        type: readState(item, "getState_PrimitiveType", "primitiveType") ?? item.type ?? item.sourceType,
+        name: readState(item, "getState_Designator", "designator") ?? item.name ?? item.title,
+        layer: readState(item, "getState_Layer", "layer") ?? item.layerId
       };
     });
 

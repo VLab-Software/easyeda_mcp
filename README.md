@@ -111,7 +111,7 @@ This builds `dist/index.js`, `build/dist/easyeda_mcp_bridge.eext`, and `build/di
 
 1. In EasyEDA Pro, open **Extensions Manager** and import the exported `easyeda_mcp_bridge.eext` *(or download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Software/easyeda_mcp/releases/latest/download/easyeda_mcp_bridge.eext) from Releases)*.
 2. Enable **Allow interactive with external** for **EasyEDA MCP Bridge**.
-3. Open your schematic or PCB project *(if needed, click **MCP Bridge -> Reconnect** in the top toolbar)*.
+3. Open your schematic or PCB project *(if needed, click **Advanced -> MCP Bridge -> Reconnect**)*.
 
 ### 3. Or Add the MCP Server Manually / 1-Click
 

@@ -85,7 +85,6 @@ export function registerDocumentTools(server: McpServer, bridge: EditorClient): 
           "Expected document target to guard against capturing wrong canvas"
         ),
         tabId: z.string().optional().describe("Target tab ID if capturing a specific open tab"),
-        format: z.enum(["data_url", "base64"]).default("data_url").describe("Image encoding format"),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
       annotations: {
@@ -95,18 +94,20 @@ export function registerDocumentTools(server: McpServer, bridge: EditorClient): 
         openWorldHint: false
       }
     },
-    async ({ target, tabId, format, timeoutMs }) => {
+    async ({ target, tabId, timeoutMs }) => {
       try {
-        const result = (await bridge.call("renderDocumentView", { target, tabId, format }, timeoutMs)) as Record<
+        const result = (await bridge.call("renderDocumentView", { target, tabId }, timeoutMs)) as Record<
           string,
           unknown
         >;
-        const base64 = typeof result.base64 === "string" ? result.base64 : undefined;
+        // The image goes only in the image block. Repeating it as text would cost the client far more tokens.
+        const { base64: rawImage, dataUrl: _dataUrl, ...details } = result;
+        const base64 = typeof rawImage === "string" ? rawImage : undefined;
         const mimeType = typeof result.mimeType === "string" ? result.mimeType : "image/png";
         const currentTarget = (result.target as { documentName?: string; documentType?: string }) ?? {};
         const summary = `Canvas viewport rendered for ${currentTarget.documentName ?? "active document"} (${currentTarget.documentType ?? "unknown"}). Note: limits capture to visible canvas viewport.`;
 
-        const response = ok(summary, result);
+        const response = ok(summary, details);
         if (base64) {
           response.content.push({
             type: "image",
@@ -115,6 +116,45 @@ export function registerDocumentTools(server: McpServer, bridge: EditorClient): 
           });
         }
         return response;
+      } catch (error) {
+        return fail(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "easyeda_close_document",
+    {
+      title: "Close EasyEDA Pro Document Tab",
+      description:
+        "Closes an open document tab in EasyEDA Pro via eda.dmt_EditorControl.closeDocument. Provide tabId, documentId, or omit both to close the active tab. Unsaved changes are lost, so save first and pass discardUnsavedChanges=true.",
+      inputSchema: {
+        tabId: z.string().optional().describe("Open tab ID to close"),
+        documentId: z.string().optional().describe("Open document UUID whose tab should be closed"),
+        discardUnsavedChanges: z
+          .boolean()
+          .optional()
+          .describe("Must be true to close a tab. EasyEDA Pro drops unsaved changes without asking."),
+        timeoutMs: DefaultTimeoutSchema.default(20_000)
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false
+      }
+    },
+    async ({ tabId, documentId, discardUnsavedChanges, timeoutMs }) => {
+      try {
+        const result = (await bridge.call(
+          "closeDocument",
+          { tabId, documentId, discardUnsavedChanges },
+          timeoutMs
+        )) as Record<string, unknown>;
+        const closed = Boolean(result.closed);
+        const closedTabId = String(result.tabId ?? "");
+        const summary = `Document tab ${closedTabId} close result: ${closed}.`;
+        return ok(summary, result);
       } catch (error) {
         return fail(error);
       }

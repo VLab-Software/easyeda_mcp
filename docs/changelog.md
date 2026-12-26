@@ -4,6 +4,52 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.6.0-beta.3` (Extension `0.9.1-beta.0`)
+
+- fix: keep the board clearance and replace old routes in the external router round trip
+- fix: put the routes of a Specctra session in the right place
+
+## `1.6.0-beta.2` (Extension `0.9.0-beta.0`)
+
+- fix: read outlines made of several pieces and avoid false open nets in the routing check
+- feature: run the autorouter in the background, check routing before drawing, and edit tracks and vias in batch
+- docs: explain the unopened sheets warning of the comparison
+- fix: warn when the schematic and PCB comparison could not read every sheet
+- fix: look the replacement device up by uuid when one is given
+- fix: close gaps in the API access policy and refuse API calls on data that changed after the preview
+- fix: zoom to a region on the PCB, where the editor ignores the region it is given
+- fix: refuse no-connect on wired pins and match the PDF options to what the editor does
+- feature: replace the device of a placed component, choose PDF pages, and stop saving PNG as SVG
+- feature: no-connect pins, layer and page exports, and fixes for schematic limits
+- fix: zoom when navigating to a region, and correct what real editor tests showed
+- feature: page through long PCB lists and document the pad hole format
+- feature: edit designator texts on the PCB and keep long batches on their sheet
+- fix: send canvas captures once and reduce large ones
+- fix(drc): ignore unit conversion rounding when reading rules back
+- feature: reach the whole EasyEDA Pro API and protect writes from tab changes
+
+## `1.6.0-beta.1` (Extension `0.8.0-beta.0`)
+
+- feature: connect the extension automatically and recover after a server restart
+- fix: make the pre-release setup and the first connection match the guide
+
+## `1.6.0-beta.0` (Extension `0.7.0-beta.0`)
+
+- fix: report what the editor did not apply and verify project switches
+- fix: name what a project deletion removes in its preview
+- fix(bridge): harden local connection
+- fix: refuse fill widths and explain rejected track segments
+- fix: use the native ignoreNets option when autorouting
+- fix: correct units, routing options and batch reports found in review
+- chore: remove two unused imports
+- fix: correct the failures found by running every tool in the real editor
+- docs: format the symbol type description
+- docs: correct the default symbol type
+- chore: merge develop (v1.5.0) into feature/sdk-expansion
+- fix: align new batch tools with the official EasyEDA Pro API
+- feature: expand SDK coverage with project, library, panel and batch tools
+- chore: add maintainer guide and maintenance skill
+
 ## `1.5.0` (Extension `0.6.2`)
 
 - fix(schematic): recover Protel2 nets in findNet and unwrap package object in searchLibrary

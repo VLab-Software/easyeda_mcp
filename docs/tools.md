@@ -1,30 +1,38 @@
 # Tools Reference
 
-EasyEDA Pro MCP exposes **76 tools** across 9 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
+EasyEDA Pro MCP exposes **110 tools** across 13 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
 
 ## Tool Catalog
 
 - **[Status & Context](#status-context)** (4 tools)
   - [`easyeda_doctor`](#easyeda_doctor) · [`easyeda_live_status`](#easyeda_live_status) · [`easyeda_get_context`](#easyeda_get_context) · [`easyeda_get_selection`](#easyeda_get_selection)
-- **[Document Management & Canvas View](#document-management-canvas-view)** (3 tools)
-  - [`easyeda_list_documents`](#easyeda_list_documents) · [`easyeda_open_document`](#easyeda_open_document) · [`easyeda_render_document_view`](#easyeda_render_document_view)
-- **[Schematic Mutations & Lifecycle](#schematic-mutations-lifecycle)** (6 tools)
-  - [`easyeda_prepare_schematic_component`](#easyeda_prepare_schematic_component) · [`easyeda_prepare_schematic_wire`](#easyeda_prepare_schematic_wire) · [`easyeda_prepare_schematic_port`](#easyeda_prepare_schematic_port) · [`easyeda_prepare_schematic_bus`](#easyeda_prepare_schematic_bus) · [`easyeda_prepare_schematic_pcb_sync`](#easyeda_prepare_schematic_pcb_sync) · [`easyeda_get_mutation_result`](#easyeda_get_mutation_result)
+- **[Document Management, Project Tree & Canvas View](#document-management-canvas-view)** (11 tools)
+  - [`easyeda_list_documents`](#easyeda_list_documents) · [`easyeda_open_document`](#easyeda_open_document) · [`easyeda_close_document`](#easyeda_close_document) · [`easyeda_render_document_view`](#easyeda_render_document_view) · [`easyeda_get_project_structure`](#easyeda_get_project_structure) · [`easyeda_list_teams`](#easyeda_list_teams) · [`easyeda_prepare_project_document`](#easyeda_prepare_project_document) · [`easyeda_set_indicator_markers`](#easyeda_set_indicator_markers) · [`easyeda_cross_probe_select`](#easyeda_cross_probe_select) · [`easyeda_manage_workspace_view`](#easyeda_manage_workspace_view) · [`easyeda_control_3d_camera`](#easyeda_control_3d_camera)
+- **[Schematic Mutations, Batch Builder & Annotations](#schematic-mutations-lifecycle)** (10 tools)
+  - [`easyeda_prepare_schematic_component`](#easyeda_prepare_schematic_component) · [`easyeda_prepare_schematic_wire`](#easyeda_prepare_schematic_wire) · [`easyeda_prepare_schematic_port`](#easyeda_prepare_schematic_port) · [`easyeda_prepare_schematic_bus`](#easyeda_prepare_schematic_bus) · [`easyeda_prepare_schematic_batch`](#easyeda_prepare_schematic_batch) · [`easyeda_prepare_schematic_pcb_sync`](#easyeda_prepare_schematic_pcb_sync) · [`easyeda_get_schematic_annotations`](#easyeda_get_schematic_annotations) · [`easyeda_prepare_schematic_annotation`](#easyeda_prepare_schematic_annotation) · [`easyeda_get_mutation_result`](#easyeda_get_mutation_result) · [`easyeda_cancel_mutation`](#easyeda_cancel_mutation)
 - **[Search & Schematic Inspection](#search-schematic-inspection)** (9 tools)
   - [`easyeda_schematic_snapshot`](#easyeda_schematic_snapshot) · [`easyeda_get_schematic_nets`](#easyeda_get_schematic_nets) · [`easyeda_get_schematic_ports_buses`](#easyeda_get_schematic_ports_buses) · [`easyeda_compare_schematic_pcb`](#easyeda_compare_schematic_pcb) · [`easyeda_list_schematic_components`](#easyeda_list_schematic_components) · [`easyeda_get_component_pins`](#easyeda_get_component_pins) · [`easyeda_find_component`](#easyeda_find_component) · [`easyeda_find_net`](#easyeda_find_net) · [`easyeda_search_library`](#easyeda_search_library)
 - **[Circuit Tracing & Verification](#circuit-tracing-verification)** (6 tools)
   - [`easyeda_run_schematic_erc`](#easyeda_run_schematic_erc) · [`easyeda_trace_net`](#easyeda_trace_net) · [`easyeda_trace_component`](#easyeda_trace_component) · [`easyeda_find_unconnected_pins`](#easyeda_find_unconnected_pins) · [`easyeda_validate_schematic_area`](#easyeda_validate_schematic_area) · [`easyeda_verify_connections`](#easyeda_verify_connections)
-- **[PCB Layout & DRC Rules](#pcb-layout-drc-rules)** (30 tools)
-  - [`easyeda_run_drc`](#easyeda_run_drc) · [`easyeda_get_pcb_layers`](#easyeda_get_pcb_layers) · [`easyeda_get_routing_status`](#easyeda_get_routing_status) · [`easyeda_list_pcb_components`](#easyeda_list_pcb_components) · [`easyeda_get_pcb_pads`](#easyeda_get_pcb_pads) · [`easyeda_prepare_pcb_component`](#easyeda_prepare_pcb_component) · [`easyeda_get_board_outline`](#easyeda_get_board_outline) · [`easyeda_prepare_board_outline`](#easyeda_prepare_board_outline) · [`easyeda_prepare_pcb_routing`](#easyeda_prepare_pcb_routing) · [`easyeda_prepare_pcb_layout`](#easyeda_prepare_pcb_layout) · [`easyeda_get_pcb_tracks`](#easyeda_get_pcb_tracks) · [`easyeda_get_pcb_vias`](#easyeda_get_pcb_vias) · [`easyeda_prepare_pcb_track_via`](#easyeda_prepare_pcb_track_via) · [`easyeda_highlight_net`](#easyeda_highlight_net) · [`easyeda_get_copper_zones`](#easyeda_get_copper_zones) · [`easyeda_get_keepouts`](#easyeda_get_keepouts) · [`easyeda_prepare_copper_keepout`](#easyeda_prepare_copper_keepout) · [`easyeda_get_pcb_airwires`](#easyeda_get_pcb_airwires) · [`easyeda_get_pcb_placement_report`](#easyeda_get_pcb_placement_report) · [`easyeda_get_pcb_net_report`](#easyeda_get_pcb_net_report) · [`easyeda_get_pcb_net_classes`](#easyeda_get_pcb_net_classes) · [`easyeda_get_pcb_differential_pairs`](#easyeda_get_pcb_differential_pairs) · [`easyeda_get_pcb_length_groups`](#easyeda_get_pcb_length_groups) · [`easyeda_prepare_pcb_net_constraint`](#easyeda_prepare_pcb_net_constraint) · [`easyeda_get_pcb_3d_inspection`](#easyeda_get_pcb_3d_inspection) · [`easyeda_get_pcb_3d_view`](#easyeda_get_pcb_3d_view) · [`easyeda_prepare_pcb_external_import`](#easyeda_prepare_pcb_external_import) · [`easyeda_get_drc_rules`](#easyeda_get_drc_rules) · [`easyeda_prepare_drc_edit`](#easyeda_prepare_drc_edit) · [`easyeda_get_drc_edit_result`](#easyeda_get_drc_edit_result)
-- **[Libraries, Navigation & Exports](#navigation-exports)** (15 tools)
-  - [`easyeda_export_cpl`](#easyeda_export_cpl) · [`easyeda_export_bom`](#easyeda_export_bom) · [`easyeda_export_netlist`](#easyeda_export_netlist) · [`easyeda_export_gerber`](#easyeda_export_gerber) · [`easyeda_export_pdf`](#easyeda_export_pdf) · [`easyeda_export_image`](#easyeda_export_image) · [`easyeda_export_3d_model`](#easyeda_export_3d_model) · [`easyeda_export_project_archive`](#easyeda_export_project_archive) · [`easyeda_export_dxf`](#easyeda_export_dxf) · [`easyeda_navigate_component`](#easyeda_navigate_component) · [`easyeda_navigate_region`](#easyeda_navigate_region) · [`easyeda_zoom_board`](#easyeda_zoom_board) · [`easyeda_get_device_details`](#easyeda_get_device_details) · [`easyeda_compare_devices`](#easyeda_compare_devices) · [`easyeda_verify_pin_pad_mapping`](#easyeda_verify_pin_pad_mapping)
+- **[PCB Layout, Batch Builder, Stackup, DFM & DRC Rules](#pcb-layout-drc-rules)** (37 tools)
+  - [`easyeda_run_drc`](#easyeda_run_drc) · [`easyeda_run_pcb_dfm`](#easyeda_run_pcb_dfm) · [`easyeda_get_pcb_layers`](#easyeda_get_pcb_layers) · [`easyeda_get_pcb_stackup`](#easyeda_get_pcb_stackup) · [`easyeda_prepare_pcb_layer`](#easyeda_prepare_pcb_layer) · [`easyeda_get_routing_status`](#easyeda_get_routing_status) · [`easyeda_list_pcb_components`](#easyeda_list_pcb_components) · [`easyeda_get_pcb_pads`](#easyeda_get_pcb_pads) · [`easyeda_prepare_pcb_pad`](#easyeda_prepare_pcb_pad) · [`easyeda_get_pcb_annotations`](#easyeda_get_pcb_annotations) · [`easyeda_prepare_pcb_annotation`](#easyeda_prepare_pcb_annotation) · [`easyeda_prepare_pcb_component`](#easyeda_prepare_pcb_component) · [`easyeda_prepare_pcb_batch`](#easyeda_prepare_pcb_batch) · [`easyeda_get_board_outline`](#easyeda_get_board_outline) · [`easyeda_prepare_board_outline`](#easyeda_prepare_board_outline) · [`easyeda_prepare_pcb_routing`](#easyeda_prepare_pcb_routing) · [`easyeda_prepare_pcb_layout`](#easyeda_prepare_pcb_layout) · [`easyeda_get_pcb_tracks`](#easyeda_get_pcb_tracks) · [`easyeda_get_pcb_vias`](#easyeda_get_pcb_vias) · [`easyeda_prepare_pcb_track_via`](#easyeda_prepare_pcb_track_via) · [`easyeda_highlight_net`](#easyeda_highlight_net) · [`easyeda_get_copper_zones`](#easyeda_get_copper_zones) · [`easyeda_get_keepouts`](#easyeda_get_keepouts) · [`easyeda_prepare_copper_keepout`](#easyeda_prepare_copper_keepout) · [`easyeda_get_pcb_airwires`](#easyeda_get_pcb_airwires) · [`easyeda_get_pcb_placement_report`](#easyeda_get_pcb_placement_report) · [`easyeda_get_pcb_net_report`](#easyeda_get_pcb_net_report) · [`easyeda_get_pcb_net_classes`](#easyeda_get_pcb_net_classes) · [`easyeda_get_pcb_differential_pairs`](#easyeda_get_pcb_differential_pairs) · [`easyeda_get_pcb_length_groups`](#easyeda_get_pcb_length_groups) · [`easyeda_prepare_pcb_net_constraint`](#easyeda_prepare_pcb_net_constraint) · [`easyeda_get_pcb_3d_inspection`](#easyeda_get_pcb_3d_inspection) · [`easyeda_get_pcb_3d_view`](#easyeda_get_pcb_3d_view) · [`easyeda_prepare_pcb_external_import`](#easyeda_prepare_pcb_external_import) · [`easyeda_get_drc_rules`](#easyeda_get_drc_rules) · [`easyeda_prepare_drc_edit`](#easyeda_prepare_drc_edit) · [`easyeda_get_drc_edit_result`](#easyeda_get_drc_edit_result)
+- **[Libraries, Custom Parts, Wizards, Navigation & Exports](#navigation-exports)** (24 tools)
+  - [`easyeda_export_cpl`](#easyeda_export_cpl) · [`easyeda_export_bom`](#easyeda_export_bom) · [`easyeda_export_netlist`](#easyeda_export_netlist) · [`easyeda_export_gerber`](#easyeda_export_gerber) · [`easyeda_export_pdf`](#easyeda_export_pdf) · [`easyeda_export_image`](#easyeda_export_image) · [`easyeda_export_3d_model`](#easyeda_export_3d_model) · [`easyeda_export_project_archive`](#easyeda_export_project_archive) · [`easyeda_export_dxf`](#easyeda_export_dxf) · [`easyeda_export_manufacturing_package`](#easyeda_export_manufacturing_package) · [`easyeda_export_test_data`](#easyeda_export_test_data) · [`easyeda_export_eda_interop`](#easyeda_export_eda_interop) · [`easyeda_navigate_component`](#easyeda_navigate_component) · [`easyeda_navigate_region`](#easyeda_navigate_region) · [`easyeda_zoom_board`](#easyeda_zoom_board) · [`easyeda_get_device_details`](#easyeda_get_device_details) · [`easyeda_compare_devices`](#easyeda_compare_devices) · [`easyeda_verify_pin_pad_mapping`](#easyeda_verify_pin_pad_mapping) · [`easyeda_batch_lookup_devices`](#easyeda_batch_lookup_devices) · [`easyeda_list_libraries_and_cbbs`](#easyeda_list_libraries_and_cbbs) · [`easyeda_inspect_library_asset`](#easyeda_inspect_library_asset) · [`easyeda_prepare_library_wizard`](#easyeda_prepare_library_wizard) · [`easyeda_prepare_library_item`](#easyeda_prepare_library_item) · [`easyeda_prepare_symbol_pin`](#easyeda_prepare_symbol_pin)
+- **[Front Panel Editor (`PNL_*`)](#front-panel-editor)** (3 tools)
+  - [`easyeda_get_panel_snapshot`](#easyeda_get_panel_snapshot) · [`easyeda_run_panel_drc`](#easyeda_run_panel_drc) · [`easyeda_export_panel`](#easyeda_export_panel)
 - **[SPICE Simulation Feasibility](#spice-simulation-feasibility)** (2 tools)
   - [`easyeda_evaluate_spice_support`](#easyeda_evaluate_spice_support) · [`easyeda_generate_spice_netlist`](#easyeda_generate_spice_netlist)
+- **[Full EasyEDA Pro API Access](#full-api-access)** (3 tools)
+  - [`easyeda_search_api`](#easyeda_search_api) · [`easyeda_call_api`](#easyeda_call_api) · [`easyeda_prepare_api_calls`](#easyeda_prepare_api_calls)
 - **[Confirmation-Gated Actions](#confirmation-gated-actions)** (1 tool)
   - [`easyeda_confirmed_action`](#easyeda_confirmed_action)
 
 ::: info Common Timeout Parameter
 Every RPC tool accepts an optional **`timeoutMs`** (`integer`, `1`–`120000`). Default is `10000` ms for fast lookups, `30000` ms for schematic analysis/BOM/netlist exports, and `60000` ms for Gerber/PDF exports and confirmed actions.
+:::
+
+::: info Which document is changed
+Every `prepare` tool works on the active tab. Pass `target` (from any earlier result) to require a specific document. Without it, a prepare call is refused once with `active_document_changed` if another document became active since the last one reported to the client. Repeat the call to accept the new document. If the active document changes while a schematic, PCB or API mutation is running, the remaining writes are not sent (`document_changed`).
 :::
 
 ---
@@ -93,7 +101,7 @@ Lists all documents belonging to the current EasyEDA Pro project and open editor
 Opens a document or activates an open tab in EasyEDA Pro, shifting input focus and canvas viewport. Provides readback confirmation and reports focus transitions (`previousTarget`, `currentTarget`, `focusChanged`).
 
 **Parameters:**
-- **`documentId`** (`string`, _optional_): Document UUID to open.
+- **`documentId`** (`string`, _optional_): Document UUID to open. The UUID of a schematic opens its first sheet.
 - **`tabId`** (`string`, _optional_): Tab ID to activate if already open.
 - **`target`** (`object`, _optional_): Expected document target specification (`{ documentId, documentType, projectId }`).
 - **`splitScreenId`** (`string`, _optional_): Split screen ID to place the opened document into.
@@ -111,12 +119,11 @@ Captures the visible canvas rendering viewport image in EasyEDA Pro (via `eda.dm
 **Parameters:**
 - **`target`** (`object`, _optional_): Expected document target to guard against capturing wrong canvas.
 - **`tabId`** (`string`, _optional_): Target tab ID if capturing a specific open tab.
-- **`format`** (`"data_url" | "base64"`, _optional_, default: `"data_url"`): Image encoding format.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ::: warning Viewport and Capture Limits
 1. Captures only the currently rendered area of the active canvas viewport, not off-screen elements or entire multi-page projects.
-2. Resolution and scale correspond directly to the current zoom level in the editor.
+2. The scale follows the current zoom level. Images over 1800 px are reduced and sent as JPEG.
 3. Requires the editor canvas engine to have completed paint execution.
 :::
 
@@ -131,15 +138,18 @@ Captures the visible canvas rendering viewport image in EasyEDA Pro (via `eda.dm
 Prepares a typed schematic component mutation (`create`, `move`, `update`, `delete`) with full preview, ID/designator resolution, and exact confirmation phrase. Does not modify the schematic until confirmed via `easyeda_confirmed_action`.
 
 **Parameters:**
-- **`action`** (`"create" | "move" | "update" | "delete"`, **required**): Mutation action to perform.
-- **`component`** (`string`, _optional_): Primitive ID or designator (e.g. `'R1'`, `'U2'`) for `move`, `update`, or `delete`.
-- **`device`** (`string | object`, _optional_): LCSC part code, device name, or device query for `create` (e.g. `'10k 0603'`, `'C1523'`, `'ESP32'`).
+- **`action`** (`"create" | "move" | "update" | "delete" | "createShortCircuitFlag" | "createCbbSymbol" | "setNoConnect" | "replaceDevice"`, **required**): Mutation action to perform.
+- **`component`** (`string`, _optional_): Primitive ID or designator (e.g. `'R1'`, `'U2'`) for `move`, `update`, `delete`, `setNoConnect`, or `replaceDevice`.
+- `replaceDevice` puts another library device, with its symbol and footprint, in place of a component. `device` is an LCSC number or an object with `libraryUuid` and `uuid` or `name`. The designator and unique ID stay. After `easyeda_prepare_schematic_pcb_sync`, the part keeps its place on the PCB. The result lists pins that moved. To change only a footprint, edit a copy of the device in your library and use that copy.
+- **`pins`** (`string[]`, _optional_): Pin numbers for `setNoConnect`. A pin that a wire touches is refused.
+- **`noConnect`** (`boolean`, _optional_, default: `true`): For `setNoConnect`; `false` clears the mark.
+- **`device`** (`string | object`, _optional_): LCSC part code, device name, or device query for `create` (e.g. `'10k 0603'`, `'C1523'`, `'ESP32'`). The part is looked up while the change is prepared, so check its name in the preview. An exact name wins over other search results, and an LCSC number that does not exist is an error.
 - **`x`**, **`y`** (`number`, _optional_): Coordinates for placement or absolute move.
 - **`dx`**, **`dy`** (`number`, _optional_): Relative coordinate offsets for `move`.
-- **`properties`** (`object`, _optional_): Key-value properties map to update.
+- **`properties`** (`object`, _optional_): Properties to update. A name that EasyEDA Pro has no property for, such as `Tolerance`, becomes an attribute of the part. The change is read back, and a property the editor ignored is an error.
 - **`designator`** (`string`, _optional_): Designator to assign or update.
 - **`value`** (`string`, _optional_): Component value.
-- **`footprint`** (`string`, _optional_): Footprint package name.
+- **`footprint`** (`string`, _optional_): Refused with an explanation, because EasyEDA Pro does not change the footprint of a placed part. Use `replaceDevice`.
 - **`rotation`** (`number`, _optional_): Rotation in degrees (`0`, `90`, `180`, `270`).
 - **`mirror`** (`boolean`, _optional_): Mirror state.
 - **`subPartName`** (`string`, _optional_): Sub-part name for multi-part components.
@@ -246,6 +256,20 @@ Queries the status, readback evidence, and verification of any prepared or appli
 - **`mutationId`** (`string`, **required**): The `mutationId` returned during preparation.
 - **`timeoutMs`** (`number`, _optional_, default: `10000`): RPC timeout in ms.
 
+While a mutation runs in the background its status is `running`, and `progress` shows how far it is. The status `canceled` means that it was stopped and nothing was drawn.
+
+---
+
+### `easyeda_cancel_mutation`
+
+**Scope:** Editor RPC (`readOnlyHint: false`, `idempotentHint: true`, default timeout: `10000` ms)
+
+Stops a mutation that runs in the background, which today means native autorouting. EasyEDA Pro discards what the job had calculated, so the board stays as it was. No confirmation is needed. Query `easyeda_get_mutation_result` for the final status: a job that ends at the same moment can still be `applied`. Other mutations answer `not_cancelable`.
+
+**Parameters:**
+- **`mutationId`** (`string`, **required**): The running mutation.
+- **`timeoutMs`** (`number`, _optional_, default: `10000`): RPC timeout in ms.
+
 ---
 
 ## Search & Schematic Inspection
@@ -317,6 +341,8 @@ Inspects net ports (hierarchical/sheet connectors and global net flags), multi-b
 **Scope:** Project / Cross-Domain RPC (`readOnlyHint: true`, `idempotentHint: true`, default timeout: `30000` ms)
 
 Performs comprehensive cross-domain differential analysis between Schematic and PCB documents. Identifies unplaced schematic components, untracked PCB parts, package/footprint mismatches, pin/pad count discrepancies, unrouted nets, and overall project synchronicity score (`syncScore`, 0–100%). Generates prioritized recommendations for syncing or board generation.
+
+EasyEDA Pro only reads sheets that are open. `warnings` names the others, whose components may show as `pcb_only`. Open every sheet before you act on that result.
 
 **Parameters:**
 - **`schematicTarget`** (`object`, _optional_): Expected schematic document target.
@@ -529,6 +555,7 @@ Executes the native EasyEDA Pro PCB Design Rule Check (DRC) against the active b
 - **`severity`** (`"all" | "error" | "warning"`, _optional_, default: `"all"`): Filter reported violations by severity.
 - **`rule`** (`string`, _optional_): Filter violations by rule code or name (e.g. `Clearance`, `ShortCircuit`, `UnroutedNet`, `TrackWidth`, `HoleSize`, `KeepoutViolation`).
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum detailed violation records returned.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`compareWithEditor`** (`boolean`, _optional_, default: `true`): Compare check results with editor-side live DRC error list when supported.
 - **`target`** (`object`, _optional_): Asserts execution against the expected PCB document (`documentId`, `projectId`, `tabId`, etc.).
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
@@ -611,6 +638,7 @@ Inspects PCB pads across the board or for specific devices. Inspects pad number,
 - **`includeComponentPads`** (`boolean`, _optional_, default: `true`): Include pads belonging to footprint devices.
 - **`includeStandalonePads`** (`boolean`, _optional_, default: `true`): Include standalone / free canvas pads.
 - **`limit`** (`number`, _optional_, default: `200`, max: `1000`): Maximum pads returned.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw primitive fields.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -672,18 +700,18 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId
 
 **Parameters:**
 - **`action`** (`"set_rectangle" | "create" | "set_polygon" | "clear" | "modify_segment"`, _optional_, default: `"set_rectangle"`): Board outline mutation action to perform.
-- **`x`** (`number`, _optional_, default: `0`): Origin X coordinate in mm (used with `set_rectangle` / `create`).
-- **`y`** (`number`, _optional_, default: `0`): Origin Y coordinate in mm (used with `set_rectangle` / `create`).
-- **`width`** (`number`, _optional_): Board width in mm (used with `set_rectangle` / `create`).
-- **`height`** (`number`, _optional_): Board height in mm (used with `set_rectangle` / `create`).
+- **`x`** (`number`, _optional_, default: `0`): Origin X coordinate in mil (used with `set_rectangle` / `create`).
+- **`y`** (`number`, _optional_, default: `0`): Origin Y coordinate in mil (used with `set_rectangle` / `create`).
+- **`width`** (`number`, _optional_): Board width in mil (used with `set_rectangle` / `create`).
+- **`height`** (`number`, _optional_): Board height in mil (used with `set_rectangle` / `create`).
 - **`points`** (`array`, _optional_): Array of vertex objects `[{ x: number, y: number }]` (at least 3 vertices, used with `set_polygon`).
-- **`lineWidth`** (`number`, _optional_, default: `0.2`): Line width of outline tracks in mm.
+- **`lineWidth`** (`number`, _optional_, default: `10`): Line width of the outline in mil.
 - **`clearExisting`** (`boolean`, _optional_, default: `true`): Whether to clear existing outline primitives before placing the new outline.
 - **`primitiveId`** (`string`, _optional_): Target segment primitive ID (used with `modify_segment`).
-- **`startX`** (`number`, _optional_): New start X coordinate in mm (used with `modify_segment`).
-- **`startY`** (`number`, _optional_): New start Y coordinate in mm (used with `modify_segment`).
-- **`endX`** (`number`, _optional_): New end X coordinate in mm (used with `modify_segment`).
-- **`endY`** (`number`, _optional_): New end Y coordinate in mm (used with `modify_segment`).
+- **`startX`** (`number`, _optional_): New start X coordinate in mil (used with `modify_segment`).
+- **`startY`** (`number`, _optional_): New start Y coordinate in mil (used with `modify_segment`).
+- **`endX`** (`number`, _optional_): New end X coordinate in mil (used with `modify_segment`).
+- **`endY`** (`number`, _optional_): New end Y coordinate in mil (used with `modify_segment`).
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
@@ -693,17 +721,25 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId
 
 **Scope:** PCB Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
 
-Prepares native auto-routing or destructive unrouting of copper tracks and vias on the active PCB canvas. Supported actions:
+Prepares routing or destructive unrouting of copper tracks and vias on the active PCB canvas. Supported actions:
+- `route`: Calculates the routes with the router of this server, without changing the board. The preview says which nets it connects, which stay open and what the spacing check found; the routes are drawn only after the confirmation, in one undo step.
 - `autoroute`: Routes traces natively for specified nets or all unrouted nets, preserving or rebuilding existing routes.
 - `unroute`: **Destructive operation** that clears and deletes routed tracks and vias for specified nets or across the entire board.
 
 Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId>`, and structured `preview` with baseline routing metrics, target scope, and expected changes. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action`.
 
+**The router of `route`.** It uses the board's own rules: spacing (also of nets with a rule of their own), hole distance, track width per net and via size. It works on 1, 2 or more signal layers, avoids keepouts, cut-outs and the board edge, moves its own routes out of the way when a net has no free path, and connects nets with a copper zone through a via next to each pad. Existing routes stay where they are unless `keepExistingRoutes` is false, which replaces the unlocked ones of the chosen nets in the same step. It takes up to about 40 seconds. Limits: it does not match lengths or route differential pairs side by side (the preview names those nets), and it does not know about current, return paths or noise. Route such nets first by hand or with `netWidths`, then let it do the rest. Rebuild the copper zones and run the DRC afterwards.
+
+On EasyEDA Pro 4.1.79 and later, `autoroute` runs in the background. `easyeda_confirmed_action` answers with status `running` as soon as the job starts. Poll `easyeda_get_mutation_result` for `progress` (0 to 100) until the status is `applied`, `failed` or `canceled`, and use `easyeda_cancel_mutation` to stop it. The editor shows temporary tracks while it works; they stay only if the job completes. Until then other changes are refused with `mutation_busy`, and the PCB should stay the open document. Opening another one does not stop the job, but its progress cannot be read: `progress.state` is `waiting_for_pcb` until you go back. `applied` does not mean fully routed: read `completionPercent` and `unroutedNetNames`. Older versions wait for the autorouter and answer `unknown` after 45 s. The autorouter needs a closed board outline, and a larger board can take many minutes.
+
 **Parameters:**
-- **`action`** (`"autoroute" | "unroute"`, **required**): The routing operation to stage.
+- **`action`** (`"route" | "autoroute" | "unroute"`, **required**): The routing operation to stage.
 - **`nets`** (`string[]`, _optional_): Explicit list of net names to route or unroute (e.g. `["GND", "VCC"]`). If omitted, targets all nets.
 - **`ignoreNets`** (`string[]`, _optional_): List of net names to exclude from autorouting.
 - **`keepExistingRoutes`** (`boolean`, _optional_, default: `true`): Whether to preserve existing tracks during autorouting.
+- **`layers`** (`number[]`, _optional_): `route` only. Layer ids to use: 1 top, 2 bottom, 15 and up for inner layers. Default: every signal layer; planes are never used for tracks.
+- **`netWidths`** (`object`, _optional_): `route` only. Track width in mil per net, such as `{"VIN": 60}`. Where it does not fit, the net gets a thinner track and the preview says so.
+- **`optimization`** (`"completion" | "speed" | "ultra_fast"`, _optional_): What the autorouter aims for; EasyEDA Pro uses `completion` by default. `ultra_fast` needs 4.1.106 or later, always routes every net, and refuses `nets` and `ignoreNets`.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
@@ -713,13 +749,19 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId
 
 **Scope:** PCB Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
 
-Prepares native component auto-placement/auto-layout on the active PCB canvas within the board outline. Arranges components automatically based on schematic connectivity, spacing rules, and board dimensions without applying changes directly.
+Prepares the placement of the parts of the active PCB. Supported actions:
+- `arrange`: Calculates the positions with the placer of this server. It shortens the connections, leaves no overlaps, keeps parts away from the board edge, cut-outs and areas without components, puts bypass capacitors next to supply pins, and keeps every part on its side of the board. The preview lists the new positions and the estimated wire length before and after. It takes up to about 20 seconds.
+- `autolayout`: Runs the native auto-layout of EasyEDA Pro on the whole board.
 
-Returns `mutationId`, exact confirmation token `CONFIRM pcb:autolayout <mutationId>`, and structured `preview`. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action`.
+`arrange` only knows connections and sizes. Put connectors, switches, antennas and hot or noisy parts where they belong first, name them in `keep`, and check the result. Existing tracks do not follow the parts.
+
+Returns `mutationId`, an exact confirmation token, and structured `preview`. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action`.
 
 **Parameters:**
-- **`action`** (`"autolayout"`, _optional_, default: `"autolayout"`): The layout operation to stage.
-- **`components`** (`string[]`, _optional_): Explicit array of component designators to arrange (e.g. `["U1", "R1"]`). If omitted, arranges all unlocked components.
+- **`action`** (`"arrange" | "autolayout"`, _optional_, default: `"autolayout"`): The layout operation to stage.
+- **`components`** (`string[]`, _optional_): `arrange` only. Designators of the parts to move (e.g. `["U1", "R1"]`). Default: all unlocked parts. EasyEDA Pro always arranges the whole board, so `autolayout` refuses it.
+- **`keep`** (`string[]`, _optional_): `arrange` only. Designators of the parts that stay where they are.
+- **`spacing`** (`number`, _optional_, default: `20`): `arrange` only. Distance between parts in mil.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
@@ -736,6 +778,7 @@ Lists and inspects copper tracks and traces on the active PCB layout with net, l
 - **`layer`** (`string | number`, _optional_): Filter tracks by placement layer name or ID (e.g. `1`, `"TopLayer"`, `2`, `"BottomLayer"`).
 - **`primitiveId`** (`string`, _optional_): Query a single track by its primitive ID.
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum number of tracks to return.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw underlying primitive data.
 - **`target`** (`object`, _optional_): Asserts execution against the expected active PCB document.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -752,6 +795,7 @@ Lists and inspects vias on the active PCB layout with net, center coordinates (`
 - **`net`** (`string`, _optional_): Filter vias by connected electrical net name (e.g. `"GND"`, `"VCC"`).
 - **`primitiveId`** (`string`, _optional_): Query a single via by its primitive ID.
 - **`limit`** (`number`, _optional_, default: `100`, max: `500`): Maximum number of vias to return.
+- **`offset`** (`number`, _optional_, default: `0`): Where to start. When the result has `nextOffset`, repeat the call with it to read the next page.
 - **`includeRaw`** (`boolean`, _optional_, default: `false`): Include raw underlying primitive data.
 - **`target`** (`object`, _optional_): Asserts execution against the expected active PCB document.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -763,6 +807,8 @@ Lists and inspects vias on the active PCB layout with net, center coordinates (`
 **Scope:** PCB Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
 
 Stages creating, modifying, or destructively deleting copper tracks and vias on the active PCB layout with safety preview, before-state snapshot, and exact confirmation phrase. Does not modify the PCB until confirmed.
+
+The editor can cut a track in pieces or join it with an old one. The result lists the tracks that are on the board afterwards in `primitiveIds`.
 
 Returns `mutationId`, exact confirmation token `CONFIRM pcb:<track|via>:<create|modify|delete> <mutationId>`, and structured `preview`. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action` with `action="mutation"`.
 
@@ -855,11 +901,11 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId
 - **`keepoutId`** (`string`, _optional_): Primitive ID of keepout to modify or delete.
 - **`net`** (`string`, _optional_): Net name for copper zone creation (e.g. `"GND"`, `"VCC"`).
 - **`layer`** (`string | number`, _optional_, default: `1`): Placement layer (e.g. `1`, `"TopLayer"`, or `"AllLayers"` for keepouts).
-- **`points`** (`array`, _optional_): Array of boundary vertex coordinates (`[{ x, y }]` in mm). Minimum 3 vertices.
-- **`x`** (`number`, _optional_): Shortcut start X coordinate in mm for rectangular area.
-- **`y`** (`number`, _optional_): Shortcut start Y coordinate in mm for rectangular area.
-- **`width`** (`number`, _optional_): Shortcut width in mm for rectangular area.
-- **`height`** (`number`, _optional_): Shortcut height in mm for rectangular area.
+- **`points`** (`array`, _optional_): Array of boundary vertex coordinates (`[{ x, y }]` in mil). Minimum 3 vertices.
+- **`x`** (`number`, _optional_): Shortcut start X coordinate in mil for rectangular area.
+- **`y`** (`number`, _optional_): Shortcut start Y coordinate in mil for rectangular area.
+- **`width`** (`number`, _optional_): Shortcut width in mil for rectangular area.
+- **`height`** (`number`, _optional_): Shortcut height in mil for rectangular area.
 - **`clearance`** (`number`, _optional_): Clearance spacing / isolation rule in mm (for copper zones).
 - **`fillType`** (`string`, _optional_, default: `"solid"`): Fill style for copper zones (`"solid"`, `"grid"`, or `"none"`).
 - **`keepoutType`** (`string`, _optional_, default: `"all"`): Keepout restriction type (`"all"`, `"track"`, `"via"`, `"copper"`).
@@ -1039,13 +1085,25 @@ Validates and stages external layout or routing geometries into a safe 2-phase m
 - **`format`** (`"specctra_ses" | "easyeda_router_json" | "easyeda_layout_json" | "dxf"`, **required**): External format to parse and import.
 - **`content`** (`string`, _optional_): Inline file or text content.
 - **`filePath`** (`string`, _optional_): Local filesystem path to the external file.
-- **`targetLayer`** (`number | string`, _optional_): Target layer ID or name (e.g., `10` or `"Border"` for DXF outlines).
+- **`targetLayer`** (`number | string`, _optional_): Target layer ID or name (e.g., `11` or `"Border"` for DXF outlines).
 - **`defaultNet`** (`string`, _optional_): Default net name for unassigned routes.
 - **`layerMapping`** (`object`, _optional_): Dictionary mapping external layer identifiers to EasyEDA layer IDs.
 - **`netMapping`** (`object`, _optional_): Dictionary mapping external net names to project net names.
+- **`unit`** (`"mm" | "mil" | "inch"`, _optional_): Unit of the JSON or DXF coordinates. Default: mm, or the unit the DXF declares. Specctra files declare their own.
+- **`replaceExistingRoutes`** (`boolean`, _optional_, default: `false`): Specctra SES only. Also deletes the other unlocked tracks, arcs and vias of the nets in the file, in the same undo step. Use it when the board already had routes when it was exported, because a router can move them. Locked routes stay.
 - **`dryRunOnly`** (`boolean`, _optional_, default: `false`): When `true`, validates syntax and returns parsed geometry preview without staging a mutation.
 - **`target`** (`object`, _optional_): Expected document target specification.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
+
+**Routing with an external autorouter:**
+1. Export the board with `easyeda_export_eda_interop`, `format: "dsn"` and a `destinationPath` folder. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
+2. Route the `.dsn` file in a Specctra router such as Freerouting, and save the session as `.ses`. The MCP server does not run the router.
+3. Call this tool with `format: "specctra_ses"`, `filePath` and `dryRunOnly: true` to check what would be imported.
+4. Call it again without `dryRunOnly` and confirm the import. If the board has copper zones, rebuild them. Then run `easyeda_run_drc`.
+
+EasyEDA Pro writes a smaller clearance in the net classes of the DSN than the board asks for. The export raises it to the largest routing clearance of the rule of each net, and reports how many nets changed in `clearancesRaised`. A `.dsn` exported from the editor menu does not have this correction.
+
+The DSN has its own origin, so the import uses the parts in the `.ses` to put the routes in place. It refuses the file with `placement_mismatch` when parts were moved after the export, and with `unknown_layer` when a layer needs `layerMapping`. Routes that are already on the board, and pieces that the file repeats, are not drawn again. The preview has a `check` with the spacing violations, open nets and loose copper that the import would leave. The `.ses` does not carry the hole size of a via, so the hole is half of its diameter. The import is one undo step. Tracks are joined and cut before they are drawn, where the editor would do it, so their number can differ from the file.
 
 ---
 
@@ -1151,6 +1209,7 @@ Exports a Bill of Materials (BOM) from the active project.
 - **`format`** (`"csv" | "xlsx" | "json"`, _optional_, default: `"csv"`): Output BOM format.
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ---
@@ -1164,6 +1223,7 @@ Exports a netlist from the active schematic or PCB.
 **Parameters:**
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ---
@@ -1176,6 +1236,8 @@ Exports Gerber fabrication files from the active PCB.
 
 **Parameters:**
 - **`fileName`** (`string`, _optional_): Custom output archive filename.
+- **`layers`** (`number[]`, _optional_): Export only these layer IDs, e.g. `[1, 3, 11]` for top copper, top silkscreen and board outline. Default: every layer in use.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---
@@ -1184,11 +1246,14 @@ Exports Gerber fabrication files from the active PCB.
 
 **Scope:** Manufacture RPC (`readOnlyHint: true`, default timeout: `60000` ms)
 
-Exports a PDF of the active schematic or PCB document.
+Exports a PDF of the active schematic or PCB document. To see one PCB layer at a time, use `pcbOutput: "zip_per_layer"`. To choose layers, use `layers` in [`easyeda_export_gerber`](#easyeda_export_gerber).
 
 **Parameters:**
+- **`pcbOutput`** (`"single_file" | "zip_per_layer" | "zip_per_drawing"`, _optional_): PCB only. One PDF, a ZIP with one PDF for each layer of the assembly and drill drawings (copper, silkscreen, outline, holes), or a ZIP with one PDF for each drawing.
+- **`pcbPages`** (`("designators" | "bom")[]`, _optional_): PCB only. Extra pages to keep. Default: both. An empty list keeps none. EasyEDA Pro 4.1.128 always includes the assembly and drill drawings.
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---
@@ -1205,7 +1270,8 @@ Exports a high-resolution visual rendering or vector graphic (PNG, SVG, JPG) of 
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`theme`** (`"light" | "dark" | "default"`, _optional_, default: `"default"`): Visual color theme for rendering.
 - **`transparentBackground`** (`boolean`, _optional_, default: `false`): Render with transparent canvas background.
-- **`dpi`** (`integer`, _optional_, default: `300`): Raster resolution in dots per inch (max 1200).
+- **`dpi`** (`integer`, _optional_, default: `300`): EasyEDA Pro 4.1 ignores it.
+- **`width`** (`integer`, _optional_, max `4096`): Schematic PNG only. Exports the sheets at this width in pixels, instead of the visible canvas. Several sheets come as a ZIP.
 - **`layers`** (`string[]`, _optional_): Specific PCB layers to include (e.g., `["TopLayer", "TopSilkLayer"]`).
 - **`destinationPath`** (`string`, _optional_): Target destination directory or output file path.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -1343,6 +1409,66 @@ Generates a syntactically valid SPICE circuit netlist (`.cir` / `.sp`) from the 
 
 ---
 
+## Full EasyEDA Pro API Access {#full-api-access}
+
+These three tools reach the parts of the official EasyEDA Pro API that have no tool of their own: BGA fanout, background autorouting jobs, pad pair groups, named stackups and rule sets, net colors, region queries, document source and more. Prefer a specific `easyeda_*` tool when one exists.
+
+The method list comes from `@jlceda/pro-api-types`. A documented method can be missing from the installed editor, so `easyeda_search_api` also reports `availableInEditor` while EasyEDA Pro is connected.
+
+### `easyeda_search_api`
+
+**Scope:** Local MCP Server (`readOnlyHint: true`)
+
+Searches methods by English keywords. An exact name also returns the types it needs.
+
+**Parameters:** `query` (required), `limit` (`1`–`50`, default `12`).
+
+### `easyeda_call_api`
+
+**Scope:** Read RPC (`readOnlyHint: true`, default timeout: `30000` ms)
+
+Calls one method that only reads. Methods that change something are refused.
+
+**Parameters:** `method` (required), `args`, `fields` (keep only these fields), `maxItems` (default `100`), `maxChars` (default `12000`), `target`, `timeoutMs`.
+
+```json
+{
+  "method": "pcb_Primitive.findPrimitives",
+  "args": [{ "net": "GND", "layers": [1], "limit": 50 }],
+  "fields": ["items", "nextCursor"]
+}
+```
+
+### `easyeda_prepare_api_calls`
+
+**Scope:** Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
+
+Stages 1 to 20 calls. The preview shows the current state of every primitive that a `modify` or `delete` names. Confirm with `easyeda_confirmed_action` (`action: "mutation"`).
+
+| Argument value | Meaning |
+| --- | --- |
+| `"$undefined"` | Skip an optional argument |
+| `{"$polygon": [0, 0, "L", 100, 0, 100, 100, 0, 0]}` | A PCB polygon |
+| `{"$file": {"name": "board.ses", "text": "..."}}` | A file, as `text` or `base64` |
+| `{"$ref": 0}` or `{"$ref": 0, "path": "primitiveId"}` | The result of an earlier call, or one of its fields |
+
+If one of those primitives changes after the preview, the confirmation is refused with `stale_mutation`.
+
+Orders, project and folder deletion, project sharing, network, disk, account data and editor interface methods are blocked. See [Safety Model](./safety.md#full-api-access).
+
+```json
+{
+  "calls": [
+    {
+      "method": "pcb_Document.fanout",
+      "args": [{ "componentIds": ["<U1 primitive id>"], "fanoutType": "BGA" }]
+    }
+  ]
+}
+```
+
+---
+
 ## Confirmation-Gated Actions
 
 ### `easyeda_confirmed_action`
@@ -1399,3 +1525,96 @@ are conservatively treated as pending writes until the entire executor settles.
 ```
 
 :::
+
+---
+
+## From-Zero AI Design & Batch Builders
+
+The following tools enable an AI assistant to bootstrap a brand-new EasyEDA Pro project from scratch, author custom library symbols/footprints/devices, assemble complete schematics with automatic pin-to-pin wiring, and execute bulk PCB placement and routing in single-confirmation batches.
+
+### `easyeda_list_teams`
+
+**Scope:** Project Read RPC (`readOnlyHint: true`, default timeout: `15000` ms)
+
+Lists direct and involved EasyEDA Pro teams plus the current active team via `eda.dmt_Team` (online mode). Omit `teamUuid` when creating projects to default to personal storage.
+
+---
+
+### `easyeda_close_document`
+
+**Scope:** Workspace Control RPC (`readOnlyHint: false`, `destructiveHint: false`, default timeout: `20000` ms)
+
+Closes an open document tab via `eda.dmt_EditorControl.closeDocument(tabId)`. Accepts `tabId`, `documentId`, or omits both to close the currently active tab. EasyEDA Pro drops unsaved changes without asking, so save first and pass `discardUnsavedChanges: true`.
+
+---
+
+### `easyeda_prepare_library_item`
+
+**Scope:** Library Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
+
+Stages creating a new custom library item via `eda.lib_Symbol.create`, `eda.lib_Footprint.create`, or `eda.lib_Device.create` (binding symbol + footprint + LCSC/BOM properties). Automatically resolves `eda.lib_LibrariesList.getPersonalLibraryUuid()` when `libraryUuid` is omitted, and optionally opens the new item in the editor (`openAfterCreate: true`).
+
+---
+
+### `easyeda_prepare_symbol_pin`
+
+**Scope:** Library Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
+
+Stages creating (`createPin` or batch `createPins` up to 200 pins), modifying (`modifyPin`), or deleting (`deletePin`) pins inside the active Symbol Editor via `eda.sch_PrimitivePin`.
+
+---
+
+### `easyeda_prepare_schematic_batch`
+
+**Scope:** Schematic Batch Mutation RPC (`readOnlyHint: true`, default timeout: `60000` ms)
+
+Stages up to **100 ordered schematic operations** in a single preview and single confirmation:
+- `createComponent` (by `lcscId`, `device` search query, or device object — automatically reads and registers exact pin coordinates!). The preview names the part found for each query.
+- `createWire` (by explicit `coordinates` **or** `fromPin` / `toPin` such as `"R1.2"` → `"LED1.1"` with `routing: "direct" | "orthogonal_h" | "orthogonal_v"`)
+- `createNetFlag` (`Power`, `Ground`, `AnalogGround`, `ProtectGround` — supports `attachToPin` with optional `offsetX`/`offsetY` stub wire)
+- `createPort`, `addNetLabel`, `createText`, `createRectangle`
+
+Pin references and designators are looked up on the active sheet. A component that is only on another sheet is refused with `component_on_other_page`, because the editor does not write to a sheet that is not active.
+
+The editor needs up to 2 s per component, and a call waits 45 s. After that the result is `unknown` while the batch goes on. Poll `easyeda_get_mutation_result`, which shows `progress`, until `lockHeld` is false. Opening, closing or comparing documents is refused with `mutation_busy` until then.
+
+---
+
+### `easyeda_prepare_pcb_batch`
+
+**Scope:** PCB Batch Mutation RPC (`readOnlyHint: true`, default timeout: `60000` ms)
+
+Stages up to **100 ordered PCB operations** in a single preview and single confirmation:
+- `moveComponent` (supports `x`, `y`, `rotation`, `layer`), `rotateComponent`, `flipComponent`
+- `modifyComponentText`: changes the designator text of a `component` (`x`, `y`, `rotation`, `layer`, `fontName`, `fontSize`, `lineWidth`, `visible`, `primitiveLock`). `x`, `y`, `fontSize` and `lineWidth` are in mil (1 mm is 39.37 mil). Capital letters are drawn at about 0.7 of `fontSize`, so letters 1.0 mm high need a `fontSize` of about 57. `rotation` is the absolute angle, and 0 keeps the text upright. The text turns around its `x`, `y` corner, so to turn a text of 180 to 0 without moving it, also set `x` and `y` to the `minX` and `minY` of its `bounds`. Set `key` to change another attribute text. The preview shows the current values, and each text is read back after the change. `easyeda_get_pcb_annotations` with `includeComponentTexts: true` lists the texts with their bounds
+- `createTrack` (supports `startX`/`startY`/`endX`/`endY` or multi-segment `points: [x1, y1, x2, y2, ...]`)
+- `modifyTrack` (`primitiveId` plus any of `net`, `layer`, `startX`, `startY`, `endX`, `endY`, `lineWidth`, `primitiveLock`) and `modifyVia` (`primitiveId` plus any of `net`, `x`, `y`, `diameter`, `holeDiameter`, `primitiveLock`). `modifyTrack` also accepts arcs on copper
+- `deleteTrack` and `deleteVia` (`primitiveIds`, or one `primitiveId`). `deleteTrack` also deletes arcs on copper. Get the ids from `easyeda_get_pcb_tracks` and `easyeda_get_pcb_vias`
+- `createVia` (requires `holeDiameter` and a larger `diameter`), `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone` (needs an existing `net`), `createKeepout`, `rebuildCopper`. The `polygon` of a zone or keepout is `[x1, y1, x2, y2, ...]`, `[{x, y}, ...]` or the editor's own source such as `["R", x, y, width, height, 0, 0]`
+
+Edits and deletions show the current values in `preview.before.editedRoutes` and are read back. The batch is refused as `stale_mutation` when one of those tracks or vias changed after the preview, and as `primitive_locked` when one is locked. A batch edits each track or via once, and at most 500 of them.
+
+**Routing check.** The result has a `check` made before anything is drawn, with the whole batch taken into account. `easyeda_prepare_pcb_track_via` has it too.
+- `violations`: copper closer than the board's default spacing rule allows, holes too close, tracks too close to the board edge or inside a keepout area. Only conflicts that involve something the batch adds, edits or moves are listed.
+- `openNets`: nets touched by the batch whose pads are still in separate groups. `islandsBefore` shows whether they already were.
+- `looseCopper`: tracks and vias that reach no pad.
+- `netsWithCopperZone`: nets left out of the connection check because a copper zone may join them.
+- `notChecked`: what the check could not judge, such as unusual pad shapes, parts that change sides and spacing rules of single nets.
+
+The check warns and does not block. It does not replace `easyeda_run_drc` after the change.
+
+On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back. The tracks and vias are then compared with how they were, because the editor can confirm a rollback that leaves some behind, and the error says what remains. On older versions the error lists what was already applied.
+
+The editor cuts a track where another one of the same net touches it, and joins tracks that continue each other. The batch therefore draws all its tracks together, already cut and joined, after its moves, pads and route edits. An old track that continues a new one is replaced by the joined track, which stays locked if one of them was. This way one undo restores the board. `modifyTrack` works the same way when the new place meets others of the net: the track then gets new ids, listed in `primitiveIds`. `primitiveIds` lists the pieces that cover an operation, so two operations can share one.
+
+---
+
+### End-to-End "From Zero to Manufactured PCB" AI Workflow
+
+1. **Bootstrap Project:** `easyeda_prepare_project_document` with `action: "bootstrapProject"`, `projectFriendlyName: "My Board"` → confirm with `easyeda_confirmed_action` (creates project, schematic, PCB, board link, and opens the first schematic sheet).
+2. **Lookup Parts (or Create Custom):** `easyeda_batch_lookup_devices` / `easyeda_search_library` (or `easyeda_prepare_library_item` + `easyeda_prepare_symbol_pin` for custom parts).
+3. **Build Schematic in Batches:** `easyeda_prepare_schematic_batch` placing components, pin-to-pin wires (`fromPin` / `toPin`), `Power`/`Ground` net flags (`attachToPin`), ports, and block annotations → confirm once per functional block.
+4. **Verify & Save Schematic:** `easyeda_run_schematic_erc`, `easyeda_find_unconnected_pins`, `easyeda_verify_connections`, then `easyeda_confirmed_action` (`action: "save"`).
+5. **Sync to PCB & Define Outline:** `easyeda_open_document` (PCB) → `easyeda_prepare_schematic_pcb_sync` (`action: "syncToPcb"`) → `easyeda_prepare_board_outline` → `easyeda_prepare_pcb_layer` (2/4/6+ copper layers).
+6. **Place, Route & Pour:** `easyeda_prepare_pcb_batch` (place components, mount holes, critical tracks/vias, silkscreen, copper zones, `rebuildCopper`) and/or `easyeda_prepare_pcb_routing` (`action: "autoroute"`).
+7. **Validate & Export:** `easyeda_run_drc`, `easyeda_run_pcb_dfm`, `easyeda_get_pcb_3d_inspection`, `easyeda_confirmed_action` (`action: "save"`), then `easyeda_export_gerber`, `easyeda_export_bom`, `easyeda_export_cpl`, `easyeda_export_manufacturing_package`.

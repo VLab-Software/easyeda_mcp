@@ -1,7 +1,8 @@
+import { collectModifyProperties, same } from "./modifyProperties.js";
 import {
+  paginate,
   apiError,
   ensureApi,
-  isRecord,
   numeric,
   optionalCall,
   pickString,
@@ -9,8 +10,10 @@ import {
   stringOrUndefined,
   toArray
 } from "../helpers.js";
+import { executePcbBatchMutation } from "./pcbBatchMutations.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
+import { checkPcbPlan, describePlanCheck } from "../pcbPlanBoard.js";
 import type { EasyEdaApi } from "../types.js";
 
 export interface NormalizedPcbTrack {
@@ -185,8 +188,15 @@ export function normalizePcbVia(raw: unknown, includeRaw = false): NormalizedPcb
 
 export async function fetchPcbTracks(
   eda: EasyEdaApi,
-  filters: { net?: string; layer?: string | number; primitiveId?: string; limit?: number; includeRaw?: boolean } = {}
-): Promise<{ total: number; count: number; tracks: NormalizedPcbTrack[] }> {
+  filters: {
+    net?: string;
+    layer?: string | number;
+    primitiveId?: string;
+    limit?: number;
+    offset?: number;
+    includeRaw?: boolean;
+  } = {}
+): Promise<{ total: number; count: number; tracks: NormalizedPcbTrack[]; nextOffset?: number }> {
   let rawList: unknown[] = [];
   if (eda.pcb_PrimitiveTrack?.getAll) {
     rawList = toArray(await eda.pcb_PrimitiveTrack.getAll());
@@ -215,15 +225,15 @@ export async function fetchPcbTracks(
 
   const limit = filters.limit && filters.limit > 0 ? Math.min(filters.limit, 500) : 100;
   const count = tracks.length;
-  const limitedTracks = tracks.slice(0, limit);
+  const { page, nextOffset } = paginate(tracks, limit, filters.offset);
 
-  return { total, count, tracks: limitedTracks };
+  return { total, count, tracks: page, nextOffset };
 }
 
 export async function fetchPcbVias(
   eda: EasyEdaApi,
-  filters: { net?: string; primitiveId?: string; limit?: number; includeRaw?: boolean } = {}
-): Promise<{ total: number; count: number; vias: NormalizedPcbVia[] }> {
+  filters: { net?: string; primitiveId?: string; limit?: number; offset?: number; includeRaw?: boolean } = {}
+): Promise<{ total: number; count: number; vias: NormalizedPcbVia[]; nextOffset?: number }> {
   let rawList: unknown[] = [];
   if (eda.pcb_PrimitiveVia?.getAll) {
     rawList = toArray(await eda.pcb_PrimitiveVia.getAll());
@@ -246,12 +256,27 @@ export async function fetchPcbVias(
 
   const limit = filters.limit && filters.limit > 0 ? Math.min(filters.limit, 500) : 100;
   const count = vias.length;
-  const limitedVias = vias.slice(0, limit);
+  const { page, nextOffset } = paginate(vias, limit, filters.offset);
 
-  return { total, count, vias: limitedVias };
+  return { total, count, vias: page, nextOffset };
 }
 
+/** Adds the routing check to the preview, as the batch does. */
 export async function preparePcbTrackViaMutation(
+  api: () => EasyEdaApi,
+  params: Record<string, any>
+): Promise<Record<string, unknown>> {
+  const prepared = await prepareTrackViaChange(api, params);
+  const preview = prepared.preview as { requestedAfter: Record<string, any>; before?: any; impact?: string };
+  const after = preview.requestedAfter;
+  const id = preview.before?.primitiveId;
+  const type = String(prepared.action);
+  const check = await checkPcbPlan(api(), [{ ...after, type, primitiveId: id, primitiveIds: [id] }]);
+  if (!check) return prepared;
+  return { ...prepared, preview: { ...preview, impact: `${preview.impact}${describePlanCheck(check)}` }, check };
+}
+
+async function prepareTrackViaChange(
   api: () => EasyEdaApi,
   params: Record<string, any>
 ): Promise<Record<string, unknown>> {
@@ -338,11 +363,12 @@ export async function preparePcbTrackViaMutation(
       if (!trackId) {
         throw apiError("missing_parameters", "Track modification requires 'trackId'.");
       }
-      const properties = isRecord(params.properties) ? (params.properties as Record<string, any>) : {};
+      const properties: Record<string, any> = collectModifyProperties(
+        "Track modification",
+        params,
+        same("net", "layer", "startX", "startY", "endX", "endY", "lineWidth")
+      );
       const changedKeys = Object.keys(properties);
-      if (changedKeys.length === 0) {
-        throw apiError("missing_parameters", "Track modification requires non-empty 'properties' object.");
-      }
 
       const { tracks } = await fetchPcbTracks(eda, { primitiveId: trackId, limit: 1 });
       const currentTrack = tracks[0];
@@ -490,11 +516,12 @@ export async function preparePcbTrackViaMutation(
       if (!viaId) {
         throw apiError("missing_parameters", "Via modification requires 'viaId'.");
       }
-      const properties = isRecord(params.properties) ? (params.properties as Record<string, any>) : {};
+      const properties: Record<string, any> = collectModifyProperties(
+        "Via modification",
+        params,
+        same("net", "x", "y", "diameter", "holeDiameter")
+      );
       const changedKeys = Object.keys(properties);
-      if (changedKeys.length === 0) {
-        throw apiError("missing_parameters", "Via modification requires non-empty 'properties' object.");
-      }
 
       const { vias } = await fetchPcbVias(eda, { primitiveId: viaId, limit: 1 });
       const currentVia = vias[0];
@@ -588,89 +615,12 @@ export async function executePcbTrackViaMutation(
 
   if (op.entity === "track") {
     if (op.action === "create") {
-      let createdId: string | undefined;
-
-      if (eda.pcb_PrimitiveTrack?.create) {
-        const res = await eda.pcb_PrimitiveTrack.create({
-          net: op.net,
-          layer: op.layer,
-          startX: op.startX,
-          startY: op.startY,
-          endX: op.endX,
-          endY: op.endY,
-          lineWidth: op.lineWidth
-        });
-        createdId = stringOrUndefined(
-          getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??
-            (typeof res === "string" ? res : undefined)
-        );
-      } else if (eda.pcb_PrimitiveLine?.create) {
-        const res = await eda.pcb_PrimitiveLine.create(
-          op.net ?? "",
-          op.layer ?? 1,
-          op.startX,
-          op.startY,
-          op.endX,
-          op.endY,
-          op.lineWidth,
-          false
-        );
-        createdId = stringOrUndefined(
-          getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??
-            (typeof res === "string" ? res : undefined)
-        );
-      } else {
-        ensureApi("pcb_PrimitiveTrack", "create", eda);
-      }
-
-      // Readback verification
-      const { tracks } = await fetchPcbTracks(eda, {
-        net: op.net,
-        layer: op.layer,
-        primitiveId: createdId,
-        limit: 10
-      });
-
-      const matchedTrack = createdId ? tracks.find((t) => t.primitiveId === createdId) : tracks[0];
-      if (!matchedTrack) {
-        throw apiError("readback_failed", "Created PCB track could not be verified on readback.");
-      }
-
-      return {
-        executed: true,
-        readback: {
-          action: "createTrack",
-          primitiveId: matchedTrack.primitiveId,
-          track: matchedTrack
-        }
-      };
+      const { entity: _entity, action: _action, ...track } = op;
+      return runAsBatch(api, "createTrack", { type: "createTrack", ...track });
     }
 
     if (op.action === "modify") {
-      if (eda.pcb_PrimitiveTrack?.modify) {
-        await eda.pcb_PrimitiveTrack.modify(op.trackId, op.properties);
-      } else if (eda.pcb_PrimitiveLine?.modify) {
-        await eda.pcb_PrimitiveLine.modify(op.trackId, op.properties);
-      } else {
-        ensureApi("pcb_PrimitiveTrack", "modify", eda);
-      }
-
-      // Readback verification
-      const { tracks } = await fetchPcbTracks(eda, { primitiveId: op.trackId, limit: 1 });
-      const modifiedTrack = tracks[0];
-      if (!modifiedTrack) {
-        throw apiError("readback_failed", `Modified PCB track '${op.trackId}' could not be read back.`);
-      }
-
-      return {
-        executed: true,
-        readback: {
-          action: "modifyTrack",
-          primitiveId: op.trackId,
-          before,
-          track: modifiedTrack
-        }
-      };
+      return runAsBatch(api, "modifyTrack", { type: "modifyTrack", primitiveId: op.trackId, ...op.properties });
     }
 
     if (op.action === "delete") {
@@ -775,4 +725,21 @@ export async function executePcbTrackViaMutation(
   }
 
   throw apiError("invalid_parameters", "Unsupported operation for track/via execution.");
+}
+
+/** A single track goes through the batch, which knows how the editor cuts and joins tracks and makes one undo step. */
+async function runAsBatch(
+  api: () => EasyEdaApi,
+  action: string,
+  operation: Record<string, unknown>
+): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
+  const { executed, readback } = await executePcbBatchMutation(api, { operations: [operation] });
+  const { index: _index, type: _type, ok: _ok, ...result } = (readback.results as Array<Record<string, any>>)[0];
+  const primitiveId = result.primitiveId ?? result.primitiveIds?.[0];
+  const { tracks } = await fetchPcbTracks(api(), { primitiveId, limit: 1 });
+  if (!tracks[0]) throw apiError("readback_failed", `PCB track '${primitiveId}' could not be read back.`);
+  return {
+    executed,
+    readback: { action, ...result, primitiveId, track: tracks[0], undoGroup: readback.undoGroup }
+  };
 }

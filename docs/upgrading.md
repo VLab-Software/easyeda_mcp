@@ -41,9 +41,9 @@ You can also download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Softwa
 
 Rebuilding the repository does **not** automatically replace an extension already installed inside EasyEDA Pro:
 
-1. In EasyEDA Pro, open **Extensions -> Extensions Manager** and import `build/dist/easyeda_mcp_bridge.eext` (or the downloaded release `.eext`).
+1. In EasyEDA Pro, open **Advanced -> Extensions Manager** and import `build/dist/easyeda_mcp_bridge.eext` (or the downloaded release `.eext`).
 2. Confirm **Allow interactive with external** is still enabled (EasyEDA Pro may reset this toggle on re-import).
-3. Click **MCP Bridge -> Reconnect** in the top menu (or restart EasyEDA Pro if old callbacks remain cached in memory).
+3. Click **Advanced -> MCP Bridge -> Reconnect** (or restart EasyEDA Pro if old callbacks remain cached in memory).
 
 ### 3. Reload Your AI Client & Verify
 

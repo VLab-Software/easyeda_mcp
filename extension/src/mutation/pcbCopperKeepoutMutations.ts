@@ -7,9 +7,11 @@ import {
   pickString,
   sanitize,
   stringOrUndefined,
-  toArray
+  toArray,
+  unappliedProperties
 } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
+import { toPcbPolygon } from "./pcbAnnotationMutations.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
 
@@ -338,16 +340,44 @@ function buildComplexPolygonFromPoints(eda: EasyEdaApi, points: Array<{ x: numbe
   for (let i = 1; i < points.length; i++) {
     polyArgs.push(points[i].x, points[i].y);
   }
+  // The editor only accepts closed outlines.
+  const last = points[points.length - 1];
+  if (last.x !== points[0].x || last.y !== points[0].y) polyArgs.push(points[0].x, points[0].y);
   return eda.pcb_MathPolygon.createPolygon(polyArgs);
+}
+
+/**
+ * Accepts an outline as [{x, y}, ...], [[x, y], ...] or [x1, y1, x2, y2, ...], and also the editor's own polygon
+ * source, such as ["R", x, y, width, height, rotation, radius].
+ */
+export function toOutlinePolygon(eda: EasyEdaApi, source: unknown): unknown {
+  const list = Array.isArray(source) ? source : [];
+  let points: Array<{ x: number; y: number }> | undefined;
+  if (list.length >= 6 && list.length % 2 === 0 && list.every((value) => typeof value === "number")) {
+    points = list.flatMap((x, i) => (i % 2 === 0 ? [{ x, y: list[i + 1] }] : []));
+  } else if (list.length >= 3 && list.every((value) => Array.isArray(value) && value.length === 2)) {
+    points = list.map(([x, y]) => ({ x, y }));
+  } else if (list.length >= 3 && list.every((value) => typeof value?.x === "number" && typeof value?.y === "number")) {
+    points = list;
+  }
+  return points && eda.pcb_MathPolygon?.createPolygon
+    ? buildComplexPolygonFromPoints(eda, points)
+    : toPcbPolygon(eda, source);
 }
 
 function mapKeepoutTypeToRuleTypes(keepoutType?: string): number[] {
   const t = String(keepoutType ?? "all").toLowerCase();
   if (t.includes("comp")) return [2];
   if (t.includes("track") || t.includes("rout") || t.includes("wire")) return [5];
-  if (t.includes("via")) return [3];
-  if (t.includes("pour") || t.includes("copper")) return [4];
-  return [1, 2, 3, 4, 5];
+  if (t.includes("via")) {
+    throw apiError(
+      "invalid_params",
+      "EasyEDA Pro has no via-only keepout. Use keepoutType components, tracks, copper or all."
+    );
+  }
+  // EPCB_PrimitiveRegionRuleType: 2 components, 5 wires, 6 fills, 7 pours, 8 inner planes.
+  if (t.includes("pour") || t.includes("copper")) return [6, 7];
+  return [2, 5, 6, 7, 8];
 }
 
 export function normalizeKeepout(raw: unknown, includeRaw = false): NormalizedKeepout | null {
@@ -568,11 +598,13 @@ export async function preparePcbCopperKeepoutMutation(
         );
       }
 
-      const clearance = numeric(params.clearance) ?? 0.254;
+      // Copper pours take their clearance from the design rules, so there is no value to set or to show.
+      const clearanceIgnored = Boolean((eda as any).pcb_PrimitivePour?.create);
+      const clearance = clearanceIgnored ? undefined : (numeric(params.clearance) ?? 0.254);
       const fillType = stringOrUndefined(params.fillType) ?? "solid";
       const bounds = computeBounds(points);
 
-      const impact = `Creates copper zone on layer ${layer} (Net: ${net}, fill: ${fillType}, clearance: ${clearance}mm, area: ${bounds.width * bounds.height}mm²).`;
+      const impact = `Creates copper zone on layer ${layer} (Net: ${net}, fill: ${fillType}, ${clearance === undefined ? "clearance: from the design rules" : `clearance: ${clearance}mm`}, size: ${bounds.width}x${bounds.height} mil).${clearanceIgnored && numeric(params.clearance) !== undefined ? " The requested clearance is not applied: EasyEDA Pro has no per-zone clearance, so set it in the design rules." : ""}`;
       const operation: PcbCopperKeepoutOperation = {
         entity: "copperZone",
         action: "create",
@@ -589,8 +621,8 @@ export async function preparePcbCopperKeepoutMutation(
         target: currentTarget,
         operation,
         before: { exists: false },
-        requestedAfter: { net, layer, points, clearance, fillType, bounds },
-        changedKeys: ["net", "layer", "points", "clearance", "fillType"],
+        requestedAfter: { net, layer, points, ...(clearance === undefined ? {} : { clearance }), fillType, bounds },
+        changedKeys: ["net", "layer", "points", ...(clearance === undefined ? [] : ["clearance"]), "fillType"],
         scope: `copperZone:create:layer=${layer}:net=${net}`,
         impact,
         ttlMs: 5 * 60_000
@@ -761,7 +793,7 @@ export async function preparePcbCopperKeepoutMutation(
       const keepoutType = stringOrUndefined(params.keepoutType) ?? "all";
       const bounds = computeBounds(points);
 
-      const impact = `Creates keepout area on layer ${layer} (type: ${keepoutType}, area: ${bounds.width * bounds.height}mm²).`;
+      const impact = `Creates keepout area on layer ${layer} (type: ${keepoutType}, size: ${bounds.width}x${bounds.height} mil).`;
       const operation: PcbCopperKeepoutOperation = {
         entity: "keepout",
         action: "create",
@@ -887,6 +919,20 @@ export async function preparePcbCopperKeepoutMutation(
   throw apiError("invalid_parameters", `Unsupported copper/keepout mutation operation '${entity}:${action}'.`);
 }
 
+async function readUnapplied(
+  api: Record<string, any> | undefined,
+  primitiveId: string,
+  properties: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const found = await optionalCall(() => api?.get?.(primitiveId));
+  const notApplied = unappliedProperties(Array.isArray(found) ? found[0] : found, properties);
+  if (notApplied.length === 0) return {};
+  if (notApplied.length === Object.keys(properties).length) {
+    throw apiError("mutation_rejected", `EasyEDA Pro ignored the requested change: ${notApplied.join(", ")}.`);
+  }
+  return { notApplied, warning: `EasyEDA Pro did not apply: ${notApplied.join(", ")}.` };
+}
+
 export async function executePcbCopperKeepoutMutation(
   api: () => EasyEdaApi,
   op: PcbCopperKeepoutOperation,
@@ -900,7 +946,7 @@ export async function executePcbCopperKeepoutMutation(
 
       if ((eda as any).pcb_PrimitivePour?.create) {
         const polygon = buildComplexPolygonFromPoints(eda, op.points) ?? op.points;
-        const fillMethod = op.fillType === "hatched" || op.fillType === "grid" ? "grid" : "solid";
+        const fillMethod = op.fillType === "hatched" || op.fillType === "grid" ? "90grid" : "solid";
         const res = await (eda as any).pcb_PrimitivePour.create(
           op.net,
           op.layer,
@@ -994,7 +1040,8 @@ export async function executePcbCopperKeepoutMutation(
           action: "modifyCopperZone",
           primitiveId: op.zoneId,
           before,
-          zone: modifiedZone
+          zone: modifiedZone,
+          ...(await readUnapplied((eda as any).pcb_PrimitivePour, op.zoneId, op.properties))
         }
       };
     }
@@ -1144,7 +1191,8 @@ export async function executePcbCopperKeepoutMutation(
           action: "modifyKeepout",
           primitiveId: op.keepoutId,
           before,
-          keepout: modifiedKeepout
+          keepout: modifiedKeepout,
+          ...(await readUnapplied(eda.pcb_PrimitiveRegion, op.keepoutId, op.properties))
         }
       };
     }

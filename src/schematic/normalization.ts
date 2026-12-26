@@ -182,6 +182,10 @@ export function looksLikeExplicitTextNetName(text: string): boolean {
   if (/\s/.test(text)) {
     return false;
   }
+  // "Relay:" is a caption, not a net name.
+  if (text.endsWith(":")) {
+    return false;
+  }
   if (/^(pull-?up|pull-?down|gpio|usb_c|buck|charger|batt)$/i.test(text)) {
     return false;
   }

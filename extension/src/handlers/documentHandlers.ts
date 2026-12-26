@@ -1,5 +1,6 @@
 import { apiError, inferDocumentType, isRecord, optionalCall, sanitize, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity, type DocumentIdentity } from "../identity.js";
+import { extensionMutations } from "../mutation/mutationManager.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
 export type NormalizedDocumentItem = {
@@ -34,7 +35,13 @@ export function collectTabsFromTree(node: unknown, splitScreenId?: string): Open
       if (isRecord(tab)) {
         const tabId = typeof tab.tabId === "string" ? tab.tabId : typeof tab.id === "string" ? tab.id : "";
         const documentUuid =
-          typeof tab.documentUuid === "string" ? tab.documentUuid : typeof tab.uuid === "string" ? tab.uuid : "";
+          typeof tab.documentUuid === "string"
+            ? tab.documentUuid
+            : typeof tab.uuid === "string"
+              ? tab.uuid
+              : tabId.includes("@")
+                ? tabId.split("@")[0]
+                : "";
         tabs.push({
           tabId,
           documentUuid,
@@ -74,6 +81,79 @@ export function extractProjectDocuments(projectData: unknown): Record<string, un
   }
 
   return docs;
+}
+
+/** The editor opens sheets, not schematics, and ignores the ID of a schematic. Its first sheet stands in for it. */
+async function toSheetId(eda: EasyEdaApi, documentId: string): Promise<string> {
+  if (!documentId) return documentId;
+  const schematics = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicsInfo?.())) as any[];
+  const sheet = toArray(schematics.find((item) => item?.uuid === documentId)?.page)[0] as any;
+  return sheet?.uuid ? String(sheet.uuid) : documentId;
+}
+
+/** Names of the sheets that are not open. The editor does not return their components. */
+export async function findUnopenedPages(eda: EasyEdaApi): Promise<string[]> {
+  const current = toArray(await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicAllSchematicPagesInfo?.()));
+  // With a PCB in front there may be no current schematic.
+  const pages = (
+    current.length > 0 ? current : toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicPagesInfo?.()))
+  ) as Array<{ uuid?: string; name?: string }>;
+  const tree = await optionalCall(() => eda.dmt_EditorControl?.getSplitScreenTree?.());
+  if (!tree) return [];
+  const open = new Set(collectTabsFromTree(tree).map((tab) => tab.documentUuid));
+  return pages.filter((page) => page.uuid && !open.has(page.uuid)).map((page) => page.name ?? String(page.uuid));
+}
+
+/**
+ * Shrinks a canvas capture to at most maxEdge pixels on its longer side and re-encodes it as JPEG.
+ * Falls back to the original capture when the sandbox has no canvas support.
+ */
+export async function downscaleCapture(
+  capture: unknown,
+  maxEdge: number,
+  quality: number
+): Promise<{
+  blob: unknown;
+  mimeType: string;
+  size?: { width: number; height: number; originalWidth: number; originalHeight: number };
+}> {
+  const fallbackMime = (capture as any)?.type || "image/png";
+  try {
+    const g = globalThis as any;
+    if (!capture || typeof (capture as any).arrayBuffer !== "function" || typeof g.createImageBitmap !== "function") {
+      return { blob: capture, mimeType: fallbackMime };
+    }
+    const bitmap = await g.createImageBitmap(capture);
+    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const size = { width, height, originalWidth: bitmap.width, originalHeight: bitmap.height };
+    if (typeof g.OffscreenCanvas === "function") {
+      const canvas = new g.OffscreenCanvas(width, height);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const blob = await canvas.convertToBlob({ type: "image/jpeg", quality });
+      return { blob, mimeType: "image/jpeg", size };
+    }
+    if (g.document?.createElement) {
+      const canvas = g.document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const blob: unknown = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+      if (blob) {
+        return { blob, mimeType: "image/jpeg", size };
+      }
+    }
+  } catch {
+    // fall through to the untouched capture
+  }
+  return { blob: capture, mimeType: fallbackMime };
 }
 
 export async function convertBlobToDataUrl(blob: unknown): Promise<{ dataUrl: string; base64: string }> {
@@ -257,8 +337,10 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
   }
 
   async function openDocument(params: Record<string, any>): Promise<Record<string, unknown>> {
+    extensionMutations.assertIdle();
     const eda = api();
-    const targetDocId = String(params.documentId ?? params.target?.documentId ?? params.uuid ?? "");
+    const requestedId = String(params.documentId ?? params.target?.documentId ?? params.uuid ?? "");
+    const targetDocId = await toSheetId(eda, requestedId);
     const targetTabId = String(params.tabId ?? params.target?.tabId ?? "");
     const splitScreenId = params.splitScreenId ? String(params.splitScreenId) : undefined;
     const activate = params.activate !== false;
@@ -312,7 +394,7 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
     );
 
     return {
-      opened: true,
+      opened: readbackConfirmed || (!targetDocId && currentTarget.tabId === targetTabId),
       methodUsed,
       documentId: targetDocId || currentTarget.documentId,
       tabId: currentTarget.tabId ?? existingTab?.tabId,
@@ -350,14 +432,16 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
       throw apiError("capture_empty", "getCurrentRenderedAreaImage returned no image data.");
     }
 
-    const { dataUrl, base64 } = await convertBlobToDataUrl(rawImageBlob);
+    // A full-size PNG of a poured board is several MB, more than some MCP clients accept.
+    const compact = await downscaleCapture(rawImageBlob, 1800, 0.85);
+    const { base64 } = await convertBlobToDataUrl(compact.blob);
 
     return {
       target: currentTarget,
       tabId: targetTabId,
-      mimeType: "image/png",
+      mimeType: compact.mimeType,
       base64,
-      dataUrl,
+      imageSize: compact.size,
       viewport: {
         type: "visible_canvas_area",
         limits: [
@@ -369,9 +453,64 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
     };
   }
 
+  async function closeDocument(params: Record<string, any>): Promise<Record<string, unknown>> {
+    extensionMutations.assertIdle();
+    if (params.discardUnsavedChanges !== true) {
+      throw apiError(
+        "confirmation_required",
+        "Closing a document discards its unsaved changes. Save first, then pass discardUnsavedChanges=true."
+      );
+    }
+    const eda = api();
+    const currentDocInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+    const currentTarget = extractDocumentIdentity(currentDocInfo);
+
+    let tabId = String(params.tabId ?? "").trim();
+    const documentId = String(params.documentId ?? "").trim();
+
+    if (!tabId && documentId) {
+      const splitScreenTree = await optionalCall(() => eda.dmt_EditorControl?.getSplitScreenTree?.());
+      const openTabs = collectTabsFromTree(splitScreenTree);
+      const matched = openTabs.find((t) => t.documentUuid === documentId);
+      if (matched?.tabId) {
+        tabId = matched.tabId;
+      }
+    }
+
+    if (!tabId && !documentId) {
+      tabId = currentTarget.tabId ?? "";
+    }
+
+    if (!tabId) {
+      throw apiError(
+        "invalid_params",
+        "Provide tabId or an open documentId (or have an active tab open) to close a document tab."
+      );
+    }
+
+    if (!eda.dmt_EditorControl?.closeDocument) {
+      throw apiError(
+        "capability_unavailable",
+        "Document closing (dmt_EditorControl.closeDocument) is not available in the connected EasyEDA Pro version."
+      );
+    }
+
+    const closed = await eda.dmt_EditorControl.closeDocument(tabId);
+    const afterDocInfo = await optionalCall(() => eda.dmt_SelectControl?.getCurrentDocumentInfo?.());
+    const afterTarget = extractDocumentIdentity(afterDocInfo);
+
+    return {
+      closed: closed !== false,
+      tabId,
+      previousTarget: currentTarget,
+      currentTarget: afterTarget
+    };
+  }
+
   return {
     listDocuments,
     openDocument,
+    closeDocument,
     renderDocumentView
   };
 }

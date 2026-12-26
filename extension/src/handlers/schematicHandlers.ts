@@ -25,6 +25,7 @@ import {
 } from "../helpers.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 import { fetchSchematicPortsBusesReport } from "../mutation/schematicPortBusMutations.js";
+import { findUnopenedPages } from "./documentHandlers.js";
 import { getPcbComponents, getPcbNetNames } from "./pcbHandlers.js";
 
 export async function getSchematicComponents(api: () => EasyEdaApi): Promise<unknown[]> {
@@ -73,7 +74,15 @@ export async function collectSchematicSnapshot(
   };
   const afterInfo = await eda.dmt_SelectControl.getCurrentDocumentInfo();
   assertDocumentTargetMatch(target, extractDocumentIdentity(afterInfo, undefined, "native_api"));
-  return buildSchematicSnapshot(rawData);
+  const snapshot = buildSchematicSnapshot(rawData);
+  const missing = options.allPages ? await findUnopenedPages(eda) : [];
+  if (missing.length > 0) {
+    snapshot.warnings.push(
+      `EasyEDA Pro only reads sheets that are open. Not included: ${missing.join(", ")}. Open them with ` +
+        "easyeda_open_document and repeat the call."
+    );
+  }
+  return snapshot;
 }
 
 export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, RpcHandler> {
@@ -138,9 +147,17 @@ export function createSchematicHandlers(api: () => EasyEdaApi): Record<string, R
     };
   }
 
+  function requireNetName(params: Record<string, any>): string {
+    const name = String(params.net ?? params.query ?? "").trim();
+    if (!name) {
+      throw apiError("missing_net", "net is required to trace a schematic net.");
+    }
+    return name;
+  }
+
   async function traceNetTool(params: Record<string, any>): Promise<Record<string, unknown>> {
     const snapshot = await getOrFetchSnapshot(params, params.includeRaw === true);
-    const result = traceNet(snapshot, String(params.query ?? ""));
+    const result = traceNet(snapshot, requireNetName(params));
     return {
       snapshotId: snapshot.snapshotId,
       target: snapshot.target,

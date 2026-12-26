@@ -24,6 +24,7 @@ Include:
 ## Local Runtime Boundaries
 
 - The WebSocket bridge listens on `127.0.0.1` by default.
+- Among web pages, the bridge accepts only the EasyEDA Pro editor and addresses set in `EASYEDA_MCP_ALLOWED_ORIGINS`.
 - MCP clients must be explicitly configured to run the local server.
 - Most tools are read-only inspection, navigation, or export helpers.
 - Project-changing actions go through `easyeda_confirmed_action` and require explicit confirmation text.
