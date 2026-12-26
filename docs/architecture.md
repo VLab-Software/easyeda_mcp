@@ -28,7 +28,7 @@ flowchart LR
 | **DRC Contracts** | `src/drc/contracts.ts` | Shared browser-safe Zod schemas and canonical JSON validation for PCB design rule operations. |
 | **Extension Host** | `extension/src/index.ts` | Connects via `eda.sys_WebSocket`, reports active document metadata, and routes bridge RPC methods to `eda.*` APIs. |
 | **DRC Handler** | `extension/src/drcRules.ts` | Reads `eda.pcb_Drc` surfaces, stages immutable previews with 15-minute TTL, verifies PCB identity, and performs readback checks. |
-| **PCB Router and Placer** | `src/pcb/` | Calculates routes (`router.ts`) and part positions (`placer.ts`) from a board model, and stages the result as one change (`plan.ts`). `geometry.ts` is shared with the extension's plan check. |
+| **PCB Router and Placer** | `src/pcb/` | Calculates routes (`router.ts`) and part positions (`placer.ts`) from a board model, and stages the result as one change (`plan.ts`). `geometry.ts` is shared with the extension's plan check, and `joints.ts` with its imports. |
 | **Board Model** | `extension/src/pcbPlanModel.ts` | Reads the copper, parts, rules and layers of the open PCB for that calculation. Read only. |
 | **Release Identity** | `src/version.ts` | Single source of truth for server (`1.1.0`), extension (`0.2.0`), and bridge protocol (`0.1.0`) versions, verified in `src/version.test.ts`. |
 

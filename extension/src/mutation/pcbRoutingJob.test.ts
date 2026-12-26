@@ -20,6 +20,7 @@ function editor() {
       }),
       autoRouting: vi.fn()
     },
+    sys_LoadingAndProgressBar: { destroyProgressBar: vi.fn() },
     pcb_PrimitiveLine: { getAll: async () => lines },
     pcb_Net: { getAllNetsName: async () => ["A"] }
   };
@@ -90,6 +91,15 @@ describe("autorouting in the background", () => {
     Object.assign(job, { state: "failed", error: { message: "engine stopped" } });
     await vi.advanceTimersByTimeAsync(1_500);
     expect(result()).toMatchObject({ status: "failed", error: expect.stringMatching(/engine stopped; no space/) });
+  });
+
+  it.each(["completed", "failed", ""])("closes the bar that the editor leaves behind (state '%s')", async (state) => {
+    const { eda, job, start } = editor();
+    const { result } = await start();
+    job.state = state;
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(result().execution?.lockHeld).toBe(false);
+    expect(eda.sys_LoadingAndProgressBar.destroyProgressBar).toHaveBeenCalledTimes(1);
   });
 
   it("holds the board while another document is open, because the job goes on", async () => {

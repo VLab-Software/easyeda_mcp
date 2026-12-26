@@ -1101,7 +1101,7 @@ Validates and stages external layout or routing geometries into a safe 2-phase m
 
 EasyEDA Pro writes a smaller clearance in the net classes of the DSN than the board asks for. The export raises it to the largest routing clearance of the rule of each net, and reports how many nets changed in `clearancesRaised`. A `.dsn` exported from the editor menu does not have this correction.
 
-The DSN has its own origin, so the import uses the parts in the `.ses` to put the routes in place. It refuses the file with `placement_mismatch` when parts were moved after the export, and with `unknown_layer` when a layer needs `layerMapping`. Routes that are already on the board, and pieces that the file repeats, are not drawn again. The preview has a `check` with the spacing violations, open nets and loose copper that the import would leave. The `.ses` does not carry the hole size of a via, so the hole is half of its diameter. The import is one undo step.
+The DSN has its own origin, so the import uses the parts in the `.ses` to put the routes in place. It refuses the file with `placement_mismatch` when parts were moved after the export, and with `unknown_layer` when a layer needs `layerMapping`. Routes that are already on the board, and pieces that the file repeats, are not drawn again. The preview has a `check` with the spacing violations, open nets and loose copper that the import would leave. The `.ses` does not carry the hole size of a via, so the hole is half of its diameter. The import is one undo step. Tracks are joined and cut before they are drawn, where the editor would do it, so their number can differ from the file.
 
 ---
 
@@ -1602,6 +1602,8 @@ Edits and deletions show the current values in `preview.before.editedRoutes` and
 The check warns and does not block. It does not replace `easyeda_run_drc` after the change.
 
 On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back, and the error says whether the editor confirmed the rollback. On older versions the error lists what was already applied.
+
+The editor cuts a track where another one of the same net touches it, and joins tracks that continue each other. Undoing a batch that drew such tracks can leave the cut or joined pieces on the board, so check it after the undo. The `route` action and the imports draw their tracks already cut and joined, and do not have this problem.
 
 ---
 

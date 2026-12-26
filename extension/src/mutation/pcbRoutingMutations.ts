@@ -169,6 +169,9 @@ async function runRoutingJob(
   });
   job.detach();
 
+  // The editor can leave its "Autorouting" bar behind, and the bar takes every click until the editor restarts.
+  const closeBar = () => optionalCall(() => eda.sys_LoadingAndProgressBar?.destroyProgressBar?.());
+
   let missed = 0;
   let lastProgress = 0;
   let awayMs = 0;
@@ -190,6 +193,7 @@ async function runRoutingJob(
     const status = (await optionalCall(() => eda.pcb_Document.getAutoJobStatus(jobId))) as any;
     if (!status) {
       if (++missed >= MAX_MISSED_READS) {
+        await closeBar();
         throw apiError(
           "write_readback_unknown",
           `EasyEDA Pro no longer reports the autorouting job ${jobId}. Check the routing before trying again.`
@@ -201,15 +205,19 @@ async function runRoutingJob(
       lastProgress = numeric(status.progress) ?? lastProgress;
       extensionMutations.reportProgress(lastProgress, 100, { jobId, state });
       if (state === "canceled") {
-        throw apiError("mutation_canceled", "The autorouting was canceled. EasyEDA Pro discarded its result.");
+        // The engine goes on and draws the bar again until it ends, so closing the bar here would not help.
+        throw apiError(
+          "mutation_canceled",
+          "The autorouting was canceled. EasyEDA Pro discarded its result, but its progress bar can stay, and block clicks, until its engine stops."
+        );
       }
       if (state === "failed") {
+        await closeBar();
         const reasons = [status.error?.message, ...(await readJobProblems(eda, jobId))].filter(Boolean);
         throw apiError("autoroute_failed", `The autorouter failed: ${reasons.join("; ") || "no reason given"}.`);
       }
       if (state === "completed") {
-        // The editor leaves its "Autorouting" bar at 85 % after an ultra fast job.
-        await optionalCall(() => eda.sys_LoadingAndProgressBar?.destroyProgressBar?.());
+        await closeBar();
         const after = await countRoutes(eda);
         return { jobId, before, after };
       }
