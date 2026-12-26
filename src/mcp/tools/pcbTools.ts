@@ -3,6 +3,7 @@ import * as z from "zod/v4";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { EditorClient } from "../../editor/EditorClient.js";
 import { ok, fail } from "../toolResult.js";
+import { preparePlacement, prepareRoutes } from "../../pcb/plan.js";
 import { DefaultTimeoutSchema, DocumentTargetSchema, registerReadTool } from "./common.js";
 
 export function registerPcbTools(server: McpServer, bridge: EditorClient): void {
@@ -301,12 +302,14 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare PCB Auto-routing or Unrouting",
       description:
-        "Prepares native auto-routing or destructive unrouting of tracks/vias on the active PCB, with a preview and an exact confirmation phrase. Once confirmed, autorouting runs in the background: follow it with easyeda_get_mutation_result, stop it with easyeda_cancel_mutation.",
+        "Prepares routing or unrouting of the active PCB, with a preview and an exact confirmation phrase. 'route' uses the router of this server: the preview shows what it connected before anything is drawn. 'autoroute' runs the EasyEDA router in the background: follow it with easyeda_get_mutation_result, stop it with easyeda_cancel_mutation.",
       inputSchema: {
-        action: z.enum(["autoroute", "unroute"]).describe("unroute deletes tracks and vias."),
+        action: z.enum(["route", "autoroute", "unroute"]).describe("unroute deletes tracks and vias."),
         nets: z.array(z.string()).optional().describe("Net names to target. If omitted, all nets."),
         ignoreNets: z.array(z.string()).optional().describe("Net names to leave out of autorouting."),
         keepExistingRoutes: z.boolean().default(true).describe("Keep existing tracks during autorouting."),
+        layers: z.array(z.number().int()).optional().describe("route: layer ids to use (1 top, 2 bottom, 15+ inner)."),
+        netWidths: z.record(z.string(), z.number().positive()).optional().describe("route: track width per net, mil."),
         optimization: z
           .enum(["completion", "speed", "ultra_fast"])
           .optional()
@@ -321,13 +324,20 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         openWorldHint: false
       }
     },
-    async ({ action, nets, ignoreNets, keepExistingRoutes, optimization, target, timeoutMs }) => {
+    async ({ action, nets, ignoreNets, keepExistingRoutes, layers, netWidths, optimization, target, timeoutMs }) => {
       try {
-        const result = (await bridge.call(
-          "preparePcbRouting",
-          { action, nets, ignoreNets, keepExistingRoutes, optimization, target },
-          timeoutMs
-        )) as Record<string, unknown>;
+        const result =
+          action === "route"
+            ? await prepareRoutes(
+                bridge,
+                { nets, ignoreNets, keepExistingRoutes, layers, netWidths, target },
+                timeoutMs
+              )
+            : ((await bridge.call(
+                "preparePcbRouting",
+                { action, nets, ignoreNets, keepExistingRoutes, optimization, target },
+                timeoutMs
+              )) as Record<string, unknown>);
 
         const mutationId = String(result.mutationId ?? "");
         const confirmation = String(result.confirmation ?? "");
@@ -352,13 +362,15 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare PCB Auto-layout",
       description:
-        "Prepares native auto-placement of the whole active PCB, with a preview and an exact confirmation phrase.",
+        "Prepares part placement on the active PCB, with a preview and an exact confirmation phrase. 'arrange' uses the placer of this server: short connections, no overlaps. 'autolayout' is the EasyEDA one.",
       inputSchema: {
-        action: z.literal("autolayout").default("autolayout").describe("Layout operation to perform."),
+        action: z.enum(["arrange", "autolayout"]).default("autolayout"),
         components: z
           .array(z.string())
           .optional()
-          .describe("Not supported by EasyEDA Pro: omit it, and lock the parts that must not move."),
+          .describe("arrange: parts to move, default all unlocked. autolayout always moves the whole board."),
+        keep: z.array(z.string()).optional().describe("arrange: parts that stay, such as connectors."),
+        spacing: z.number().positive().optional().describe("arrange: mil between parts, default 20."),
         target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
@@ -369,18 +381,21 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         openWorldHint: false
       }
     },
-    async ({ action, components, target, timeoutMs }) => {
+    async ({ action, components, keep, spacing, target, timeoutMs }) => {
       try {
-        const result = (await bridge.call("preparePcbLayout", { action, components, target }, timeoutMs)) as Record<
-          string,
-          unknown
-        >;
+        const result =
+          action === "arrange"
+            ? await preparePlacement(bridge, { components, keep, spacing, target }, timeoutMs)
+            : ((await bridge.call("preparePcbLayout", { action, components, target }, timeoutMs)) as Record<
+                string,
+                unknown
+              >);
 
         const mutationId = String(result.mutationId ?? "");
         const confirmation = String(result.confirmation ?? "");
         const preview = (result.preview as { impact?: string; scope?: string }) ?? {};
         const summary = [
-          `Prepared PCB auto-layout mutation:`,
+          `Prepared PCB layout mutation '${action}':`,
           `Impact: ${preview.impact ?? "none"}`,
           `Scope: ${preview.scope ?? "active document"}`,
           `Confirmation phrase required: "${confirmation}"`,

@@ -422,6 +422,80 @@ describe("pcbTools", () => {
     await client.close();
   });
 
+  it.each([
+    ["easyeda_prepare_pcb_routing", { action: "route" }, "Prepared PCB routing mutation 'route'"],
+    ["easyeda_prepare_pcb_layout", { action: "arrange" }, "Prepared PCB layout mutation 'arrange'"]
+  ])("%s calculates on the server and stages one change", async (name, args, summary) => {
+    const pad = (x: number) => ({ net: "A", x, y: 500, through: false });
+    const part = (designator: string, x: number) => ({
+      designator,
+      x,
+      y: 500,
+      rotation: 0,
+      layer: 1,
+      locked: false,
+      box: [x - 20, 480, x + 20, 520],
+      pads: [pad(x)]
+    });
+    const item = (label: string, x: number) => ({
+      kind: "SMD Pad",
+      net: "A",
+      layer: 1,
+      label,
+      fresh: false,
+      pad: true,
+      points: [[x, 500]],
+      closed: false,
+      radius: 20
+    });
+    const model = {
+      items: [item("R1.1", 100), item("R2.1", 900)],
+      parts: [part("R1", 100), part("R2", 900)],
+      outline: [
+        [
+          [0, 0],
+          [1000, 0],
+          [1000, 1000],
+          [0, 1000],
+          [0, 0]
+        ]
+      ],
+      keepouts: [],
+      forbidden: [],
+      pours: [],
+      layers: [1, 2],
+      clearances: {
+        kinds: ["Track", "SMD Pad", "Via", "Board Outline"],
+        tables: [Array(4).fill(Array(4).fill(6))],
+        holeToHole: 12
+      },
+      track: { min: 5, preferred: 10 },
+      via: { diameter: 24, holeDiameter: 12 },
+      netWidths: {},
+      pairNets: [],
+      ruleSource: "",
+      notes: []
+    };
+    const bridge = {
+      endpoint: "ws://127.0.0.1:8765",
+      getStatus: vi.fn((): EditorStatus => ({ connected: true, updatedAt: "2026-11-01T00:00:00.000Z" })),
+      call: vi.fn(async (method: string) =>
+        method === "getPcbPlanModel" ? model : { mutationId: "m1", confirmation: "CONFIRM pcb:import_external m1" }
+      )
+    };
+    const server = new McpServer({ name: "test", version: "1.0.0" });
+    registerPcbTools(server, bridge as any);
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    const result = await client.callTool({ name, arguments: args });
+    expect(result.isError).toBeFalsy();
+    expect(JSON.stringify(result.content)).toContain(summary);
+    expect(bridge.call.mock.calls.map(([method]) => method)).toEqual(["getPcbPlanModel", "preparePcbExternalImport"]);
+    await client.close();
+  });
+
   it("invokes easyeda_get_pcb_tracks with net and layer filters", async () => {
     const bridge = {
       endpoint: "ws://127.0.0.1:8765",

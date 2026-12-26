@@ -62,7 +62,7 @@ export function registerLibraryTools(server: McpServer, bridge: EditorClient): v
     {
       title: "Prepare IPC Footprint or Symbol Wizard Generation",
       description:
-        "Stage IPC footprint or symbol generation on the active library editor canvas (replaces what is drawn there) via eda.lib_Footprint.generateFootprintByWizard or eda.lib_Symbol.generateSymbolByWizard (requires EDA v4.1.109+). Requires confirmation via easyeda_confirmed_action.",
+        "Stage IPC footprint or symbol generation on the active library editor canvas (replaces what is drawn there) (requires EDA v4.1.109+). Requires confirmation via easyeda_confirmed_action.",
       inputSchema: {
         wizardType: z.enum(["footprint", "symbol"]),
         wizardParams: z
@@ -96,7 +96,7 @@ export function registerLibraryTools(server: McpServer, bridge: EditorClient): v
     {
       title: "Prepare Custom Library Symbol, Footprint, or Device Creation",
       description:
-        "Stage creating a new custom symbol (eda.lib_Symbol.create), PCB footprint (eda.lib_Footprint.create), or bound device (eda.lib_Device.create) in the personal or specified library. Automatically resolves personal library UUID when libraryUuid is omitted. Requires confirmation via easyeda_confirmed_action.",
+        "Stage creating a new custom symbol, PCB footprint, or bound device in the personal or specified library. Automatically resolves personal library UUID when libraryUuid is omitted. Requires confirmation via easyeda_confirmed_action.",
       inputSchema: {
         action: z.enum(["createSymbol", "createFootprint", "createDevice"]),
         name: z.string().min(1).describe("Name of the new symbol, footprint, or device"),

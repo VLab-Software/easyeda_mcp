@@ -1,5 +1,5 @@
 import { isRecord, optionalCall, toArray } from "./helpers.js";
-import { isCopperLayer, readState, toComponentLayer } from "./pcbNative.js";
+import { isCopperLayer, readPrimitiveBounds, readState, toComponentLayer } from "./pcbNative.js";
 import {
   ALL_LAYERS,
   arcPoints,
@@ -45,7 +45,7 @@ const layerOf = (raw: unknown): number => Number(readState(raw, "getState_Layer"
 const num = (raw: unknown, field: string): number =>
   Number(readState(raw, `getState_${field[0].toUpperCase()}${field.slice(1)}`, field));
 
-async function readAll(api: any): Promise<unknown[]> {
+export async function readAll(api: any): Promise<unknown[]> {
   return typeof api?.getAll === "function" ? toArray(await api.getAll()) : [];
 }
 
@@ -130,6 +130,11 @@ function padItem(pad: PadSource, name: string, owner: string | undefined, fresh:
       ? { hole: { x: pad.x, y: pad.y, radius: Number(holeWidth) / 2 } }
       : {})
   };
+  if (type === "POLYGON") {
+    // The points are positions on the board, already turned with the pad.
+    const points = parseContour(toArray(pad.shape)[1]);
+    return points && points.length > 3 ? { ...base, points: points.slice(0, -1), closed: true, radius: 0 } : undefined;
+  }
   if (type === "NGON" && w > 0) return { ...base, points: [at(0, 0)], closed: false, radius: w / 2 };
   if (!(w > 0) || !(h > 0)) return undefined;
   if (type === "OVAL" || (type === "ELLIPSE" && w === h)) {
@@ -146,7 +151,7 @@ function padItem(pad: PadSource, name: string, owner: string | undefined, fresh:
   return undefined;
 }
 
-function contourOf(raw: unknown, getter: string, field: string): Point[] | undefined {
+export function contourOf(raw: unknown, getter: string, field: string): Point[] | undefined {
   const value: any = readState(raw, getter, field);
   if (Array.isArray(value)) return parseContour(value);
   return isRecord(value) ? parseContour((value as any).getSource?.() ?? value.polygon) : undefined;
@@ -166,7 +171,24 @@ function segmentPath(op: Record<string, any>): Point[] {
 
 type Placement = { x: number; y: number; rotation: number };
 
-async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>>): Promise<PlanCheck> {
+export interface BoardCopper {
+  before: CopperItem[];
+  after: CopperItem[];
+  touched: Set<string>;
+  outline: Point[][];
+  keepouts: Keepout[];
+  pourNets: Set<string>;
+  notChecked: Set<string>;
+  unknownNets: Set<string>;
+  /** Copper, keepouts and pads whose form is not known. */
+  unsupported: Array<{ id: string; layer: number; keepout?: boolean }>;
+}
+
+/** Reads the copper of the board, as it is now and as the operations leave it. */
+export async function readBoardCopper(
+  eda: EasyEdaApi,
+  operations: Array<Record<string, any>> = []
+): Promise<BoardCopper> {
   const notChecked = new Set<string>();
   const before: CopperItem[] = [];
   const after: CopperItem[] = [];
@@ -176,6 +198,8 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
   const pourNets = new Set<string>();
   /** Nets with a pad whose place or shape is not known, so their connections cannot be judged. */
   const unknownNets = new Set<string>();
+
+  const unsupported: BoardCopper["unsupported"] = [];
 
   const removed = new Set<string>();
   const changed = new Map<string, Record<string, any>>();
@@ -198,8 +222,10 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
       points: isArc ? arcPoints(start, end, value("arcAngle")) : [start, end]
     };
   };
-  const place = (id: string, make: (edit?: Record<string, any>) => CopperItem): void => {
-    const original = make();
+  const place = (raw: unknown, make: (edit?: Record<string, any>) => CopperItem): void => {
+    const id = idOf(raw);
+    const locked = Boolean(readState(raw, "getState_PrimitiveLock", "primitiveLock"));
+    const original = { ...make(), id, locked };
     before.push(original);
     const edit = changed.get(id);
     if (removed.has(id)) touched.add(original.net);
@@ -216,11 +242,12 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
     for (const raw of await readAll(api)) {
       const route = readRoute(raw, isArc);
       if (route.layer === OUTLINE_LAYER) outline.push(route.points);
-      else if (isCopperLayer(route.layer)) place(idOf(raw), (edit) => trackItem(readRoute(raw, isArc, edit), false));
+      else if (isCopperLayer(route.layer))
+        place(raw, (edit) => ({ ...trackItem(readRoute(raw, isArc, edit), false), ...(isArc ? { arc: true } : {}) }));
     }
   }
   for (const raw of await readAll(eda.pcb_PrimitiveVia)) {
-    place(idOf(raw), (edit = {}) =>
+    place(raw, (edit = {}) =>
       viaItem(
         {
           net: text(edit.net ?? netOf(raw)),
@@ -279,8 +306,16 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
     // The id of a component's pad starts with the id of the component.
     const component = components.find((c) => c.id && (c.id === parent || pad.id.startsWith(c.id)));
     const name = `${component?.designator || "pad"}${component?.designator ? "." : " "}${pad.number}`;
-    const item = padItem(pad, name, component?.id, false);
+    let item = padItem(pad, name, component?.id, false);
+    if (item && toArray(pad.shape)[0] === "POLYGON") {
+      const bounds = await readPrimitiveBounds(eda, pad.id);
+      const [xs, ys] = [item.points.map((p) => p[0]), item.points.map((p) => p[1])];
+      const middle = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+      const wanted = bounds && [(bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2];
+      if (wanted && Math.hypot(middle[0] - wanted[0], middle[1] - wanted[1]) > 2) item = undefined;
+    }
     if (!item) {
+      unsupported.push({ id: pad.id, layer: pad.layer });
       notChecked.add(`${name}: its pad shape is not supported`);
       unknownNets.add(pad.net);
       continue;
@@ -300,7 +335,24 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
       const { placement } = component;
       const turn = move.rotation - placement.rotation;
       const [dx, dy] = rotate([pad.x - placement.x, pad.y - placement.y], turn);
-      const moved = { ...pad, x: move.x + dx, y: move.y + dy, rotation: pad.rotation + turn };
+      const shape = toArray(pad.shape);
+      const moved = {
+        ...pad,
+        ...(shape[0] === "POLYGON"
+          ? {
+              shape: [
+                "POLYGON",
+                item.points.concat([item.points[0]]).flatMap(([px, py]) => {
+                  const [ox, oy] = rotate([px - placement.x, py - placement.y], turn);
+                  return [move.x + ox, move.y + oy];
+                })
+              ]
+            }
+          : {}),
+        x: move.x + dx,
+        y: move.y + dy,
+        rotation: pad.rotation + turn
+      };
       const next = padItem(moved, name, component.id, true);
       if (next) after.push(next);
     }
@@ -312,6 +364,7 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
     if (!isCopperLayer(layer) && layer !== ALL_LAYERS) continue;
     const points = contourOf(raw, "getState_ComplexPolygon", "complexPolygon");
     if (!points) {
+      unsupported.push({ id: idOf(raw), layer });
       notChecked.add("a fill with holes or an unsupported form");
       continue;
     }
@@ -336,7 +389,10 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
     if (!forbidsTracks(readState(raw, "getState_RuleType", "ruleType"))) continue;
     const polygon = contourOf(raw, "getState_ComplexPolygon", "complexPolygon");
     if (polygon) keepouts.push({ layer: layerOf(raw), polygon, fresh: false });
-    else notChecked.add("a keepout area with holes or an unsupported form");
+    else {
+      unsupported.push({ id: idOf(raw), layer: layerOf(raw), keepout: true });
+      notChecked.add("a keepout area with holes or an unsupported form");
+    }
   }
   for (const raw of await readAll(eda.pcb_PrimitivePolyline)) {
     if (layerOf(raw) !== OUTLINE_LAYER) continue;
@@ -399,6 +455,14 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
     }
   });
 
+  return { before, after, touched, outline, keepouts, pourNets, notChecked, unknownNets, unsupported };
+}
+
+async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>>): Promise<PlanCheck> {
+  const { before, after, touched, outline, keepouts, pourNets, notChecked, unknownNets } = await readBoardCopper(
+    eda,
+    operations
+  );
   const rules = await optionalCall(() => eda.pcb_Drc?.getCurrentRuleConfiguration?.());
   const clearances = clearancesFromRules(rules);
   for (const rule of toArray(await optionalCall(() => eda.pcb_Drc?.getNetRules?.()))) {
