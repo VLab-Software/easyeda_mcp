@@ -18,12 +18,20 @@ export type PrepareMutationOptions<TOperation = Record<string, unknown>, TData =
   ttlMs?: number;
 };
 
+/** Lets an executor hand a long job over to the background. */
+export type MutationJob = {
+  /** Answers the caller now, with the mutation still running. The execution deadline no longer applies. */
+  detach: () => void;
+  /** Offers a way to stop the job. The executor must still settle, normally by throwing `mutation_canceled`. */
+  onCancel: (cancel: () => Promise<void>) => void;
+};
+
 export type ApplyMutationOptions<TData = unknown> = {
   mutationId: string;
   confirmation: string;
   currentTarget: DocumentIdentity;
   currentBefore: TData;
-  execute: () => Promise<boolean | void>;
+  execute: (job: MutationJob) => Promise<boolean | void>;
   readback: () => Promise<TData>;
   readbackTarget?: DocumentIdentity;
 };
@@ -32,6 +40,7 @@ export class MutationLifecycle {
   private mutations = new Map<string, MutationRecord<any, any>>();
   private busy = false;
   private activeMutationId?: string;
+  private cancelActive?: () => Promise<void>;
 
   constructor(private readonly executionTimeoutMs = 45_000) {
     if (!Number.isFinite(executionTimeoutMs) || executionTimeoutMs <= 0) {
@@ -54,9 +63,26 @@ export class MutationLifecycle {
   }
 
   /** Lets a caller that polls a long mutation see how far it is. */
-  reportProgress(completed: number, total: number): void {
+  reportProgress(completed: number, total: number, job?: { jobId: string; state: string }): void {
     const active = this.activeMutationId ? this.mutations.get(this.activeMutationId) : undefined;
-    if (active) active.progress = { completed, total };
+    if (active) active.progress = { completed, total, ...job };
+  }
+
+  /** Asks a background job to stop. The caller learns the outcome by querying the mutation. */
+  async cancel(mutationId: string): Promise<MutationRecord<any, any>> {
+    const record = this.get(mutationId);
+    if (this.activeMutationId !== mutationId || !this.cancelActive) {
+      throw Object.assign(
+        new Error(
+          record.settledAt || record.status !== "running"
+            ? `Mutation is "${record.status}"; there is nothing to cancel`
+            : "This mutation cannot be canceled; query its result instead"
+        ),
+        { code: "not_cancelable", details: record }
+      );
+    }
+    await this.cancelActive();
+    return this.get(mutationId);
   }
 
   getGeneration(): number {
@@ -229,12 +255,30 @@ export class MutationLifecycle {
     record.status = "running";
     record.startedAt = new Date().toISOString();
     record.phase = "execute";
+    let detach = (): void => {};
+    const detached = new Promise<void>((resolve) => {
+      detach = resolve;
+    });
+    this.cancelActive = undefined;
+    const job: MutationJob = {
+      detach: () => {
+        // The deadline may have passed while the job was starting.
+        if (record.status === "unknown" && record.phase === "execute") {
+          record.status = "running";
+          delete record.error;
+        }
+        detach();
+      },
+      onCancel: (cancel) => {
+        this.cancelActive = cancel;
+      }
+    };
 
     // Keep observing the original promise after the caller's deadline. A timeout
     // cannot cancel an SDK write, so never release its lock or replay the write.
     const completion = (async () => {
       try {
-        const execResult = await options.execute();
+        const execResult = await options.execute(job);
         if (execResult === false) {
           record.status = "failed";
           record.error = "Mutation executor returned false";
@@ -266,7 +310,7 @@ export class MutationLifecycle {
           return this.public(record);
         }
         if (record.status === "running") {
-          record.status = "failed";
+          record.status = (error as { code?: string })?.code === "mutation_canceled" ? "canceled" : "failed";
           record.error = error instanceof Error ? error.message : String(error);
         } else if (record.status === "unknown") {
           record.error = `Outcome remains uncertain after executor rejection: ${error instanceof Error ? error.message : String(error)}`;
@@ -278,6 +322,7 @@ export class MutationLifecycle {
         if (this.activeMutationId === record.mutationId) {
           this.busy = false;
           this.activeMutationId = undefined;
+          this.cancelActive = undefined;
         }
       }
     })();
@@ -297,7 +342,7 @@ export class MutationLifecycle {
       }, this.executionTimeoutMs);
     });
     try {
-      await Promise.race([completion, deadline]);
+      await Promise.race([completion, deadline, detached]);
       return this.public(record);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
@@ -326,6 +371,7 @@ export class MutationLifecycle {
           ? Math.max(0, (record.settledAt ? Date.parse(record.settledAt) : Date.now()) - Date.parse(record.startedAt))
           : 0,
         lockHeld: this.busy && this.activeMutationId === record.mutationId,
+        cancelable: this.activeMutationId === record.mutationId && this.cancelActive !== undefined,
         recovery:
           this.busy && this.activeMutationId === record.mutationId
             ? "Query this mutation; the lock releases automatically when the original executor settles. If it never settles, reload the extension and inspect the document before any retry."

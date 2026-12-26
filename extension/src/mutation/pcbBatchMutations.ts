@@ -7,6 +7,15 @@ import { extensionMutations } from "./mutationManager.js";
 import { pcbStringStyleArgs } from "./pcbAnnotationMutations.js";
 import { findComponentInPcb } from "./pcbComponentMutations.js";
 import { toOutlinePolygon } from "./pcbCopperKeepoutMutations.js";
+import { checkPcbPlan, describePlanCheck } from "../pcbPlanBoard.js";
+import {
+  assertRoutesEditable,
+  deleteRoutes,
+  modifyRoute,
+  readEditedRoutes,
+  validateRouteEdit,
+  validateRouteEditsAreDistinct
+} from "./pcbRouteEdits.js";
 import type { EasyEdaApi } from "../types.js";
 
 const VALID_OP_TYPES = [
@@ -15,7 +24,11 @@ const VALID_OP_TYPES = [
   "flipComponent",
   "modifyComponentText",
   "createTrack",
+  "modifyTrack",
+  "deleteTrack",
   "createVia",
+  "modifyVia",
+  "deleteVia",
   "createPad",
   "createArc",
   "createLine",
@@ -86,6 +99,8 @@ function validatePcbOp(raw: unknown, index: number): Record<string, any> {
         throw apiError("invalid_params", `operations[${index}] (createTrack) has a segment with no length.`);
       }
     }
+  } else if (type === "modifyTrack" || type === "modifyVia" || type === "deleteTrack" || type === "deleteVia") {
+    return validateRouteEdit(raw, type, index);
   } else if (type === "createVia") {
     if (!isNumber(raw.x) || !isNumber(raw.y) || !isNumber(raw.holeDiameter) || !isNumber(raw.diameter)) {
       throw apiError(
@@ -162,6 +177,7 @@ export async function preparePcbBatchMutation(
   }
 
   const validatedOps = params.operations.map((op: unknown, idx: number) => validatePcbOp(op, idx));
+  validateRouteEditsAreDistinct(validatedOps);
   const stopOnError = params.stopOnError !== false;
 
   const countsByType: Record<string, number> = {};
@@ -176,10 +192,15 @@ export async function preparePcbBatchMutation(
     componentTexts.push({ component: component.designator, ...(await findComponentText(eda, component, op.key)) });
   }
 
+  const editedRoutes = await readEditedRoutes(eda, validatedOps);
+  assertRoutesEditable(validatedOps, editedRoutes);
+  const check = await checkPcbPlan(eda, validatedOps);
+
   const before = {
     componentCount: toArray(await optionalCall(() => eda.pcb_PrimitiveComponent?.getAll?.())).length,
     viaCount: toArray(await optionalCall(() => eda.pcb_PrimitiveVia?.getAll?.())).length,
-    ...(componentTexts.length > 0 ? { componentTexts } : {})
+    ...(componentTexts.length > 0 ? { componentTexts } : {}),
+    ...(editedRoutes.length > 0 ? { editedRoutes } : {})
   };
 
   const operation = {
@@ -203,7 +224,7 @@ export async function preparePcbBatchMutation(
     },
     changedKeys: Object.keys(countsByType),
     scope: `document:${currentTarget.documentId ?? "active_pcb"}`,
-    impact: `Executes ${validatedOps.length} PCB operation(s) in a single batch: ${summaryParts.join(", ")}.`,
+    impact: `Executes ${validatedOps.length} PCB operation(s) in a single batch: ${summaryParts.join(", ")}.${describePlanCheck(check)}`,
     ttlMs: 10 * 60_000
   });
 
@@ -213,8 +234,15 @@ export async function preparePcbBatchMutation(
     action: record.action,
     target: record.target,
     preview: record.preview,
+    ...(check ? { check } : {}),
     expiresAt: record.expiresAt
   };
+}
+
+/** The state to compare with the preview: tracks and vias that the batch edits must still be as they were shown. */
+export async function readBatchBefore(eda: EasyEdaApi, record: { before: any; operation: any }): Promise<unknown> {
+  if (!record.before?.editedRoutes) return record.before;
+  return { ...record.before, editedRoutes: await readEditedRoutes(eda, record.operation.operations) };
 }
 
 function extractPrimitiveId(res: unknown): string | undefined {
@@ -416,6 +444,12 @@ async function runPcbBatch(
           segmentCount: segments.length,
           primitiveIds: createdIds
         });
+        succeeded++;
+      } else if (op.type === "modifyTrack" || op.type === "modifyVia") {
+        results.push({ index: i, type: op.type, ok: true, ...(await modifyRoute(eda, op)) });
+        succeeded++;
+      } else if (op.type === "deleteTrack" || op.type === "deleteVia") {
+        results.push({ index: i, type: op.type, ok: true, deletedIds: await deleteRoutes(eda, op) });
         succeeded++;
       } else if (op.type === "createVia") {
         ensureApi("pcb_PrimitiveVia", "create", eda);

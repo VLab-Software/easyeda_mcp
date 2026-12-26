@@ -7,7 +7,7 @@ import { extensionMutations } from "../mutation/mutationManager.js";
 import { executeLibraryItemMutation } from "../mutation/libraryItemMutations.js";
 import { executeLibraryWizardMutation } from "../mutation/libraryMutations.js";
 import { executePcbAnnotationMutation } from "../mutation/pcbAnnotationMutations.js";
-import { executePcbBatchMutation } from "../mutation/pcbBatchMutations.js";
+import { executePcbBatchMutation, readBatchBefore } from "../mutation/pcbBatchMutations.js";
 import { executeBoardOutlineMutation } from "../mutation/pcbOutlineMutations.js";
 import { executePcbComponentMutation } from "../mutation/pcbComponentMutations.js";
 import { executePcbCopperKeepoutMutation } from "../mutation/pcbCopperKeepoutMutations.js";
@@ -32,6 +32,8 @@ import { executeSchematicPcbSyncMutation } from "../mutation/schematicPcbSyncMut
 import { executeSchematicBusMutation, executeSchematicPortMutation } from "../mutation/schematicPortBusMutations.js";
 import { executeSchematicWireMutation } from "../mutation/schematicWireMutations.js";
 import { executeSymbolPinMutation } from "../mutation/symbolPinMutations.js";
+import type { MutationRecord } from "../../../src/mutation/contracts.js";
+import type { MutationJob } from "../../../src/mutation/MutationLifecycle.js";
 import type { EasyEdaApi, RpcHandler } from "../types.js";
 
 export function createActionHandlers(
@@ -39,6 +41,11 @@ export function createActionHandlers(
   drcRules: DrcRules,
   mutations = extensionMutations
 ): Record<string, RpcHandler> {
+  async function currentBefore(eda: EasyEdaApi, record: MutationRecord<any, any>): Promise<unknown> {
+    if (record.domain === "api") return readAffected(eda, record.operation.calls);
+    return record.action === "batchPcb" ? readBatchBefore(eda, record) : record.before;
+  }
+
   async function confirmedAction(params: Record<string, any>): Promise<Record<string, unknown>> {
     let api = liveApi;
     const eda = api();
@@ -53,7 +60,7 @@ export function createActionHandlers(
       // Sync, project and library mutations move between documents on purpose.
       if (["schematic", "pcb", "api"].includes(record.domain)) api = guardDocumentWrites(liveApi, record.target);
 
-      let executeFn: () => Promise<boolean | void> = async () => true;
+      let executeFn: (job: MutationJob) => Promise<boolean | void> = async () => true;
       let readbackFn: () => Promise<unknown> = async () => record.before;
 
       if (record.domain === "schematic") {
@@ -137,10 +144,10 @@ export function createActionHandlers(
         readbackFn = async () => resultReadback;
       } else if (record.domain === "pcb") {
         let resultReadback: Record<string, unknown> = {};
-        executeFn = async () => {
+        executeFn = async (job) => {
           let res: { executed: boolean; readback: Record<string, unknown> };
           if (["autoroute", "unroute"].includes(record.action)) {
-            res = await executePcbRoutingMutation(api, (record as any).operation ?? record, record.before);
+            res = await executePcbRoutingMutation(api, (record as any).operation ?? record, job);
           } else if (record.action === "autolayout") {
             res = await executePcbLayoutMutation(api, (record as any).operation ?? record, record.before);
           } else if (["setBoardOutline", "clearBoardOutline", "modifyBoardOutline"].includes(record.action)) {
@@ -216,7 +223,7 @@ export function createActionHandlers(
         mutationId: params.params.mutationId,
         confirmation: String(params.confirmation ?? ""),
         currentTarget,
-        currentBefore: record.domain === "api" ? await readAffected(eda, record.operation.calls) : record.before,
+        currentBefore: await currentBefore(eda, record),
         execute: executeFn,
         readback: readbackFn,
         readbackTarget: currentTarget
@@ -389,8 +396,13 @@ export function createActionHandlers(
     return mutations.get(mutationId);
   }
 
+  function cancelMutation(params: Record<string, any>): Promise<Record<string, unknown>> {
+    return mutations.cancel(String(params.mutationId ?? ""));
+  }
+
   return {
     confirmedAction,
+    cancelMutation,
     getMutationResult
   };
 }

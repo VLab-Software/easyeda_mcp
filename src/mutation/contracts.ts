@@ -1,7 +1,8 @@
 import * as z from "zod/v4";
 import type { DocumentIdentity } from "../protocol/identity.js";
 
-export type MutationStatus = "prepared" | "running" | "applied" | "failed" | "expired" | "invalidated" | "unknown";
+export type MutationStatus =
+  "prepared" | "running" | "applied" | "failed" | "canceled" | "expired" | "invalidated" | "unknown";
 
 export function canonicalJson(value: unknown, maxDepth = 40): string {
   function visit(item: unknown, depth: number): unknown {
@@ -57,9 +58,9 @@ export type MutationRecord<TOperation = Record<string, unknown>, TData = unknown
   startedAt?: string;
   timedOutAt?: string;
   settledAt?: string;
-  progress?: { completed: number; total: number };
+  progress?: { completed: number; total: number; jobId?: string; state?: string };
   phase?: "execute" | "readback" | "settled";
-  execution?: { timeoutMs: number; elapsedMs: number; lockHeld: boolean; recovery: string };
+  execution?: { timeoutMs: number; elapsedMs: number; lockHeld: boolean; cancelable: boolean; recovery: string };
   documentSaved: false;
 };
 

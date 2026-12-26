@@ -4,6 +4,8 @@ import { assertDocumentTargetMatch, extractDocumentIdentity, type DocumentIdenti
 import type { EasyEdaApi, RpcHandler } from "./types.js";
 
 const DOCUMENT_CLASS = /^(sch|pcb|pnl)_|^sys_FileManager$/;
+/** Stopping a job must work whichever document is open: it draws nothing. */
+const DOCUMENT_FREE_CALLS = new Set(["cancelAutoJob"]);
 const PURE_CLASS = /^(pcb_MathPolygon|sch_Utils)$/;
 
 async function currentIdentity(eda: EasyEdaApi): Promise<DocumentIdentity> {
@@ -47,7 +49,12 @@ export function guardDocumentWrites(api: () => EasyEdaApi, expected: DocumentIde
         const value = target[key as string];
         if (typeof value !== "function") return value;
         // Everything that is not known to only read counts as a write.
-        if (typeof key !== "string" || classifyApiMethod(`${name}.${key}`).access === "read") return value.bind(target);
+        if (
+          typeof key !== "string" ||
+          DOCUMENT_FREE_CALLS.has(key) ||
+          classifyApiMethod(`${name}.${key}`).access === "read"
+        )
+          return value.bind(target);
         return async (...args: unknown[]) => {
           await assertSameDocument();
           return value.apply(target, args);

@@ -1,6 +1,6 @@
 # Tools Reference
 
-EasyEDA Pro MCP exposes **109 tools** across 13 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
+EasyEDA Pro MCP exposes **110 tools** across 13 categories. All inspection, tracing, navigation, and export tools are read-only (`readOnlyHint: true`).
 
 ## Tool Catalog
 
@@ -8,8 +8,8 @@ EasyEDA Pro MCP exposes **109 tools** across 13 categories. All inspection, trac
   - [`easyeda_doctor`](#easyeda_doctor) · [`easyeda_live_status`](#easyeda_live_status) · [`easyeda_get_context`](#easyeda_get_context) · [`easyeda_get_selection`](#easyeda_get_selection)
 - **[Document Management, Project Tree & Canvas View](#document-management-canvas-view)** (11 tools)
   - [`easyeda_list_documents`](#easyeda_list_documents) · [`easyeda_open_document`](#easyeda_open_document) · [`easyeda_close_document`](#easyeda_close_document) · [`easyeda_render_document_view`](#easyeda_render_document_view) · [`easyeda_get_project_structure`](#easyeda_get_project_structure) · [`easyeda_list_teams`](#easyeda_list_teams) · [`easyeda_prepare_project_document`](#easyeda_prepare_project_document) · [`easyeda_set_indicator_markers`](#easyeda_set_indicator_markers) · [`easyeda_cross_probe_select`](#easyeda_cross_probe_select) · [`easyeda_manage_workspace_view`](#easyeda_manage_workspace_view) · [`easyeda_control_3d_camera`](#easyeda_control_3d_camera)
-- **[Schematic Mutations, Batch Builder & Annotations](#schematic-mutations-lifecycle)** (9 tools)
-  - [`easyeda_prepare_schematic_component`](#easyeda_prepare_schematic_component) · [`easyeda_prepare_schematic_wire`](#easyeda_prepare_schematic_wire) · [`easyeda_prepare_schematic_port`](#easyeda_prepare_schematic_port) · [`easyeda_prepare_schematic_bus`](#easyeda_prepare_schematic_bus) · [`easyeda_prepare_schematic_batch`](#easyeda_prepare_schematic_batch) · [`easyeda_prepare_schematic_pcb_sync`](#easyeda_prepare_schematic_pcb_sync) · [`easyeda_get_schematic_annotations`](#easyeda_get_schematic_annotations) · [`easyeda_prepare_schematic_annotation`](#easyeda_prepare_schematic_annotation) · [`easyeda_get_mutation_result`](#easyeda_get_mutation_result)
+- **[Schematic Mutations, Batch Builder & Annotations](#schematic-mutations-lifecycle)** (10 tools)
+  - [`easyeda_prepare_schematic_component`](#easyeda_prepare_schematic_component) · [`easyeda_prepare_schematic_wire`](#easyeda_prepare_schematic_wire) · [`easyeda_prepare_schematic_port`](#easyeda_prepare_schematic_port) · [`easyeda_prepare_schematic_bus`](#easyeda_prepare_schematic_bus) · [`easyeda_prepare_schematic_batch`](#easyeda_prepare_schematic_batch) · [`easyeda_prepare_schematic_pcb_sync`](#easyeda_prepare_schematic_pcb_sync) · [`easyeda_get_schematic_annotations`](#easyeda_get_schematic_annotations) · [`easyeda_prepare_schematic_annotation`](#easyeda_prepare_schematic_annotation) · [`easyeda_get_mutation_result`](#easyeda_get_mutation_result) · [`easyeda_cancel_mutation`](#easyeda_cancel_mutation)
 - **[Search & Schematic Inspection](#search-schematic-inspection)** (9 tools)
   - [`easyeda_schematic_snapshot`](#easyeda_schematic_snapshot) · [`easyeda_get_schematic_nets`](#easyeda_get_schematic_nets) · [`easyeda_get_schematic_ports_buses`](#easyeda_get_schematic_ports_buses) · [`easyeda_compare_schematic_pcb`](#easyeda_compare_schematic_pcb) · [`easyeda_list_schematic_components`](#easyeda_list_schematic_components) · [`easyeda_get_component_pins`](#easyeda_get_component_pins) · [`easyeda_find_component`](#easyeda_find_component) · [`easyeda_find_net`](#easyeda_find_net) · [`easyeda_search_library`](#easyeda_search_library)
 - **[Circuit Tracing & Verification](#circuit-tracing-verification)** (6 tools)
@@ -254,6 +254,20 @@ Queries the status, readback evidence, and verification of any prepared or appli
 
 **Parameters:**
 - **`mutationId`** (`string`, **required**): The `mutationId` returned during preparation.
+- **`timeoutMs`** (`number`, _optional_, default: `10000`): RPC timeout in ms.
+
+While a mutation runs in the background its status is `running`, and `progress` shows how far it is. The status `canceled` means that it was stopped and nothing was drawn.
+
+---
+
+### `easyeda_cancel_mutation`
+
+**Scope:** Editor RPC (`readOnlyHint: false`, `idempotentHint: true`, default timeout: `10000` ms)
+
+Stops a mutation that runs in the background, which today means native autorouting. EasyEDA Pro discards what the job had calculated, so the board stays as it was. No confirmation is needed. Query `easyeda_get_mutation_result` for the final status: a job that ends at the same moment can still be `applied`. Other mutations answer `not_cancelable`.
+
+**Parameters:**
+- **`mutationId`** (`string`, **required**): The running mutation.
 - **`timeoutMs`** (`number`, _optional_, default: `10000`): RPC timeout in ms.
 
 ---
@@ -713,11 +727,14 @@ Prepares native auto-routing or destructive unrouting of copper tracks and vias 
 
 Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId>`, and structured `preview` with baseline routing metrics, target scope, and expected changes. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action`.
 
+On EasyEDA Pro 4.1.79 and later, `autoroute` runs in the background. `easyeda_confirmed_action` answers with status `running` as soon as the job starts. Poll `easyeda_get_mutation_result` for `progress` (0 to 100) until the status is `applied`, `failed` or `canceled`, and use `easyeda_cancel_mutation` to stop it. The editor shows temporary tracks while it works; they stay only if the job completes. Until then other changes are refused with `mutation_busy`, and the PCB should stay the open document. Opening another one does not stop the job, but its progress cannot be read: `progress.state` is `waiting_for_pcb` until you go back. `applied` does not mean fully routed: read `completionPercent` and `unroutedNetNames`. Older versions wait for the autorouter and answer `unknown` after 45 s. The autorouter needs a closed board outline, and a larger board can take many minutes.
+
 **Parameters:**
 - **`action`** (`"autoroute" | "unroute"`, **required**): The routing operation to stage.
 - **`nets`** (`string[]`, _optional_): Explicit list of net names to route or unroute (e.g. `["GND", "VCC"]`). If omitted, targets all nets.
 - **`ignoreNets`** (`string[]`, _optional_): List of net names to exclude from autorouting.
 - **`keepExistingRoutes`** (`boolean`, _optional_, default: `true`): Whether to preserve existing tracks during autorouting.
+- **`optimization`** (`"completion" | "speed" | "ultra_fast"`, _optional_): What the autorouter aims for; EasyEDA Pro uses `completion` by default. `ultra_fast` needs 4.1.106 or later, always routes every net, and refuses `nets` and `ignoreNets`.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
@@ -1553,7 +1570,20 @@ Stages up to **100 ordered PCB operations** in a single preview and single confi
 - `moveComponent` (supports `x`, `y`, `rotation`, `layer`), `rotateComponent`, `flipComponent`
 - `modifyComponentText`: changes the designator text of a `component` (`x`, `y`, `rotation`, `layer`, `fontName`, `fontSize`, `lineWidth`, `visible`, `primitiveLock`). `x`, `y`, `fontSize` and `lineWidth` are in mil (1 mm is 39.37 mil). Capital letters are drawn at about 0.7 of `fontSize`, so letters 1.0 mm high need a `fontSize` of about 57. `rotation` is the absolute angle, and 0 keeps the text upright. The text turns around its `x`, `y` corner, so to turn a text of 180 to 0 without moving it, also set `x` and `y` to the `minX` and `minY` of its `bounds`. Set `key` to change another attribute text. The preview shows the current values, and each text is read back after the change. `easyeda_get_pcb_annotations` with `includeComponentTexts: true` lists the texts with their bounds
 - `createTrack` (supports `startX`/`startY`/`endX`/`endY` or multi-segment `points: [x1, y1, x2, y2, ...]`)
+- `modifyTrack` (`primitiveId` plus any of `net`, `layer`, `startX`, `startY`, `endX`, `endY`, `lineWidth`, `primitiveLock`) and `modifyVia` (`primitiveId` plus any of `net`, `x`, `y`, `diameter`, `holeDiameter`, `primitiveLock`). `modifyTrack` also accepts arcs on copper
+- `deleteTrack` and `deleteVia` (`primitiveIds`, or one `primitiveId`). `deleteTrack` also deletes arcs on copper. Get the ids from `easyeda_get_pcb_tracks` and `easyeda_get_pcb_vias`
 - `createVia` (requires `holeDiameter` and a larger `diameter`), `createPad`, `createArc`, `createLine`, `createString`, `createCopperZone` (needs an existing `net`), `createKeepout`, `rebuildCopper`. The `polygon` of a zone or keepout is `[x1, y1, x2, y2, ...]`, `[{x, y}, ...]` or the editor's own source such as `["R", x, y, width, height, 0, 0]`
+
+Edits and deletions show the current values in `preview.before.editedRoutes` and are read back. The batch is refused as `stale_mutation` when one of those tracks or vias changed after the preview, and as `primitive_locked` when one is locked. A batch edits each track or via once, and at most 500 of them.
+
+**Routing check.** The result has a `check` made before anything is drawn, with the whole batch taken into account. `easyeda_prepare_pcb_track_via` has it too.
+- `violations`: copper closer than the board's default spacing rule allows, holes too close, tracks too close to the board edge or inside a keepout area. Only conflicts that involve something the batch adds, edits or moves are listed.
+- `openNets`: nets touched by the batch whose pads are still in separate groups. `islandsBefore` shows whether they already were.
+- `looseCopper`: tracks and vias that reach no pad.
+- `netsWithCopperZone`: nets left out of the connection check because a copper zone may join them.
+- `notChecked`: what the check could not judge, such as unusual pad shapes, parts that change sides and spacing rules of single nets.
+
+The check warns and does not block. It does not replace `easyeda_run_drc` after the change.
 
 On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back, and the error says whether the editor confirmed the rollback. On older versions the error lists what was already applied.
 
