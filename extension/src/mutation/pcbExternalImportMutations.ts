@@ -1,4 +1,6 @@
-import { createPcbSegment, MM_PER_MIL } from "../pcbNative.js";
+import { runInCommandGroup } from "../commandGroup.js";
+import { createPcbSegment, MM_PER_MIL, readState } from "../pcbNative.js";
+import { readSpecctraSession, sessionOffset, type SessionPlacement } from "./specctraSession.js";
 import { apiError, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -56,6 +58,9 @@ export interface ParsedExternalData {
     maxY: number;
   };
   totalPrimitives: number;
+  /** Specctra only: where the parts were when the board was exported. */
+  sessionPlacements?: SessionPlacement[];
+  skippedWires?: number;
 }
 
 export interface PrepareExternalImportParams {
@@ -135,139 +140,63 @@ export function parseSpecctraSes(
   layerMapping?: Record<string, number | string>,
   netMapping?: Record<string, string>
 ): ParsedExternalData {
-  if (!content || typeof content !== "string" || !content.includes("(session")) {
-    throw apiError("invalid_format", "Invalid Specctra SES content: missing '(session' root keyword.");
+  const session = readSpecctraSession(content);
+  const unknownLayers = new Set<string>();
+  const layerOf = (name: string): number | string => {
+    const layer = resolveLayerId(name, layerMapping, "");
+    if (layer === "") unknownLayers.add(name);
+    return layer;
+  };
+  const netOf = (name: string): string => netMapping?.[name] ?? name;
+
+  const tracks: ParsedTrackSegment[] = session.tracks.flatMap((track) => {
+    const layer = layerOf(track.layer);
+    return track.points.slice(1).map(([endX, endY], index) => ({
+      net: netOf(track.net),
+      layer,
+      startX: track.points[index][0],
+      startY: track.points[index][1],
+      endX,
+      endY,
+      width: track.width > 0 ? track.width : 0.25
+    }));
+  });
+  if (unknownLayers.size > 0) {
+    throw apiError(
+      "unknown_layer",
+      `These layers of the file were not recognized: ${[...unknownLayers].join(", ")}. Map them with 'layerMapping', for example { "${[...unknownLayers][0]}": 1 }.`
+    );
   }
+  // The file gives the size of a via but not of its hole, so the hole is half of it.
+  const vias: ParsedVia[] = session.vias.map(({ net, x, y, diameter = 0.6 }) => ({
+    net: netOf(net),
+    x,
+    y,
+    diameter,
+    hole: diameter / 2
+  }));
 
-  // Determine resolution (default mm: 1000 => 1 unit = 0.001 mm = 1 um)
-  let unitScale = 0.001; // default if (resolution mm 1000)
-  const resMatch = content.match(/\(resolution\s+(mm|mil|um|inch)\s+([0-9]+)\)/i);
-  if (resMatch) {
-    const unit = resMatch[1].toLowerCase();
-    const divisor = parseFloat(resMatch[2]) || 1;
-    if (unit === "mm") {
-      unitScale = 1.0 / divisor;
-    } else if (unit === "mil") {
-      unitScale = 0.0254 / divisor;
-    } else if (unit === "um") {
-      unitScale = 0.001 / divisor;
-    } else if (unit === "inch") {
-      unitScale = 25.4 / divisor;
-    }
-  }
-
-  const tracks: ParsedTrackSegment[] = [];
-  const vias: ParsedVia[] = [];
-  const netsSet = new Set<string>();
-  const layersSet = new Set<string>();
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-
-  function updateBBox(x: number, y: number) {
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-  }
-
-  // Extract network block by matching parentheses
-  let pos = 0;
-  while (true) {
-    const netIdx = content.indexOf("(net ", pos);
-    if (netIdx === -1) break;
-
-    let depth = 0;
-    let endIdx = netIdx;
-    for (let i = netIdx; i < content.length; i++) {
-      if (content[i] === "(") depth++;
-      else if (content[i] === ")") {
-        depth--;
-        if (depth === 0) {
-          endIdx = i;
-          break;
-        }
-      }
-    }
-
-    const netBody = content.substring(netIdx, endIdx + 1);
-    const nameMatch = netBody.match(/\(net\s+([^\s()]+)/);
-    const rawNet = nameMatch ? nameMatch[1] : "";
-    const netName = netMapping?.[rawNet] ?? rawNet;
-    if (netName) netsSet.add(netName);
-
-    // Extract wires: (wire (path <layer> <width> <x1> <y1> <x2> <y2> ...))
-    const wireRegex = /\(wire\s+\(path\s+([^\s()]+)\s+([0-9.-]+)([\s\S]*?)\)\s*\)/gi;
-    let wireMatch: RegExpExecArray | null;
-    while ((wireMatch = wireRegex.exec(netBody)) !== null) {
-      const rawLayer = wireMatch[1];
-      const layerId = resolveLayerId(rawLayer, layerMapping, 1);
-      layersSet.add(String(layerId));
-
-      const rawWidth = parseFloat(wireMatch[2]);
-      const width = Math.round(rawWidth * unitScale * 1000) / 1000;
-
-      const rawCoords = wireMatch[3].trim().split(/\s+/).map(Number).filter(Number.isFinite);
-      if (rawCoords.length >= 4) {
-        for (let i = 0; i < rawCoords.length - 2; i += 2) {
-          const startX = Math.round(rawCoords[i] * unitScale * 1000) / 1000;
-          const startY = Math.round(rawCoords[i + 1] * unitScale * 1000) / 1000;
-          const endX = Math.round(rawCoords[i + 2] * unitScale * 1000) / 1000;
-          const endY = Math.round(rawCoords[i + 3] * unitScale * 1000) / 1000;
-
-          updateBBox(startX, startY);
-          updateBBox(endX, endY);
-
-          tracks.push({
-            net: netName,
-            layer: layerId,
-            startX,
-            startY,
-            endX,
-            endY,
-            width: width > 0 ? width : 0.25
-          });
-        }
-      }
-    }
-
-    // Extract vias: (via <padstack> <x> <y>)
-    const viaRegex = /\(via\s+([^\s()]+)\s+([0-9.-]+)\s+([0-9.-]+)\)/gi;
-    let viaMatch: RegExpExecArray | null;
-    while ((viaMatch = viaRegex.exec(netBody)) !== null) {
-      const x = Math.round(parseFloat(viaMatch[2]) * unitScale * 1000) / 1000;
-      const y = Math.round(parseFloat(viaMatch[3]) * unitScale * 1000) / 1000;
-      updateBBox(x, y);
-
-      vias.push({
-        net: netName,
-        x,
-        y,
-        diameter: 0.6,
-        hole: 0.3
-      });
-    }
-
-    pos = endIdx + 1;
-  }
-
+  const xs = [...tracks.flatMap((track) => [track.startX, track.endX]), ...vias.map((via) => via.x)];
+  const ys = [...tracks.flatMap((track) => [track.startY, track.endY]), ...vias.map((via) => via.y)];
+  const limit = (values: number[], pick: (a: number, b: number) => number): number =>
+    values.length > 0 ? values.reduce((a, b) => pick(a, b)) : 0;
   return {
     format: "specctra_ses",
     tracks,
     vias,
     placements: [],
     lines: [],
-    nets: Array.from(netsSet),
-    layers: Array.from(layersSet),
+    nets: [...new Set([...tracks, ...vias].map((item) => item.net).filter(Boolean))],
+    layers: [...new Set(tracks.map((track) => String(track.layer)))],
     boundingBox: {
-      minX: minX === Infinity ? 0 : minX,
-      minY: minY === Infinity ? 0 : minY,
-      maxX: maxX === -Infinity ? 0 : maxX,
-      maxY: maxY === -Infinity ? 0 : maxY
+      minX: limit(xs, Math.min),
+      minY: limit(ys, Math.min),
+      maxX: limit(xs, Math.max),
+      maxY: limit(ys, Math.max)
     },
-    totalPrimitives: tracks.length + vias.length
+    totalPrimitives: tracks.length + vias.length,
+    sessionPlacements: session.placements,
+    skippedWires: session.skippedWires
   };
 }
 
@@ -679,6 +608,106 @@ export function validateAndParseExternalContent(
   }
 }
 
+function shiftParsed(data: ParsedExternalData, dx: number, dy: number): ParsedExternalData {
+  const box = data.boundingBox;
+  return {
+    ...data,
+    tracks: data.tracks.map((track) => ({
+      ...track,
+      startX: track.startX + dx,
+      startY: track.startY + dy,
+      endX: track.endX + dx,
+      endY: track.endY + dy
+    })),
+    vias: data.vias.map((via) => ({ ...via, x: via.x + dx, y: via.y + dy })),
+    boundingBox: { minX: box.minX + dx, minY: box.minY + dy, maxX: box.maxX + dx, maxY: box.maxY + dy }
+  };
+}
+
+/** Moves the routes of a Specctra session to where the board really is. */
+async function alignSession(
+  eda: EasyEdaApi,
+  data: ParsedExternalData
+): Promise<{ data: ParsedExternalData; warnings: string[] }> {
+  const warnings: string[] = [];
+  const board = new Map<string, { x: number; y: number }>();
+  for (const raw of toArray(await optionalCall(() => eda.pcb_PrimitiveComponent?.getAll?.()))) {
+    const name = String(readState(raw, "getState_Designator", "designator") ?? "").toUpperCase();
+    const x = Number(readState(raw, "getState_X", "x"));
+    const y = Number(readState(raw, "getState_Y", "y"));
+    if (name && Number.isFinite(x) && Number.isFinite(y)) board.set(name, { x: x * MM_PER_MIL, y: y * MM_PER_MIL });
+  }
+  const offset = sessionOffset(data.sessionPlacements ?? [], board);
+  if (!offset) {
+    warnings.push(
+      "No part of the file is on this board, so its position could not be checked. The routes may land in the wrong place."
+    );
+  }
+  if (data.skippedWires) warnings.push(`${data.skippedWires} wire(s) of the file are not paths and were left out.`);
+  const known = toArray(await optionalCall(() => eda.pcb_Net?.getAllNetsName?.())).map(String);
+  const unknown = known.length > 0 ? data.nets.filter((net) => !known.includes(net)) : [];
+  if (unknown.length > 0) warnings.push(`Nets that are not on this board: ${unknown.slice(0, 20).join(", ")}.`);
+  const placed = offset ? shiftParsed(data, offset.dx, offset.dy) : data;
+  const fresh = await withoutExistingRoutes(eda, placed);
+  if (fresh.repeated > 0)
+    warnings.push(`${fresh.repeated} route(s) of the file are already on the board and are left out.`);
+  if (fresh.others > 0) {
+    warnings.push(
+      `${fresh.others} other track(s) or via(s) of these nets stay on the board. If the router was meant to replace them, unroute those nets first.`
+    );
+  }
+  return { data: fresh.data, warnings };
+}
+
+/** A DSN carries the existing routes and the router sends them back, so the same track would be drawn twice. */
+async function withoutExistingRoutes(
+  eda: EasyEdaApi,
+  data: ParsedExternalData
+): Promise<{ data: ParsedExternalData; repeated: number; others: number }> {
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.02;
+  const read = (raw: unknown, field: string): any =>
+    readState(raw, `getState_${field[0].toUpperCase()}${field.slice(1)}`, field);
+  const mm = (raw: unknown, field: string): number => Number(read(raw, field)) * MM_PER_MIL;
+  const nets = new Set(data.nets);
+  const ofTheseNets = (raw: unknown): boolean => nets.has(String(read(raw, "net") ?? ""));
+
+  const trackApi = eda.pcb_PrimitiveTrack?.getAll ? eda.pcb_PrimitiveTrack : eda.pcb_PrimitiveLine;
+  const oldTracks = toArray(await optionalCall(() => trackApi?.getAll?.()))
+    .filter(ofTheseNets)
+    .map((raw) => ({
+      net: String(read(raw, "net")),
+      layer: Number(read(raw, "layer")),
+      ends: ["startX", "startY", "endX", "endY"].map((field) => mm(raw, field))
+    }));
+  const oldVias = toArray(await optionalCall(() => eda.pcb_PrimitiveVia?.getAll?.()))
+    .filter(ofTheseNets)
+    .map((raw) => ({ net: String(read(raw, "net")), x: mm(raw, "x"), y: mm(raw, "y") }));
+
+  const matched = new Set<object>();
+  const tracks = data.tracks.filter((track) => {
+    const forward = [track.startX, track.startY, track.endX, track.endY];
+    const backward = [track.endX, track.endY, track.startX, track.startY];
+    const same = oldTracks.find(
+      ({ net, layer, ends }) =>
+        net === track.net &&
+        layer === Number(track.layer) &&
+        [forward, backward].some((way) => way.every((value, index) => near(value, ends[index])))
+    );
+    if (same) matched.add(same);
+    return !same;
+  });
+  const vias = data.vias.filter((via) => {
+    const same = oldVias.find((old) => old.net === via.net && near(old.x, via.x) && near(old.y, via.y));
+    if (same) matched.add(same);
+    return !same;
+  });
+  return {
+    data: { ...data, tracks, vias, totalPrimitives: tracks.length + vias.length },
+    repeated: data.totalPrimitives - tracks.length - vias.length,
+    others: oldTracks.length + oldVias.length - matched.size
+  };
+}
+
 /**
  * 2-Phase preparation for external layout/routing imports
  */
@@ -703,15 +732,22 @@ export async function preparePcbExternalImportMutation(
   }
 
   // Parse and validate the payload
-  const parsed = validateAndParseExternalContent(params.format, params.content ?? "", {
+  const file = validateAndParseExternalContent(params.format, params.content ?? "", {
     targetLayer: params.targetLayer,
     layerMapping: params.layerMapping,
     netMapping: params.netMapping,
     unit: params.unit
   });
 
-  if (parsed.totalPrimitives === 0) {
+  if (file.totalPrimitives === 0) {
     throw apiError("empty_import", `No valid geometry primitives found in ${params.format} content.`);
+  }
+
+  const { data: parsed, warnings } =
+    params.format === "specctra_ses" ? await alignSession(eda, file) : { data: file, warnings: [] };
+
+  if (parsed.totalPrimitives === 0) {
+    throw apiError("empty_import", "Every route of the file is already on the board, so there is nothing to import.");
   }
 
   // Read current PCB status
@@ -747,7 +783,8 @@ export async function preparePcbExternalImportMutation(
     layersAffected: parsed.layers,
     boundingBox: { ...parsed.boundingBox, unit: "mm" },
     totalPrimitivesToImport: parsed.totalPrimitives,
-    impact: `Import ${parsed.totalPrimitives} external primitives (${parsed.tracks.length} tracks, ${parsed.vias.length} vias, ${parsed.placements.length} placements, ${parsed.lines.length} lines) onto active PCB.`,
+    impact: `Import ${parsed.totalPrimitives} external primitives (${parsed.tracks.length} tracks, ${parsed.vias.length} vias, ${parsed.placements.length} placements, ${parsed.lines.length} lines) onto active PCB.${warnings.length > 0 ? ` WARNING: ${warnings.join(" ")}` : ""}`,
+    ...(warnings.length > 0 ? { warnings } : {}),
     scope: `PCB: ${currentTarget.documentName ?? currentTarget.documentId ?? "active document"}`,
     before: beforeSummary,
     requestedAfter: {
@@ -804,6 +841,26 @@ export async function preparePcbExternalImportMutation(
  * Executes external import mutation on the active PCB
  */
 export async function executePcbExternalImportMutation(
+  api: () => EasyEdaApi,
+  op: Record<string, any>,
+  expectedBefore?: unknown
+): Promise<{ executed: true; readback: Record<string, unknown> }> {
+  const { result, undoGroup } = await runInCommandGroup(
+    api(),
+    "MCP: external import",
+    () => runExternalImport(api, op, expectedBefore),
+    (error, rolledBack) => {
+      const { code, message } = error as { code?: string; message?: string };
+      const outcome = rolledBack
+        ? "EasyEDA Pro rolled back the whole import."
+        : "Part of the import may be on the board.";
+      return apiError(code ?? "import_failed", `${message ?? String(error)} ${outcome}`);
+    }
+  );
+  return { ...result, readback: { ...result.readback, undoGroup } };
+}
+
+async function runExternalImport(
   api: () => EasyEdaApi,
   op: Record<string, any>,
   expectedBefore?: unknown

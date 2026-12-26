@@ -1082,10 +1082,12 @@ Validates and stages external layout or routing geometries into a safe 2-phase m
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 **Routing with an external autorouter:**
-1. Export the board with `easyeda_export_eda_interop`, `format: "dsn"` and a `destinationPath`.
+1. Export the board with `easyeda_export_eda_interop`, `format: "dsn"` and a `destinationPath` folder. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
 2. Route the `.dsn` file in a Specctra router such as Freerouting, and save the session as `.ses`. Set the net rules there. The MCP server does not run the router.
 3. Call this tool with `format: "specctra_ses"`, `filePath` and `dryRunOnly: true` to check what would be imported.
 4. Call it again without `dryRunOnly`, confirm the import, and run `easyeda_run_drc`.
+
+The DSN has its own origin, so the import uses the parts in the `.ses` to put the routes in place. It refuses the file with `placement_mismatch` when parts were moved after the export, and with `unknown_layer` when a layer needs `layerMapping`. Routes that are already on the board are not drawn again. The `.ses` does not carry the hole size of a via, so the hole is half of its diameter. The import is one undo step.
 
 ---
 
