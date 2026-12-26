@@ -4,6 +4,25 @@ All notable changes to the EasyEDA Pro MCP server and browser extension are docu
 
 For packaged `.eext` and `.mcpb` downloads and checksums, see [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases).
 
+## `1.6.0-beta.2` (Extension `0.9.0-beta.0`)
+
+- fix: read outlines made of several pieces and avoid false open nets in the routing check
+- feature: run the autorouter in the background, check routing before drawing, and edit tracks and vias in batch
+- docs: explain the unopened sheets warning of the comparison
+- fix: warn when the schematic and PCB comparison could not read every sheet
+- fix: look the replacement device up by uuid when one is given
+- fix: close gaps in the API access policy and refuse API calls on data that changed after the preview
+- fix: zoom to a region on the PCB, where the editor ignores the region it is given
+- fix: refuse no-connect on wired pins and match the PDF options to what the editor does
+- feature: replace the device of a placed component, choose PDF pages, and stop saving PNG as SVG
+- feature: no-connect pins, layer and page exports, and fixes for schematic limits
+- fix: zoom when navigating to a region, and correct what real editor tests showed
+- feature: page through long PCB lists and document the pad hole format
+- feature: edit designator texts on the PCB and keep long batches on their sheet
+- fix: send canvas captures once and reduce large ones
+- fix(drc): ignore unit conversion rounding when reading rules back
+- feature: reach the whole EasyEDA Pro API and protect writes from tab changes
+
 ## `1.6.0-beta.1` (Extension `0.8.0-beta.0`)
 
 - feature: connect the extension automatically and recover after a server restart
