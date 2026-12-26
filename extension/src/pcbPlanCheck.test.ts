@@ -121,6 +121,33 @@ describe("checkPlan", () => {
     expect(check([track("A", [450, 500], [550, 500])], { keepouts }).violations[0].rule).toBe("keepout");
     expect(check([track("A", [450, 500], [550, 500], { layer: 2 })], { keepouts }).violationCount).toBe(0);
   });
+
+  it("understands an outline drawn as separate pieces, and cut-outs inside the board", () => {
+    const pieces: Point[][] = [
+      [
+        [0, 0],
+        [1000, 0]
+      ],
+      [
+        [1000, 1000],
+        [1000, 0]
+      ],
+      [
+        [0, 1000],
+        [0, 0]
+      ],
+      [
+        [0, 1000],
+        [1000, 1000]
+      ]
+    ];
+    const outside = [track("A", [1500, 500], [1600, 500])];
+    expect(check(outside, { outline: pieces }).violations[0].between).toContain("outside the board");
+    const cutout: Point[] = [...square(400, 400, 200), [400, 400]];
+    const inHole = [track("A", [490, 500], [510, 500])];
+    expect(check(inHole, { outline: pieces }).violationCount).toBe(0);
+    expect(check(inHole, { outline: [cutout, ...pieces] }).violations[0].rule).toBe("board_edge");
+  });
 });
 
 describe("clearancesFromRules", () => {
@@ -157,7 +184,7 @@ describe("contours", () => {
       [10, 10]
     ]);
     expect(parseContour([0, 0, "ARC", 90, 10, 10, "L", 0, 10])?.at(-1)).toEqual([0, 10]);
-    expect(parseContour(["CIRCLE", 5, 5, 5])).toHaveLength(72);
+    expect(parseContour(["CIRCLE", 5, 5, 5])).toHaveLength(73);
     // The editor draws this one from (1000, 1900) to (1300, 2000), and turned by 90 from (1000, 2000) to (1100, 2300).
     const box = (points: Point[] = []) =>
       [0, 1].flatMap((axis) => {

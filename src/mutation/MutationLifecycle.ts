@@ -259,8 +259,16 @@ export class MutationLifecycle {
     const detached = new Promise<void>((resolve) => {
       detach = resolve;
     });
+    this.cancelActive = undefined;
     const job: MutationJob = {
-      detach: () => detach(),
+      detach: () => {
+        // The deadline may have passed while the job was starting.
+        if (record.status === "unknown" && record.phase === "execute") {
+          record.status = "running";
+          delete record.error;
+        }
+        detach();
+      },
       onCancel: (cancel) => {
         this.cancelActive = cancel;
       }

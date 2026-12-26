@@ -266,11 +266,13 @@ export async function preparePcbTrackViaMutation(
   params: Record<string, any>
 ): Promise<Record<string, unknown>> {
   const prepared = await prepareTrackViaChange(api, params);
-  const after = (prepared.preview as { requestedAfter: Record<string, any> }).requestedAfter;
-  const id = pickString(params, ["trackId", "viaId", "primitiveId", "id"]);
+  const preview = prepared.preview as { requestedAfter: Record<string, any>; before?: any; impact?: string };
+  const after = preview.requestedAfter;
+  const id = preview.before?.primitiveId;
   const type = String(prepared.action);
   const check = await checkPcbPlan(api(), [{ ...after, type, primitiveId: id, primitiveIds: [id] }]);
-  return check ? { ...prepared, check, checkSummary: describePlanCheck(check).trim() } : prepared;
+  if (!check) return prepared;
+  return { ...prepared, preview: { ...preview, impact: `${preview.impact}${describePlanCheck(check)}` }, check };
 }
 
 async function prepareTrackViaChange(

@@ -148,7 +148,10 @@ describe("routing check in the preview", () => {
     expect(moved.check.violations[0].between).toContain("R3.1");
     const onTrack = await prepare([{ type: "moveComponent", component: "R3", x: 200, y: 105 }]);
     expect(onTrack.check.violations.map((item: any) => item.between).flat()).toContain("R3.1");
-    expect((await prepare([{ type: "flipComponent", component: "R3" }])).check.notChecked.join()).toContain("R3");
+    // Where the pads of a turned part go is not known, so its net is not reported as open.
+    const flipped = (await prepare([{ type: "flipComponent", component: "R1" }])).check;
+    expect(flipped.notChecked.join()).toMatch(/R1.*net A/);
+    expect(flipped).toMatchObject({ openNets: [], looseCopper: [] });
   });
 
   it("also checks a single track, and never blocks a preview when the board cannot be read", async () => {
@@ -164,6 +167,7 @@ describe("routing check in the preview", () => {
       endY: 200
     })) as Record<string, any>;
     expect(single.check.violations[0].between).toContain("R3.1");
+    expect(single.preview.impact).toContain("1 spacing violation");
     eda.pcb_PrimitivePad.getAll = async () => Promise.reject(new Error("no pads"));
     const failed = await prepare([{ type: "createTrack", net: "A", points: [0, 0, 50, 0] }]);
     expect(failed.check).toEqual({ state: "unavailable", reason: "no pads" });

@@ -151,7 +151,7 @@ function contourOf(raw: unknown, getter: string, field: string): Point[] | undef
 }
 
 function segmentPath(op: Record<string, any>): Point[] {
-  if (!Array.isArray(op.points)) {
+  if (!Array.isArray(op.points) || op.points.length < 4) {
     return [
       [Number(op.startX), Number(op.startY)],
       [Number(op.endX), Number(op.endY)]
@@ -172,6 +172,8 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
   const outline: Point[][] = [];
   const keepouts: Keepout[] = [];
   const pourNets = new Set<string>();
+  /** Nets with a pad whose place or shape is not known, so their connections cannot be judged. */
+  const unknownNets = new Set<string>();
 
   const removed = new Set<string>();
   const changed = new Map<string, Record<string, any>>();
@@ -252,9 +254,10 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
       flipped.add(component.id);
       notChecked.add(`${component.designator}: its pads after changing sides`);
     }
+    const moved = op.type === "moveComponent" ? op : {};
     moves.set(component.id, {
-      x: Number(op.x ?? current.x),
-      y: Number(op.y ?? current.y),
+      x: Number(moved.x ?? current.x),
+      y: Number(moved.y ?? current.y),
       rotation: Number(op.rotation ?? current.rotation)
     });
   }
@@ -277,6 +280,7 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
     const item = padItem(pad, name, component?.id, false);
     if (!item) {
       notChecked.add(`${name}: its pad shape is not supported`);
+      unknownNets.add(pad.net);
       continue;
     }
     if (toArray(readState(raw, "getState_SpecialPad", "specialPad")).length > 0) {
@@ -287,7 +291,10 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
     if (!component || !move) after.push(item);
     else {
       touched.add(pad.net);
-      if (flipped.has(component.id)) continue;
+      if (flipped.has(component.id)) {
+        unknownNets.add(pad.net);
+        continue;
+      }
       const { placement } = component;
       const turn = move.rotation - placement.rotation;
       const [dx, dy] = rotate([pad.x - placement.x, pad.y - placement.y], turn);
@@ -398,6 +405,9 @@ async function buildCheck(eda: EasyEdaApi, operations: Array<Record<string, any>
     if (spacing && spacing !== "default") {
       notChecked.add(`net ${text(rule.name)}: its own spacing rule "${text(spacing)}"; the default one was used`);
     }
+  }
+  for (const net of unknownNets) {
+    if (net && touched.delete(net)) notChecked.add(`net ${net}: its connections, because of one of its pads`);
   }
   return {
     state: "checked",

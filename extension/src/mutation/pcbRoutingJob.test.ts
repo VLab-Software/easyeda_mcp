@@ -65,7 +65,7 @@ describe("autorouting in the background", () => {
     await vi.advanceTimersByTimeAsync(1_500);
     expect(result()).toMatchObject({
       status: "applied",
-      after: { nativeResult: { tracksAdded: 2, viasAdded: 0 } },
+      after: { nativeResult: { before: { tracks: 0, vias: 0 }, after: { tracks: 2, vias: 0 } } },
       execution: { lockHeld: false, cancelable: false }
     });
   });

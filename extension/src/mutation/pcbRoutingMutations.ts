@@ -209,7 +209,7 @@ async function runRoutingJob(
       }
       if (state === "completed") {
         const after = await countRoutes(eda);
-        return { jobId, tracksAdded: after.tracks - before.tracks, viasAdded: after.vias - before.vias };
+        return { jobId, before, after };
       }
     }
     await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
@@ -347,7 +347,7 @@ export async function preparePcbRoutingMutation(
   const ignoreNets = Array.isArray(params.ignoreNets) ? params.ignoreNets.map(String).filter(Boolean) : undefined;
   const keepExistingRoutes = params.keepExistingRoutes !== false;
   const optimization = params.optimization === undefined ? undefined : String(params.optimization);
-  if (optimization !== undefined && !(optimization in OPTIMIZATION)) {
+  if (optimization !== undefined && !Object.keys(OPTIMIZATION).includes(optimization)) {
     throw apiError("invalid_params", `'optimization' must be one of: ${Object.keys(OPTIMIZATION).join(", ")}.`);
   }
   if (optimization === "ultra_fast" && (nets?.length || ignoreNets?.length)) {

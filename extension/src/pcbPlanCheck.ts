@@ -24,6 +24,7 @@ export interface CopperItem {
   hole?: { x: number; y: number; radius: number };
 }
 
+/** An area that forbids tracks. */
 export interface Keepout {
   layer: number;
   polygon: Point[];
@@ -166,6 +167,41 @@ const padIslands = (islands: Shape[][]): string[][] =>
     .map((group) => group.filter((item) => item.pad).map((item) => item.label))
     .filter((labels) => labels.length > 0);
 
+const samePlace = (a: Point, b: Point): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.5;
+const isClosed = (points: Point[]): boolean => points.length > 3 && samePlace(points[0], points[points.length - 1]);
+
+function areaOf(points: Point[]): number {
+  let sum = 0;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    sum += points[j][0] * points[i][1] - points[i][0] * points[j][1];
+  }
+  return Math.abs(sum / 2);
+}
+
+/** Joins the separate lines and arcs that some boards use for their outline. */
+export function joinContours(pieces: Point[][]): Point[][] {
+  const result: Point[][] = [];
+  const left = pieces.filter((piece) => piece.length > 1);
+  while (left.length > 0) {
+    let path = left.shift() as Point[];
+    while (!isClosed(path)) {
+      const end = path[path.length - 1];
+      const start = path[0];
+      const index = left.findIndex((piece) =>
+        [piece[0], piece[piece.length - 1]].some((point) => samePlace(point, end) || samePlace(point, start))
+      );
+      if (index < 0) break;
+      const [piece] = left.splice(index, 1);
+      if (samePlace(piece[0], end)) path = [...path, ...piece.slice(1)];
+      else if (samePlace(piece[piece.length - 1], end)) path = [...path, ...piece.slice(0, -1).reverse()];
+      else if (samePlace(piece[piece.length - 1], start)) path = [...piece.slice(0, -1), ...path];
+      else path = [...piece.slice(1).reverse(), ...path];
+    }
+    result.push(path);
+  }
+  return result;
+}
+
 export function checkPlan(input: PlanInput, clearances: Clearances): PlanReport {
   const items = input.after.map(withBox);
   const violations: PlanReport["violations"] = [];
@@ -208,10 +244,13 @@ export function checkPlan(input: PlanInput, clearances: Clearances): PlanReport 
     }
   }
 
-  const border = input.outline.length === 1 && input.outline[0].length > 3 ? input.outline[0] : undefined;
+  const contours = joinContours(input.outline);
+  // The largest closed contour is the board; the others inside it are cut-outs.
+  const closed = contours.filter(isClosed).sort((a, b) => areaOf(b) - areaOf(a));
+  const [border, ...cutouts] = closed;
   const asArea = (points: Point[], label: string, layer: number, closed: boolean): Shape =>
     withBox({ kind: "Board Outline", net: "", layer, label, fresh: false, points, closed, radius: 0 });
-  const frames = input.outline.map((points) => asArea(points, "board outline", ALL_LAYERS, false));
+  const frames = contours.map((points) => asArea(points, "board outline", ALL_LAYERS, false));
   const keepouts = input.keepouts.map((area) => ({
     fresh: area.fresh,
     shape: asArea(area.polygon, "keepout area", area.layer, true)
@@ -219,7 +258,9 @@ export function checkPlan(input: PlanInput, clearances: Clearances): PlanReport 
   for (const item of items) {
     if (item.fresh) {
       const required = clearances.between(item.kind, "Board Outline");
-      if (border && !item.points.every((point) => insidePolygon(point, border))) {
+      const outside = (point: Point): boolean =>
+        (border !== undefined && !insidePolygon(point, border)) || cutouts.some((hole) => insidePolygon(point, hole));
+      if (item.points.some(outside)) {
         report("board_edge", item, { label: "outside the board", box: item.box }, 0, required);
       } else {
         for (const frame of frames) {
@@ -322,8 +363,8 @@ export function parseContour(source: unknown): Point[] | undefined {
   if (source[0] === "CIRCLE") {
     const [x, y, radius] = source.slice(1).map(Number);
     if (![x, y, radius].every(Number.isFinite)) return undefined;
-    return Array.from({ length: 72 }, (_, i): Point => {
-      const a = (2 * Math.PI * i) / 72;
+    return Array.from({ length: 73 }, (_, i): Point => {
+      const a = (2 * Math.PI * (i % 72)) / 72;
       return [x + radius * Math.cos(a), y + radius * Math.sin(a)];
     });
   }
