@@ -101,7 +101,7 @@ Lists all documents belonging to the current EasyEDA Pro project and open editor
 Opens a document or activates an open tab in EasyEDA Pro, shifting input focus and canvas viewport. Provides readback confirmation and reports focus transitions (`previousTarget`, `currentTarget`, `focusChanged`).
 
 **Parameters:**
-- **`documentId`** (`string`, _optional_): Document UUID to open.
+- **`documentId`** (`string`, _optional_): Document UUID to open. The UUID of a schematic opens its first sheet.
 - **`tabId`** (`string`, _optional_): Tab ID to activate if already open.
 - **`target`** (`object`, _optional_): Expected document target specification (`{ documentId, documentType, projectId }`).
 - **`splitScreenId`** (`string`, _optional_): Split screen ID to place the opened document into.
@@ -143,13 +143,13 @@ Prepares a typed schematic component mutation (`create`, `move`, `update`, `dele
 - `replaceDevice` puts another library device, with its symbol and footprint, in place of a component. `device` is an LCSC number or an object with `libraryUuid` and `uuid` or `name`. The designator and unique ID stay. After `easyeda_prepare_schematic_pcb_sync`, the part keeps its place on the PCB. The result lists pins that moved. To change only a footprint, edit a copy of the device in your library and use that copy.
 - **`pins`** (`string[]`, _optional_): Pin numbers for `setNoConnect`. A pin that a wire touches is refused.
 - **`noConnect`** (`boolean`, _optional_, default: `true`): For `setNoConnect`; `false` clears the mark.
-- **`device`** (`string | object`, _optional_): LCSC part code, device name, or device query for `create` (e.g. `'10k 0603'`, `'C1523'`, `'ESP32'`).
+- **`device`** (`string | object`, _optional_): LCSC part code, device name, or device query for `create` (e.g. `'10k 0603'`, `'C1523'`, `'ESP32'`). The part is looked up while the change is prepared, so check its name in the preview. An exact name wins over other search results, and an LCSC number that does not exist is an error.
 - **`x`**, **`y`** (`number`, _optional_): Coordinates for placement or absolute move.
 - **`dx`**, **`dy`** (`number`, _optional_): Relative coordinate offsets for `move`.
-- **`properties`** (`object`, _optional_): Key-value properties map to update.
+- **`properties`** (`object`, _optional_): Properties to update. A name that EasyEDA Pro has no property for, such as `Tolerance`, becomes an attribute of the part. The change is read back, and a property the editor ignored is an error.
 - **`designator`** (`string`, _optional_): Designator to assign or update.
 - **`value`** (`string`, _optional_): Component value.
-- **`footprint`** (`string`, _optional_): Footprint package name.
+- **`footprint`** (`string`, _optional_): Refused with an explanation, because EasyEDA Pro does not change the footprint of a placed part. Use `replaceDevice`.
 - **`rotation`** (`number`, _optional_): Rotation in degrees (`0`, `90`, `180`, `270`).
 - **`mirror`** (`boolean`, _optional_): Mirror state.
 - **`subPartName`** (`string`, _optional_): Sub-part name for multi-part components.
@@ -1567,7 +1567,7 @@ Stages creating (`createPin` or batch `createPins` up to 200 pins), modifying (`
 **Scope:** Schematic Batch Mutation RPC (`readOnlyHint: true`, default timeout: `60000` ms)
 
 Stages up to **100 ordered schematic operations** in a single preview and single confirmation:
-- `createComponent` (by `lcscId`, `device` search query, or device object — automatically reads and registers exact pin coordinates!)
+- `createComponent` (by `lcscId`, `device` search query, or device object — automatically reads and registers exact pin coordinates!). The preview names the part found for each query.
 - `createWire` (by explicit `coordinates` **or** `fromPin` / `toPin` such as `"R1.2"` → `"LED1.1"` with `routing: "direct" | "orthogonal_h" | "orthogonal_v"`)
 - `createNetFlag` (`Power`, `Ground`, `AnalogGround`, `ProtectGround` — supports `attachToPin` with optional `offsetX`/`offsetY` stub wire)
 - `createPort`, `addNetLabel`, `createText`, `createRectangle`
@@ -1603,7 +1603,7 @@ The check warns and does not block. It does not replace `easyeda_run_drc` after 
 
 On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back, and the error says whether the editor confirmed the rollback. On older versions the error lists what was already applied.
 
-The editor cuts a track where another one of the same net touches it, and joins tracks that continue each other. Undoing a batch that drew such tracks can leave the cut or joined pieces on the board, so check it after the undo. The `route` action and the imports draw their tracks already cut and joined, and do not have this problem.
+The editor cuts a track where another one of the same net touches it, and joins tracks that continue each other. The batch therefore draws all its tracks together, already cut and joined, after its moves, pads and route edits. This way one undo removes them all. `primitiveIds` lists the pieces that cover an operation, so two operations can share one.
 
 ---
 

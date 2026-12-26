@@ -7,7 +7,9 @@ import { extensionMutations } from "./mutationManager.js";
 import { pcbStringStyleArgs } from "./pcbAnnotationMutations.js";
 import { findComponentInPcb } from "./pcbComponentMutations.js";
 import { toOutlinePolygon } from "./pcbCopperKeepoutMutations.js";
-import { checkPcbPlan, describePlanCheck } from "../pcbPlanBoard.js";
+import { overlap, type Segment } from "../../../src/pcb/joints.js";
+import { settleTracksOnBoard } from "../pcbSettleTracks.js";
+import { checkPcbPlan, describePlanCheck, planLayer } from "../pcbPlanBoard.js";
 import {
   assertRoutesEditable,
   deleteRoutes,
@@ -302,6 +304,140 @@ export async function executePcbBatchMutation(
   return { ...result, readback: { ...result.readback, undoGroup } };
 }
 
+/** Everything that decides where the editor cuts a track, or that takes an old track away, comes before the new ones. */
+const BEFORE_TRACKS = new Set([
+  "createTrack",
+  "modifyTrack",
+  "deleteTrack",
+  "modifyVia",
+  "deleteVia",
+  "createPad",
+  "moveComponent",
+  "rotateComponent",
+  "flipComponent"
+]);
+
+/** The operation after which the batch draws its tracks, or -1 when it has none. */
+function lastBeforeTracks(ops: Array<Record<string, any>>): number {
+  if (!ops.some((op) => op.type === "createTrack")) return -1;
+  return ops.reduce((last, op, i) => (BEFORE_TRACKS.has(op.type) ? i : last), -1);
+}
+
+interface BatchTrack extends Segment {
+  /** The layer as the operation gave it. */
+  givenLayer: unknown;
+}
+
+function trackSegments(op: Record<string, any>): BatchTrack[] {
+  const path: number[] =
+    Array.isArray(op.points) && op.points.length >= 4
+      ? op.points
+      : [Number(op.startX), Number(op.startY), Number(op.endX), Number(op.endY)];
+  const givenLayer = op.layer ?? 1;
+  const segments: BatchTrack[] = [];
+  for (let i = 0; i + 3 < path.length; i += 2) {
+    segments.push({
+      net: String(op.net ?? ""),
+      layer: planLayer(givenLayer, 1),
+      givenLayer,
+      width: isNumber(op.lineWidth) ? Number(op.lineWidth) : 10,
+      startX: path[i],
+      startY: path[i + 1],
+      endX: path[i + 2],
+      endY: path[i + 3],
+      locked: Boolean(op.primitiveLock)
+    });
+  }
+  return segments;
+}
+
+/**
+ * Draws the tracks of the whole batch together. A piece can belong to several operations when they continue or cover
+ * each other, so each operation reports the pieces that it shares a stretch with.
+ */
+async function drawBatchTracks(
+  eda: EasyEdaApi,
+  ops: Array<Record<string, any>>,
+  stopOnError: boolean
+): Promise<{
+  results: Array<Record<string, unknown>>;
+  failures: Array<{ index: number; message: string; leftoverIds: string[] }>;
+}> {
+  const wanted = ops.flatMap((op, index) =>
+    op.type === "createTrack" ? [{ index, segments: trackSegments(op) }] : []
+  );
+  const pieces = await settleTracksOnBoard(
+    eda,
+    wanted.flatMap(({ segments }) => segments)
+  );
+  const ids = new Map<BatchTrack, string>();
+  const errors = new Map<BatchTrack, string>();
+  for (const piece of pieces) {
+    try {
+      ids.set(piece, requirePrimitiveId(await drawTrack(eda, piece), "createTrack"));
+    } catch (error) {
+      errors.set(piece, error instanceof Error ? error.message : String(error));
+      if (stopOnError) break;
+    }
+  }
+
+  const results: Array<Record<string, unknown>> = [];
+  const failures: Array<{ index: number; message: string; leftoverIds: string[] }> = [];
+  for (const { index, segments } of wanted) {
+    const own = pieces.filter(
+      (piece) =>
+        piece.width === segments[0].width &&
+        piece.locked === segments[0].locked &&
+        segments.some((segment) => overlap(piece, segment))
+    );
+    const primitiveIds = own.flatMap((piece) => ids.get(piece) ?? []);
+    const message = own.map((piece) => errors.get(piece)).find(Boolean);
+    if (message) failures.push({ index, message, leftoverIds: primitiveIds });
+    else if (primitiveIds.length === own.length) {
+      const { net, givenLayer } = segments[0];
+      results.push({
+        index,
+        type: "createTrack",
+        ok: true,
+        net,
+        layer: givenLayer,
+        segmentCount: primitiveIds.length,
+        primitiveIds
+      });
+    }
+  }
+  return { results, failures };
+}
+
+async function drawTrack(eda: EasyEdaApi, track: BatchTrack): Promise<unknown> {
+  const { net, givenLayer: layer, startX, startY, endX, endY, width: lineWidth } = track;
+  try {
+    if (eda.pcb_PrimitiveLine?.create) {
+      return await eda.pcb_PrimitiveLine.create(
+        net,
+        layer,
+        startX,
+        startY,
+        endX,
+        endY,
+        lineWidth,
+        Boolean(track.locked)
+      );
+    }
+    if (eda.pcb_PrimitiveTrack?.create) {
+      return await eda.pcb_PrimitiveTrack.create({ net, layer, startX, startY, endX, endY, lineWidth });
+    }
+  } catch (error) {
+    throw apiError(
+      "creation_failed",
+      `EasyEDA Pro refused the segment (${startX}, ${startY}) to (${endX}, ${endY}) on layer ${layer}: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+  return ensureApi("pcb_PrimitiveLine", "create", eda);
+}
+
 async function runPcbBatch(
   api: () => EasyEdaApi,
   operation: Record<string, any>
@@ -314,11 +450,27 @@ async function runPcbBatch(
   let succeeded = 0;
   let failed = 0;
 
+  const fail = (index: number, message: string, leftoverIds: string[] = []): void => {
+    failed++;
+    const type = String(ops[index].type);
+    results.push({ index, type, ok: false, error: message, ...(leftoverIds.length > 0 ? { leftoverIds } : {}) });
+    if (!stopOnError) return;
+    const applied = results.filter((entry) => entry.ok);
+    const remains =
+      `${applied.length} other operation(s) were already applied and were NOT rolled back: ${JSON.stringify(
+        applied.map(({ index, type, primitiveId, primitiveIds }) => ({ index, type, primitiveId, primitiveIds }))
+      )}` + (leftoverIds.length > 0 ? `. The failed operation also left behind: ${JSON.stringify(leftoverIds)}` : "");
+    throw apiError("batch_aborted", `Batch stopped at operations[${index}].`, {
+      stoppedAt: `Batch stopped at operations[${index}] (${type}): ${message}.`,
+      remains
+    });
+  };
+
+  const drawAfter = lastBeforeTracks(ops);
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
     extensionMutations.reportProgress(i, ops.length);
-    // What this operation has already created, so that a failure halfway can report it.
-    const createdIds: string[] = [];
+    let problem: string | undefined;
     try {
       if (op.type === "moveComponent") {
         const comp = await findComponentInPcb(api, String(op.component));
@@ -372,78 +524,6 @@ async function runPcbBatch(
         const comp = await findComponentInPcb(api, String(op.component));
         const { before, after } = await modifyComponentText(eda, comp, op);
         results.push({ index: i, type: op.type, ok: true, designator: comp.designator, before, after });
-        succeeded++;
-      } else if (op.type === "createTrack") {
-        const segments: Array<{ startX: number; startY: number; endX: number; endY: number }> = [];
-        if (Array.isArray(op.points) && op.points.length >= 4) {
-          for (let j = 0; j + 2 < op.points.length; j += 2) {
-            segments.push({
-              startX: op.points[j],
-              startY: op.points[j + 1],
-              endX: op.points[j + 2],
-              endY: op.points[j + 3]
-            });
-          }
-        } else {
-          segments.push({
-            startX: Number(op.startX),
-            startY: Number(op.startY),
-            endX: Number(op.endX),
-            endY: Number(op.endY)
-          });
-        }
-
-        const net = String(op.net ?? "");
-        const layer = op.layer ?? 1;
-        const lineWidth = isNumber(op.lineWidth) ? Number(op.lineWidth) : 10;
-
-        for (const seg of segments) {
-          let created: unknown;
-          try {
-            if (eda.pcb_PrimitiveLine?.create) {
-              created = await eda.pcb_PrimitiveLine.create(
-                net,
-                layer,
-                seg.startX,
-                seg.startY,
-                seg.endX,
-                seg.endY,
-                lineWidth,
-                Boolean(op.primitiveLock)
-              );
-            } else if (eda.pcb_PrimitiveTrack?.create) {
-              created = await eda.pcb_PrimitiveTrack.create({
-                net,
-                layer,
-                startX: seg.startX,
-                startY: seg.startY,
-                endX: seg.endX,
-                endY: seg.endY,
-                lineWidth
-              });
-            } else {
-              ensureApi("pcb_PrimitiveLine", "create", eda);
-            }
-          } catch (error) {
-            throw apiError(
-              "creation_failed",
-              `EasyEDA Pro refused the segment (${seg.startX}, ${seg.startY}) to (${seg.endX}, ${seg.endY}) on layer ${layer}: ${
-                error instanceof Error ? error.message : String(error)
-              }`
-            );
-          }
-          createdIds.push(requirePrimitiveId(created, op.type));
-        }
-
-        results.push({
-          index: i,
-          type: op.type,
-          ok: true,
-          net,
-          layer,
-          segmentCount: segments.length,
-          primitiveIds: createdIds
-        });
         succeeded++;
       } else if (op.type === "modifyTrack" || op.type === "modifyVia") {
         results.push({ index: i, type: op.type, ok: true, ...(await modifyRoute(eda, op)) });
@@ -566,28 +646,17 @@ async function runPcbBatch(
         succeeded++;
       }
     } catch (error) {
-      failed++;
-      const message = error instanceof Error ? error.message : String(error);
-      results.push({
-        index: i,
-        type: op.type,
-        ok: false,
-        error: message,
-        ...(createdIds.length > 0 ? { leftoverIds: createdIds } : {})
-      });
-      if (stopOnError) {
-        const applied = results.filter((entry) => entry.ok);
-        const remains =
-          `${applied.length} earlier operation(s) were already applied and were NOT rolled back: ${JSON.stringify(
-            applied.map(({ index, type, primitiveId, primitiveIds }) => ({ index, type, primitiveId, primitiveIds }))
-          )}` + (createdIds.length > 0 ? `. The failed operation also left behind: ${JSON.stringify(createdIds)}` : "");
-        throw apiError("batch_aborted", `Batch stopped at operations[${i}].`, {
-          stoppedAt: `Batch stopped at operations[${i}] (${String(op.type)}): ${message}.`,
-          remains
-        });
-      }
+      problem = error instanceof Error ? error.message : String(error);
     }
+    if (problem !== undefined) fail(i, problem);
+    if (i !== drawAfter) continue;
+
+    const drawn = await drawBatchTracks(eda, ops, stopOnError);
+    results.push(...drawn.results);
+    succeeded += drawn.results.length;
+    for (const { index, message, leftoverIds } of drawn.failures) fail(index, message, leftoverIds);
   }
+  results.sort((a, b) => Number(a.index) - Number(b.index));
 
   extensionMutations.reportProgress(ops.length, ops.length);
   return {

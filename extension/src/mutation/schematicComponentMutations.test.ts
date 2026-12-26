@@ -75,7 +75,10 @@ describe("Schematic Component Mutations", () => {
       });
 
     it("prepares a create component mutation with preview and confirmation", async () => {
-      const api = mockSchematicApi();
+      const api = () => ({
+        ...mockSchematicApi()(),
+        lib_Device: { getByLcscIds: async () => [{ uuid: "d1", libraryUuid: "lib-1", name: "0402WGF1002TCE" }] }
+      });
       const result = await prepareSchematicComponentMutation(api, {
         action: "create",
         device: "C1523",
@@ -88,7 +91,8 @@ describe("Schematic Component Mutations", () => {
       expect(result.confirmation).toBe(`CONFIRM schematic:createComponent ${result.mutationId}`);
       expect(result.preview).toMatchObject({
         requestedAfter: {
-          device: "C1523",
+          device: "0402WGF1002TCE",
+          searchedFor: "C1523",
           x: 1500,
           y: 2500,
           designator: "R1"
@@ -126,9 +130,18 @@ describe("Schematic Component Mutations", () => {
 
       expect(result.preview).toMatchObject({
         before: { designator: "R1", value: "10k" },
-        requestedAfter: { designator: "R2", value: "22k" },
+        requestedAfter: { designator: "R2", otherProperty: { Value: "22k" } },
         changedKeys: expect.arrayContaining(["designator", "value"])
       });
+    });
+
+    it("refuses to edit a footprint, which the editor would ignore", async () => {
+      const api = mockSchematicApi([{ primitiveId: "prim-1", designator: "R1", x: 0, y: 0 }]);
+      for (const params of [{ footprint: "R0805" }, { properties: { footprint: "R0805" } }]) {
+        await expect(
+          prepareSchematicComponentMutation(api, { action: "update", component: "R1", ...params })
+        ).rejects.toThrow(/replaceDevice/);
+      }
     });
 
     it("prepares a delete component mutation", async () => {

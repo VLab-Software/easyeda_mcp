@@ -417,6 +417,15 @@ describe("PCB Board Outline Mutations & Inspection", () => {
       });
     });
 
+    it("fails when the editor ignores a new outline width", async () => {
+      const outline = { primitiveId: "o1", layer: 11, lineWidth: 10 };
+      const api = () => ({ pcb_PrimitivePolyline: { get: async () => outline, modify: vi.fn() } }) as any;
+      const op = { action: "modify_segment", primitiveId: "o1", updates: { lineWidth: 6 } };
+      await expect(executeBoardOutlineMutation(api, op)).rejects.toThrow(/did not apply lineWidth/);
+      outline.lineWidth = 6.0001;
+      expect((await executeBoardOutlineMutation(api, op)).readback).toMatchObject({ verified: true });
+    });
+
     it("keeps the previous outline when the editor refuses the new one", async () => {
       const remove = vi.fn();
       const api = () => ({

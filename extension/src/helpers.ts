@@ -183,13 +183,14 @@ export function unappliedProperties(primitive: unknown, requested: Record<string
     .filter(([key, value]) => {
       if (value === undefined || value === null || typeof value === "object") return false;
       const getter = source[`getState_${key.charAt(0).toUpperCase()}${key.slice(1)}`];
-      if (typeof getter !== "function") return !(key in source) || source[key] !== value;
-      const actual = getter.call(source);
-      return typeof value === "number" && typeof actual === "number"
-        ? Math.abs(actual - value) > 0.01
-        : actual !== value;
+      if (typeof getter !== "function") return !(key in source) || differs(source[key], value);
+      return differs(getter.call(source), value);
     })
     .map(([key]) => key);
+}
+
+function differs(actual: unknown, value: unknown): boolean {
+  return typeof value === "number" && typeof actual === "number" ? Math.abs(actual - value) > 0.01 : actual !== value;
 }
 
 export function numeric(value: unknown): number | undefined {

@@ -58,7 +58,8 @@ export function createActionHandlers(
       const record = mutations.get(params.params.mutationId);
 
       // Sync, project and library mutations move between documents on purpose.
-      if (["schematic", "pcb", "api"].includes(record.domain)) api = guardDocumentWrites(liveApi, record.target);
+      const drawsOnTab = ["schematic", "pcb", "api"].includes(record.domain) || /Pins?$/.test(record.action);
+      if (drawsOnTab) api = guardDocumentWrites(liveApi, record.target);
 
       let executeFn: (job: MutationJob) => Promise<boolean | void> = async () => true;
       let readbackFn: () => Promise<unknown> = async () => record.before;

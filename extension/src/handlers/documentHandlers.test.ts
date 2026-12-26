@@ -255,6 +255,23 @@ describe("Extension Document Handlers", () => {
       expect(result.readbackConfirmed).toBe(true);
     });
 
+    it("opens the first sheet of a schematic, and does not claim success when nothing opened", async () => {
+      let active: any = { uuid: "pcb-1", documentType: 3 };
+      const openDocument = vi.fn(async (uuid: string) => {
+        if (uuid === "sheet-1") active = { uuid, documentType: 1 };
+      });
+      const handlers = createDocumentHandlers(() => ({
+        dmt_SelectControl: { getCurrentDocumentInfo: async () => active },
+        dmt_Schematic: { getAllSchematicsInfo: async () => [{ uuid: "sch-1", page: [{ uuid: "sheet-1" }] }] },
+        dmt_EditorControl: { getSplitScreenTree: async () => undefined, openDocument }
+      }));
+      expect(await handlers.openDocument({ documentId: "missing" })).toMatchObject({ opened: false });
+      expect(await handlers.openDocument({ documentId: "sch-1" })).toMatchObject({
+        opened: true,
+        documentId: "sheet-1"
+      });
+    });
+
     it("throws capability_unavailable when editor control lacks open and activate methods", async () => {
       const api = () => ({
         dmt_SelectControl: {

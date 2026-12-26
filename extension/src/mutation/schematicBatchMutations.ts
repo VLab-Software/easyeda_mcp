@@ -1,3 +1,5 @@
+import { modifyPart, toPartProperties } from "../partProperties.js";
+import { findDevice, toNetFlagType, type FoundDevice } from "../deviceLookup.js";
 import { apiError, ensureApi, isNumber, isRecord, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -85,7 +87,9 @@ function validateOperation(raw: unknown, index: number): Record<string, any> {
       );
     }
     if (typeof raw.attachToPin === "string") parsePinReference(raw.attachToPin);
+    if (raw.flagType !== undefined) toNetFlagType(raw.flagType);
   } else if (type === "createPort") {
+    toNetPortDirection(raw.portType ?? raw.direction);
     if (typeof raw.name !== "string" || !raw.name.trim()) {
       throw apiError("invalid_params", `operations[${index}] (createPort) requires 'name'.`);
     }
@@ -167,6 +171,8 @@ export async function prepareSchematicBatchMutation(
   const validatedOps = params.operations.map((op: unknown, idx: number) => validateOperation(op, idx));
   const stopOnError = params.stopOnError !== false;
 
+  const { operations, devices } = await resolveDevices(eda, validatedOps);
+
   const countsByType: Record<string, number> = {};
   for (const op of validatedOps) {
     countsByType[op.type] = (countsByType[op.type] ?? 0) + 1;
@@ -180,7 +186,7 @@ export async function prepareSchematicBatchMutation(
   const operation = {
     action: "batchSchematic",
     stopOnError,
-    operations: validatedOps
+    operations
   };
 
   const summaryParts = Object.entries(countsByType).map(([k, v]) => `${v}× ${k}`);
@@ -194,11 +200,11 @@ export async function prepareSchematicBatchMutation(
       operationCount: validatedOps.length,
       stopOnError,
       countsByType,
-      operations: validatedOps
+      operations
     },
     changedKeys: Object.keys(countsByType),
     scope: `document:${currentTarget.documentId ?? "active"}`,
-    impact: `Executes ${validatedOps.length} schematic operation(s) in a single batch: ${summaryParts.join(", ")}.${slowBatchNote(countsByType.createComponent)}`,
+    impact: `Executes ${validatedOps.length} schematic operation(s) in a single batch: ${summaryParts.join(", ")}.${partsNote(devices)}${slowBatchNote(countsByType.createComponent)}`,
     ttlMs: 10 * 60_000
   });
 
@@ -212,6 +218,11 @@ export async function prepareSchematicBatchMutation(
   };
 }
 
+function partsNote(devices: Array<Record<string, unknown>>): string {
+  const names = devices.map(({ query, name, uuid }) => `"${query}" is ${String(name ?? uuid)}`);
+  return names.length > 0 ? ` Parts found in the library: ${names.join("; ")}.` : "";
+}
+
 /** The editor takes up to 2 s to place a component, and a call stops waiting after 45 s. */
 function slowBatchNote(components = 0): string {
   if (components * 2 < 45) return "";
@@ -221,35 +232,25 @@ function slowBatchNote(components = 0): string {
   );
 }
 
-async function resolveDeviceForCreate(eda: EasyEdaApi, op: Record<string, any>): Promise<unknown> {
-  if (typeof op.lcscId === "string" && op.lcscId.trim() && eda.lib_Device?.getByLcscIds) {
-    const found = toArray(await eda.lib_Device.getByLcscIds([op.lcscId.trim()]));
-    if (found.length > 0) {
-      return attachSystemLibraryUuid(eda, found[0]);
+/** Looks every part up before anything is drawn, so that the preview shows which parts the batch places. */
+async function resolveDevices(
+  eda: EasyEdaApi,
+  ops: Array<Record<string, any>>
+): Promise<{ operations: Array<Record<string, any>>; devices: Array<Record<string, unknown>> }> {
+  const found = new Map<string, FoundDevice>();
+  const operations: Array<Record<string, any>> = [];
+  for (const op of ops) {
+    const lcscId = String(op.lcscId ?? "").trim();
+    const query = lcscId || op.device;
+    if (op.type !== "createComponent" || typeof query !== "string") {
+      operations.push(op);
+      continue;
     }
-    // lib_Device.search is fuzzy, so falling back to it could place a different part.
-    throw apiError("device_not_found", `LCSC part "${op.lcscId}" was not found. No substitute was placed.`);
+    const known = found.get(query) ?? (await findDevice(eda, query, Boolean(lcscId)));
+    found.set(query, known);
+    operations.push({ ...op, device: known });
   }
-  const query = op.device ?? op.lcscId;
-  if (typeof query === "string") {
-    ensureApi("lib_Device", "search", eda);
-    const results = toArray(await eda.lib_Device.search(query));
-    if (results.length === 0) {
-      throw apiError("device_not_found", `Device matching "${query}" was not found in library.`);
-    }
-    return attachSystemLibraryUuid(eda, results[0]);
-  }
-  return query;
-}
-
-async function attachSystemLibraryUuid(eda: EasyEdaApi, deviceObj: unknown): Promise<unknown> {
-  if (isRecord(deviceObj) && deviceObj.uuid && !deviceObj.libraryUuid && eda.lib_LibrariesList?.getSystemLibraryUuid) {
-    const sysLibUuid = await optionalCall(() => eda.lib_LibrariesList.getSystemLibraryUuid());
-    if (typeof sysLibUuid === "string" && sysLibUuid) {
-      return { ...deviceObj, libraryUuid: sysLibUuid };
-    }
-  }
-  return deviceObj;
+  return { operations, devices: [...found].map(([query, device]) => ({ query, ...device })) };
 }
 
 async function resolvePinCoords(
@@ -339,9 +340,8 @@ export async function executeSchematicBatchMutation(
     try {
       if (op.type === "createComponent") {
         ensureApi("sch_PrimitiveComponent", "create", eda);
-        const deviceObj = await resolveDeviceForCreate(eda, op);
         const created = await eda.sch_PrimitiveComponent.create(
-          deviceObj,
+          op.device,
           Number(op.x),
           Number(op.y),
           op.subPartName,
@@ -366,9 +366,7 @@ export async function executeSchematicBatchMutation(
         const modProps: Record<string, unknown> = {};
         if (op.designator) modProps.designator = String(op.designator).trim();
         if (op.value !== undefined) modProps.value = String(op.value).trim();
-        if (Object.keys(modProps).length > 0 && eda.sch_PrimitiveComponent.modify) {
-          await eda.sch_PrimitiveComponent.modify(primitiveId, modProps);
-        }
+        if (Object.keys(modProps).length > 0) await modifyPart(eda, primitiveId, toPartProperties(modProps));
 
         const pins = await readComponentPins(api, primitiveId);
         const assignedDesignator = String(
@@ -386,6 +384,7 @@ export async function executeSchematicBatchMutation(
           ok: true,
           primitiveId,
           designator: assignedDesignator,
+          ...(isRecord(op.device) && op.device.name ? { device: op.device.name } : {}),
           x: Number(op.x),
           y: Number(op.y),
           pins
@@ -412,7 +411,7 @@ export async function executeSchematicBatchMutation(
           }
         }
 
-        const flagType = String(op.flagType ?? (op.net.toUpperCase() === "GND" ? "Ground" : "Power"));
+        const flagType = toNetFlagType(op.flagType ?? (op.net.trim().toUpperCase() === "GND" ? "Ground" : "Power"));
         const created = await eda.sch_PrimitiveComponent.createNetFlag(
           flagType,
           String(op.net).trim(),

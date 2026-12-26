@@ -4,6 +4,7 @@ import { DrcRules } from "./drcRules.js";
 import { createActionHandlers } from "./handlers/actionHandlers.js";
 import { extractDocumentIdentity } from "./identity.js";
 import { preparePcbBatchMutation } from "./mutation/pcbBatchMutations.js";
+import { prepareSymbolPinMutation } from "./mutation/symbolPinMutations.js";
 
 const pcb = (uuid: string) => ({ uuid, name: uuid, documentType: 3, tabId: `tab-${uuid}` });
 
@@ -29,6 +30,31 @@ describe("guardDocumentWrites", () => {
         params: { mutationId: prepared.mutationId }
       })
     ).rejects.toThrow(/operations\[1\].*active document changed from "a" to "b".*NOT rolled back.*v1/);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops drawing symbol pins when the active tab changes halfway", async () => {
+    let active = { ...pcb("sym"), documentType: 2 };
+    const create = vi.fn(async () => {
+      active = pcb("b");
+      return { primitiveId: "p1" };
+    });
+    const eda = {
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => active },
+      sch_PrimitivePin: { getAll: async () => [], create }
+    };
+    const pin = { x: 0, y: 0, pinNumber: "1", pinName: "A" };
+    const prepared = await prepareSymbolPinMutation(() => eda, {
+      action: "createPins",
+      pins: [pin, { ...pin, y: 10, pinNumber: "2" }]
+    });
+    await expect(
+      createActionHandlers(() => eda, new DrcRules(() => eda)).confirmedAction({
+        action: "mutation",
+        confirmation: prepared.confirmation,
+        params: { mutationId: prepared.mutationId }
+      })
+    ).rejects.toThrow(/active document changed/);
     expect(create).toHaveBeenCalledTimes(1);
   });
 

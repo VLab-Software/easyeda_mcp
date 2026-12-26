@@ -1,3 +1,5 @@
+import { modifyPart, toPartProperties } from "../partProperties.js";
+import { findDevice } from "../deviceLookup.js";
 import {
   apiError,
   ensureApi,
@@ -142,7 +144,11 @@ function matchComponent(rawComponents: unknown[], identifier: string): ResolvedC
       const componentType = rawComponentType !== undefined ? String(rawComponentType).trim() : undefined;
       const x = numeric(readComponentState(raw, ["getState_X"], ["x"])) ?? 0;
       const y = numeric(readComponentState(raw, ["getState_Y"], ["y"])) ?? 0;
-      const rawValue = readComponentState(raw, ["getState_Value"], ["value", "comment", "title"]);
+      const rawValue =
+        readComponentState(raw, ["getState_Value"], ["value"]) ??
+        (readComponentState(raw, ["getState_OtherProperty"], ["otherProperty"]) as Record<string, unknown> | undefined)
+          ?.Value ??
+        readComponentState(raw, [], ["comment", "title"]);
       const value = rawValue !== undefined ? String(rawValue) : undefined;
       const rawFootprint = readComponentState(raw, ["getState_Footprint"], ["footprint", "package"]);
       const footprint = extractFootprintName(rawFootprint);
@@ -486,15 +492,24 @@ export async function prepareSchematicComponentMutation(
     const x = Number(params.x);
     const y = Number(params.y);
     const designator = params.designator ? String(params.designator).trim() : undefined;
+    if (params.footprint !== undefined) toPartProperties({ footprint: params.footprint });
+    const extra = toPartProperties({
+      ...(isRecord(params.properties) ? params.properties : {}),
+      ...(designator ? { designator } : {}),
+      ...(params.value !== undefined ? { value: String(params.value).trim() } : {})
+    });
+    const device = typeof params.device === "string" ? await findDevice(eda, params.device) : params.device;
+    const deviceName = String(device.name ?? params.device.name ?? "device_object");
     const rotation = isNumber(params.rotation) ? Number(params.rotation) : 0;
     const mirror = Boolean(params.mirror);
 
     const operation = {
       action: "createComponent",
-      device: params.device,
+      device,
       x,
       y,
       designator,
+      properties: extra,
       subPartName: params.subPartName ? String(params.subPartName) : undefined,
       rotation,
       mirror,
@@ -510,16 +525,18 @@ export async function prepareSchematicComponentMutation(
     const preview = {
       before: { device: null, x: null, y: null },
       requestedAfter: {
-        device: typeof params.device === "string" ? params.device : (params.device.name ?? "device_object"),
+        device: deviceName,
+        ...(typeof params.device === "string" ? { searchedFor: params.device } : {}),
         x,
         y,
         designator,
+        ...extra,
         rotation,
         mirror
       },
-      changedKeys: ["device", "x", "y", ...(designator ? ["designator"] : [])],
+      changedKeys: ["device", "x", "y", ...Object.keys(extra)],
       scope: `document:${currentTarget.documentId ?? "active"}`,
-      impact: `Creates new component at (${x}, ${y}) with device "${typeof params.device === "string" ? params.device : "custom"}"${designator ? ` designator ${designator}` : ""}.`
+      impact: `Creates new component at (${x}, ${y}) with device "${deviceName}"${typeof params.device === "string" ? ` (found for "${params.device}")` : ""}${designator ? ` designator ${designator}` : ""}.`
     };
 
     const record = extensionMutations.prepare({
@@ -631,15 +648,16 @@ export async function prepareSchematicComponentMutation(
 
     const comp = await findComponentInSchematic(api, componentId);
     assertRegularComponentSubtype(comp, "update");
-    const properties = isRecord(params.properties) ? { ...params.properties } : {};
+    const requested: Record<string, unknown> = isRecord(params.properties) ? { ...params.properties } : {};
 
-    if (params.designator !== undefined) properties.designator = String(params.designator).trim();
-    if (params.value !== undefined) properties.value = String(params.value).trim();
-    if (params.footprint !== undefined) properties.footprint = String(params.footprint).trim();
-    if (isNumber(params.rotation)) properties.rotation = Number(params.rotation);
-    if (typeof params.mirror === "boolean") properties.mirror = params.mirror;
+    if (params.designator !== undefined) requested.designator = String(params.designator).trim();
+    if (params.value !== undefined) requested.value = String(params.value).trim();
+    if (params.footprint !== undefined) requested.footprint = String(params.footprint).trim();
+    if (isNumber(params.rotation)) requested.rotation = Number(params.rotation);
+    if (typeof params.mirror === "boolean") requested.mirror = params.mirror;
 
-    const changedKeys = Object.keys(properties);
+    const properties = toPartProperties(requested);
+    const changedKeys = Object.keys(requested);
     if (changedKeys.length === 0) {
       throw apiError("invalid_params", "No properties provided to update.");
     }
@@ -844,7 +862,7 @@ export async function prepareSchematicComponentMutation(
 
   throw apiError(
     "unsupported_action",
-    `Unsupported schematic component mutation action "${action}". Use 'create', 'move', 'update', 'delete', 'createShortCircuitFlag', or 'createCbbSymbol'.`
+    `Unsupported schematic component mutation action "${action}". Use 'create', 'move', 'update', 'delete', 'replaceDevice', 'setNoConnect', 'createShortCircuitFlag', or 'createCbbSymbol'.`
   );
 }
 
@@ -858,32 +876,8 @@ export async function executeSchematicComponentMutation(
   if (op.action === "createComponent") {
     ensureApi("sch_PrimitiveComponent", "create", eda);
 
-    let deviceObj: unknown = op.device;
-    if (typeof op.device === "string") {
-      const searchFn = eda.lib_Device?.search ?? eda.lib_Search?.search;
-      if (!searchFn) {
-        throw apiError("capability_unavailable", "Device search (lib_Device.search) is unavailable to resolve device.");
-      }
-      const searchResult = toArray(await searchFn(op.device));
-      if (searchResult.length === 0) {
-        throw apiError("device_not_found", `Device matching query "${op.device}" was not found in library.`);
-      }
-      deviceObj = searchResult[0];
-      if (
-        isRecord(deviceObj) &&
-        deviceObj.uuid &&
-        !deviceObj.libraryUuid &&
-        eda.lib_LibrariesList?.getSystemLibraryUuid
-      ) {
-        const sysLibUuid = await optionalCall(() => eda.lib_LibrariesList.getSystemLibraryUuid());
-        if (typeof sysLibUuid === "string" && sysLibUuid) {
-          deviceObj = { ...deviceObj, libraryUuid: sysLibUuid };
-        }
-      }
-    }
-
     const comp = await eda.sch_PrimitiveComponent.create(
-      deviceObj,
+      op.device,
       op.x,
       op.y,
       op.subPartName,
@@ -904,8 +898,15 @@ export async function executeSchematicComponentMutation(
       throw apiError("creation_failed", "Component create call completed without returning a valid primitive ID.");
     }
 
-    if (op.designator && eda.sch_PrimitiveComponent.modify) {
-      await eda.sch_PrimitiveComponent.modify(createdPrimitiveId, { designator: op.designator });
+    if (Object.keys(op.properties ?? {}).length > 0) {
+      try {
+        await modifyPart(eda, createdPrimitiveId, op.properties);
+      } catch (error) {
+        throw apiError(
+          "readback_verification_failed",
+          `The part was placed as ${createdPrimitiveId} and is still there, but: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
     }
 
     // Readback verification
@@ -981,7 +982,7 @@ export async function executeSchematicComponentMutation(
 
   if (op.action === "updateComponent") {
     ensureApi("sch_PrimitiveComponent", "modify", eda);
-    await eda.sch_PrimitiveComponent.modify(op.primitiveId, op.properties);
+    await modifyPart(eda, op.primitiveId, op.properties);
 
     // Readback verification
     const readback = await findComponentInSchematic(api, op.primitiveId);

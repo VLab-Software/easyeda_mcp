@@ -54,7 +54,7 @@ function rotate([x, y]: Point, degrees: number): Point {
   return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
 }
 
-function planLayer(value: unknown, fallback: number): number {
+export function planLayer(value: unknown, fallback: number): number {
   if (value === undefined) return fallback;
   const id = Number(value);
   if (Number.isFinite(id)) return id;

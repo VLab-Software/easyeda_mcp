@@ -133,7 +133,7 @@ describe("pcbBatchMutations", () => {
       .mockResolvedValueOnce({ getState_PrimitiveId: () => "trk-1" })
       .mockResolvedValueOnce(undefined);
     const track = { type: "createTrack", startX: 0, startY: 0, endX: 5, endY: 5 };
-    const { apply } = await run(setup({ pcb_PrimitiveLine: { create } }), [track, track]);
+    const { apply } = await run(setup({ pcb_PrimitiveLine: { create } }), [track, { ...track, startX: 50 }]);
     await expect(apply()).rejects.toThrow(/operations\[1\].*NOT rolled back.*trk-1/);
   });
 
@@ -146,6 +146,104 @@ describe("pcbBatchMutations", () => {
       { type: "createTrack", points: [0, 0, 10, 0, 10, 10] }
     ]);
     await expect(apply()).rejects.toThrow(/left behind: \["seg-1"\]/);
+  });
+
+  /** A board with a line list that grows as the batch draws. */
+  function board(extra: Record<string, any> = {}) {
+    const drawn: number[][] = [];
+    const calls: string[] = [];
+    const create = vi.fn(async (_net: string, _layer: number, ...place: number[]) => {
+      calls.push("draw");
+      drawn.push(place.slice(0, 4));
+      return { getState_PrimitiveId: () => `t${drawn.length}` };
+    });
+    return { drawn, calls, create, eda: setup({ pcb_PrimitiveLine: { create, getAll: async () => [] }, ...extra }) };
+  }
+
+  it("draws tracks already cut at a branch and joined, so that one undo removes them", async () => {
+    const { drawn, eda } = board();
+    const track = { type: "createTrack", net: "A", layer: 1 };
+    const { apply } = await run(eda, [
+      { ...track, points: [0, 0, 50, 0] },
+      { ...track, points: [30, 40, 30, 0] },
+      { ...track, points: [50, 0, 100, 0] }
+    ]);
+    const { after } = await apply();
+    expect(drawn).toEqual([
+      [30, 40, 30, 0],
+      [0, 0, 30, 0],
+      [30, 0, 100, 0]
+    ]);
+    // A joined piece belongs to every operation that asked for a part of it.
+    expect(after.results.map((r: any) => [r.index, r.ok, r.primitiveIds])).toEqual([
+      [0, true, ["t2", "t3"]],
+      [1, true, ["t1"]],
+      [2, true, ["t3"]]
+    ]);
+    expect(after).toMatchObject({ succeeded: 3, failed: 0 });
+  });
+
+  it("does not join tracks that differ in width, lock, layer or net", async () => {
+    const { drawn, eda } = board();
+    const track = { type: "createTrack", net: "A", layer: 1, points: [0, 0, 50, 0] };
+    const next = { ...track, points: [50, 0, 100, 0] };
+    const { apply } = await run(eda, [
+      track,
+      { ...next, lineWidth: 20 },
+      { ...track, layer: "BottomLayer" },
+      { ...next, layer: "BottomLayer", primitiveLock: true },
+      { ...next, net: "B" },
+      { ...track, layer: "Inner1" }
+    ]);
+    const { after } = await apply();
+    expect(drawn).toHaveLength(6);
+    expect(after.results.map((r: any) => r.primitiveIds.length)).toEqual([1, 1, 1, 1, 1, 1]);
+  });
+
+  it("draws the tracks after the pads and moves of the batch, and before the copper is rebuilt", async () => {
+    const calls: string[] = [];
+    const { calls: draws, eda } = board({
+      pcb_PrimitiveComponent: {
+        getAll: async () => [{ primitiveId: "c1", designator: "R1", x: 0, y: 0, layer: 1 }],
+        modify: async () => (calls.push(`move after ${draws.length}`), true)
+      },
+      pcb_PrimitivePour: { rebuildAllCopperRegions: async () => void calls.push(`rebuild after ${draws.length}`) }
+    });
+    const { apply } = await run(eda, [
+      { type: "createTrack", net: "A", points: [0, 0, 50, 0] },
+      { type: "moveComponent", component: "R1", x: 5, y: 5 },
+      { type: "rebuildCopper" }
+    ]);
+    const { after } = await apply();
+    expect(calls).toEqual(["move after 0", "rebuild after 1"]);
+    expect(after.results.map((r: any) => r.index)).toEqual([0, 1, 2]);
+  });
+
+  it("goes on after a refused track when asked, and names the operation it belongs to", async () => {
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ getState_PrimitiveId: () => "t2" });
+    const track = { type: "createTrack", net: "A" };
+    const eda = setup({ pcb_PrimitiveLine: { create } });
+    const prepared = await preparePcbBatchMutation(() => eda, {
+      stopOnError: false,
+      operations: [
+        { ...track, points: [0, 0, 50, 0] },
+        { ...track, points: [0, 90, 50, 90] }
+      ]
+    });
+    const actions = createActionHandlers(() => eda, new DrcRules(() => eda));
+    const { after } = (await actions.confirmedAction({
+      action: "mutation",
+      confirmation: prepared.confirmation,
+      params: { mutationId: prepared.mutationId }
+    })) as Record<string, any>;
+    expect(after).toMatchObject({ succeeded: 1, failed: 1 });
+    expect(after.results).toMatchObject([
+      { index: 0, ok: false },
+      { index: 1, ok: true, primitiveIds: ["t2"] }
+    ]);
   });
 
   it("refuses a segment with no length and explains one the editor throws on", async () => {
