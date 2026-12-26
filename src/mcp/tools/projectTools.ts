@@ -9,7 +9,7 @@ export function registerProjectTools(server: McpServer, bridge: EditorClient): v
     name: "easyeda_get_project_structure",
     title: "Get Full Project Structure & Assembly Variants",
     description:
-      "Inspect the complete EasyEDA Pro project hierarchy (project metadata, boards, schematics, schematic pages, PCBs, front panels, assembly variants, and editor version/edition) via eda.dmt_Project, eda.dmt_Board, eda.dmt_Schematic, eda.dmt_Pcb, eda.dmt_Panel, and eda.sys_Environment.",
+      "Inspect the complete EasyEDA Pro project hierarchy (project metadata, boards, schematics, schematic pages, PCBs, front panels, assembly variants, and editor version/edition).",
     method: "getProjectStructure",
     inputSchema: {
       includeAssemblyVariants: z.boolean().default(true),
@@ -53,7 +53,7 @@ export function registerProjectTools(server: McpServer, bridge: EditorClient): v
     {
       title: "Prepare Schematic Annotation or Title Block Mutation",
       description:
-        "Stage creating, modifying, or deleting schematic text notes, functional block rectangles, polygons, or updating the schematic sheet title block (via eda.dmt_Schematic.modifySchematicPageTitleBlock). Requires confirmation via easyeda_confirmed_action.",
+        "Stage creating, modifying, or deleting schematic text notes, functional block rectangles, polygons, or updating the schematic sheet title block. Requires confirmation via easyeda_confirmed_action.",
       inputSchema: {
         action: z.enum([
           "createText",
@@ -123,7 +123,7 @@ export function registerProjectTools(server: McpServer, bridge: EditorClient): v
     {
       title: "Prepare Project, Board, Schematic, PCB or Panel Mutation",
       description:
-        "Stage creating/opening/bootstrapping a brand-new EasyEDA Pro project from scratch, or creating/renaming/reordering/deleting schematics, schematic pages, PCBs, panels, boards, or updating project description via eda.dmt_Project, eda.dmt_Schematic, eda.dmt_Pcb, eda.dmt_Panel, and eda.dmt_Board. Use action='bootstrapProject' to create a project + schematic + PCB + board and open the schematic in a single confirmed step. Requires confirmation via easyeda_confirmed_action.",
+        "Stage creating/opening/bootstrapping a brand-new EasyEDA Pro project from scratch, or creating/renaming/reordering/deleting schematics, schematic pages, PCBs, panels, boards, or updating the project description. Use action='bootstrapProject' to create a project + schematic + PCB + board and open the schematic in a single confirmed step. Requires confirmation via easyeda_confirmed_action.",
       inputSchema: {
         action: z.enum([
           "createProject",

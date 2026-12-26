@@ -436,5 +436,45 @@ describe("pcbExternalImportMutations", () => {
         "PCB track creation API (pcb_PrimitiveTrack.create / pcb_PrimitiveLine.create) is unavailable."
       );
     });
+
+    it("draws a track already cut where a branch or a pad of the board touches it", async () => {
+      const drawn: number[][] = [];
+      const lines = [{ primitiveId: "old", net: "A", layer: 1, startX: 80, startY: 0, endX: 80, endY: 50 }];
+      const eda = {
+        pcb_PrimitivePad: { getAll: async () => [{ net: "A", layer: 12, x: 60, y: 0 }] },
+        pcb_PrimitiveLine: {
+          getAll: async () => [...lines, ...drawn],
+          create: async (_net: string, _layer: number, ...ends: number[]) => {
+            drawn.push(ends.slice(0, 4).map((value) => Math.round(value)));
+            return `new-${drawn.length}`;
+          }
+        }
+      };
+      const tracks = [
+        [0, 0, 100, 0],
+        [30, 0, 30, 40]
+      ].map(([a, b, c, d]) => ({
+        net: "A",
+        layer: 1,
+        width: 10,
+        points: [
+          [a, b],
+          [c, d]
+        ] as Array<[number, number]>
+      }));
+      const prepared: any = await preparePcbExternalImportMutation(() => eda, {
+        format: "calculated",
+        plan: { tracks, remove: { tracks: ["old"], arcs: [], vias: [] } } as any
+      });
+      expect(prepared.preview.tracksToCreate).toBe(4);
+      const { operation } = extensionMutations.get(prepared.mutationId) as any;
+      await executePcbExternalImportMutation(() => eda, { ...operation, remove: undefined });
+      expect(drawn).toEqual([
+        [0, 0, 30, 0],
+        [60, 0, 100, 0],
+        [30, 0, 30, 40],
+        [30, 0, 60, 0]
+      ]);
+    });
   });
 });

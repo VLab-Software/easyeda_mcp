@@ -28,7 +28,21 @@ flowchart LR
 | **DRC Contracts** | `src/drc/contracts.ts` | Shared browser-safe Zod schemas and canonical JSON validation for PCB design rule operations. |
 | **Extension Host** | `extension/src/index.ts` | Connects via `eda.sys_WebSocket`, reports active document metadata, and routes bridge RPC methods to `eda.*` APIs. |
 | **DRC Handler** | `extension/src/drcRules.ts` | Reads `eda.pcb_Drc` surfaces, stages immutable previews with 15-minute TTL, verifies PCB identity, and performs readback checks. |
+| **PCB Router and Placer** | `src/pcb/` | Calculates routes (`router.ts`) and part positions (`placer.ts`) from a board model, and stages the result as one change (`plan.ts`). `geometry.ts` is shared with the extension's plan check, and `joints.ts` with its imports. |
+| **Board Model** | `extension/src/pcbPlanModel.ts` | Reads the copper, parts, rules and layers of the open PCB for that calculation. Read only. |
 | **Release Identity** | `src/version.ts` | Single source of truth for server (`1.1.0`), extension (`0.2.0`), and bridge protocol (`0.1.0`) versions, verified in `src/version.test.ts`. |
+
+## Why the Server Has Its Own Router
+
+The alternative was to drive an external router, such as Freerouting, through Specctra files. The router is built in because:
+
+- Nothing else has to be installed or started, and no board data leaves the process.
+- It reads the board's real rules. The DSN that EasyEDA Pro writes asks for less clearance than the board does, and cannot be trusted alone.
+- The calculation is a pure function with unit tests, it runs in the server (not in the EasyEDA sandbox, where it would freeze the editor), and its result goes through the same preview, spacing check, confirmation and undo step as every other change.
+
+An external router remains possible: `easyeda_export_eda_interop` writes the DSN and `easyeda_prepare_pcb_external_import` reads the SES.
+
+The router searches a grid with 45 degree steps (A\*), lets a net cross routes that it drew before at a price, and then routes the crossed nets again (rip-up and reroute). The placer uses simulated annealing on the estimated wire length, followed by a step that removes every overlap.
 
 ## Request Lifecycle
 

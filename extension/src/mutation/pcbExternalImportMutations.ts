@@ -3,11 +3,13 @@ import { createPcbSegment, isCopperLayer, MM_PER_MIL, readState } from "../pcbNa
 import { checkPcbPlan, describePlanCheck, type PlanCheck } from "../pcbPlanBoard.js";
 import { readSpecctraSession, sessionOffset, type SessionPlacement } from "./specctraSession.js";
 import { apiError, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
+import { settleTracks, type Joint } from "../../../src/pcb/joints.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
 
-export type ExternalImportFormat = "specctra_ses" | "easyeda_router_json" | "easyeda_layout_json" | "dxf";
+export type ExternalImportFormat =
+  "specctra_ses" | "easyeda_router_json" | "easyeda_layout_json" | "dxf" | "calculated";
 
 export interface ParsedTrackSegment {
   net: string;
@@ -64,7 +66,17 @@ export interface ParsedExternalData {
   skippedWires?: number;
 }
 
+/** Routes and part positions that the server calculated, in mil. */
+export interface CalculatedPlan {
+  tracks?: Array<{ net: string; layer: number; width: number; points: Array<[number, number]> }>;
+  vias?: Array<{ net: string; x: number; y: number; diameter: number; holeDiameter: number }>;
+  placements?: Array<{ designator: string; x: number; y: number; rotation: number }>;
+  /** Routes that the plan replaces. */
+  remove?: Partial<OldRoutes>;
+}
+
 export interface PrepareExternalImportParams {
+  plan?: CalculatedPlan;
   format?: ExternalImportFormat;
   content?: string;
   filePath?: string;
@@ -627,6 +639,50 @@ function shiftParsed(data: ParsedExternalData, dx: number, dy: number): ParsedEx
   };
 }
 
+function parseCalculatedPlan(plan: CalculatedPlan): ParsedExternalData {
+  const tracks = (plan.tracks ?? []).flatMap(({ net, layer, width, points }) =>
+    points.slice(1).map(([endX, endY], index) => {
+      const [startX, startY] = points[index];
+      return { net, layer, width, startX, startY, endX, endY };
+    })
+  );
+  const vias = (plan.vias ?? []).map(({ holeDiameter, ...via }) => ({ ...via, hole: holeDiameter }));
+  const placements = plan.placements ?? [];
+  const xs = [
+    ...tracks.flatMap((track) => [track.startX, track.endX]),
+    ...[...vias, ...placements].map((item) => item.x)
+  ];
+  const ys = [
+    ...tracks.flatMap((track) => [track.startY, track.endY]),
+    ...[...vias, ...placements].map((item) => item.y)
+  ];
+  const numbers = [
+    ...xs,
+    ...ys,
+    ...tracks.map((track) => track.width),
+    ...vias.flatMap((via) => [via.diameter, via.hole])
+  ];
+  if (![...numbers, ...placements.map((item) => item.rotation)].every(Number.isFinite)) {
+    throw apiError("invalid_params", "The calculated plan has a value that is not a number.");
+  }
+  const lowest = (values: number[]): number => values.reduce((a, b) => Math.min(a, b), Infinity);
+  const highest = (values: number[]): number => values.reduce((a, b) => Math.max(a, b), -Infinity);
+  return scaleParsed(
+    {
+      format: "calculated",
+      tracks,
+      vias,
+      placements,
+      lines: [],
+      nets: [...new Set([...tracks, ...vias].map((item) => item.net))],
+      layers: [...new Set(tracks.map((track) => String(track.layer)))],
+      boundingBox: { minX: lowest(xs), minY: lowest(ys), maxX: highest(xs), maxY: highest(ys) },
+      totalPrimitives: tracks.length + vias.length + placements.length
+    },
+    MM_PER_MIL
+  );
+}
+
 /** Moves the routes of a Specctra session to where the board really is. */
 async function alignSession(
   eda: EasyEdaApi,
@@ -714,9 +770,46 @@ async function checkRoutes(
           { type: "deleteVia", primitiveIds: remove.vias }
         ]
       : []),
+    ...(data.format === "calculated"
+      ? mil.placements.map(({ designator, ...place }) => ({ type: "moveComponent", component: designator, ...place }))
+      : []),
     ...mil.tracks.map(({ width, ...track }) => ({ type: "createTrack", ...track, lineWidth: width })),
     ...mil.vias.map(({ hole, ...via }) => ({ type: "createVia", ...via, holeDiameter: hole }))
   ]);
+}
+
+/** Joins, cuts and orders the new tracks as the editor would, so that one undo removes them all. */
+async function settleOnBoard(
+  eda: EasyEdaApi,
+  data: ParsedExternalData,
+  remove: OldRoutes
+): Promise<ParsedExternalData> {
+  if (data.tracks.length === 0) return data;
+  const removed = new Set([...remove.tracks, ...remove.vias]);
+  const read = async (className: string, fields: string[]): Promise<any[]> =>
+    toArray(await optionalCall(() => eda[className]?.getAll?.()))
+      .map((raw) =>
+        Object.fromEntries(
+          ["primitiveId", "net", ...fields].map((field) => [
+            field,
+            readState(raw, `getState_${field[0].toUpperCase()}${field.slice(1)}`, field)
+          ])
+        )
+      )
+      .filter((item) => !removed.has(String(item.primitiveId)));
+  const mil = scaleParsed(data, 1 / MM_PER_MIL);
+  const lines = await read("pcb_PrimitiveLine", ["layer", "startX", "startY", "endX", "endY"]);
+  const pads = await read("pcb_PrimitivePad", ["layer", "x", "y"]);
+  const vias = await read("pcb_PrimitiveVia", ["x", "y"]);
+  const tracks = settleTracks(
+    mil.tracks.map((track) => ({ ...track, layer: Number(track.layer) })),
+    [...pads, ...vias.map((via) => ({ ...via, layer: 12 }))] as Joint[],
+    lines.map((line) => ({ ...line, width: 0 }))
+  );
+  return scaleParsed(
+    { ...mil, tracks, totalPrimitives: data.totalPrimitives - data.tracks.length + tracks.length },
+    MM_PER_MIL
+  );
 }
 
 /** A DSN carries the existing routes and the router sends them back, so the same track would be drawn twice. */
@@ -808,28 +901,37 @@ export async function preparePcbExternalImportMutation(
   }
 
   // Parse and validate the payload
-  const file = validateAndParseExternalContent(params.format, params.content ?? "", {
-    targetLayer: params.targetLayer,
-    layerMapping: params.layerMapping,
-    netMapping: params.netMapping,
-    unit: params.unit
-  });
+  const file =
+    params.format === "calculated"
+      ? parseCalculatedPlan(params.plan ?? {})
+      : validateAndParseExternalContent(params.format, params.content ?? "", {
+          targetLayer: params.targetLayer,
+          layerMapping: params.layerMapping,
+          netMapping: params.netMapping,
+          unit: params.unit
+        });
 
   if (file.totalPrimitives === 0) {
     throw apiError("empty_import", `No valid geometry primitives found in ${params.format} content.`);
   }
 
   const {
-    data: parsed,
+    data: aligned,
     warnings,
     remove
   } = params.format === "specctra_ses"
     ? await alignSession(eda, file, params.replaceExistingRoutes === true)
-    : { data: file, warnings: [], remove: { tracks: [], arcs: [], vias: [] } };
+    : {
+        data: file,
+        warnings: [],
+        remove: { tracks: [], arcs: [], vias: [], ...(params.format === "calculated" ? params.plan?.remove : {}) }
+      };
 
-  if (parsed.totalPrimitives === 0) {
+  if (aligned.totalPrimitives === 0) {
     throw apiError("empty_import", "Every route of the file is already on the board, so there is nothing to import.");
   }
+
+  const parsed = await settleOnBoard(eda, aligned, remove);
 
   const check = await checkRoutes(eda, parsed, remove);
 
@@ -867,7 +969,7 @@ export async function preparePcbExternalImportMutation(
     layersAffected: parsed.layers,
     boundingBox: { ...parsed.boundingBox, unit: "mm" },
     totalPrimitivesToImport: parsed.totalPrimitives,
-    impact: `Import ${parsed.totalPrimitives} external primitives (${parsed.tracks.length} tracks, ${parsed.vias.length} vias, ${parsed.placements.length} placements, ${parsed.lines.length} lines) onto active PCB.${warnings.length > 0 ? ` WARNING: ${warnings.join(" ")}` : ""}${describePlanCheck(check)}`,
+    impact: `${params.format === "calculated" ? "Apply" : "Import"} ${parsed.totalPrimitives} ${params.format === "calculated" ? "calculated" : "external"} primitives (${parsed.tracks.length} tracks, ${parsed.vias.length} vias, ${parsed.placements.length} placements, ${parsed.lines.length} lines) onto active PCB.${warnings.length > 0 ? ` WARNING: ${warnings.join(" ")}` : ""}${describePlanCheck(check)}`,
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(check ? { check } : {}),
     scope: `PCB: ${currentTarget.documentName ?? currentTarget.documentId ?? "active document"}`,
@@ -987,8 +1089,9 @@ async function runExternalImport(
         await eda.pcb_PrimitiveComponent.modify(primId, {
           x: plc.x,
           y: plc.y,
-          rotation: plc.rotation ?? targetComp.getState_Rotation?.() ?? 0,
-          layer: plc.layer ?? targetComp.getState_Layer?.() ?? 1
+          // Only what the file says: a part keeps its side of the board and its rotation otherwise.
+          ...(plc.rotation !== undefined ? { rotation: plc.rotation } : {}),
+          ...(plc.layer !== undefined ? { layer: plc.layer } : {})
         });
         modifiedComponents.push(plc.designator);
       } else {
@@ -1094,6 +1197,29 @@ async function runExternalImport(
   let finalViasCount = 0;
   if (eda.pcb_PrimitiveVia?.getAll) {
     finalViasCount = toArray(await optionalCall(() => eda.pcb_PrimitiveVia.getAll())).length;
+  }
+
+  // The editor has to report the calculated positions, or the routes would be judged against the wrong pads.
+  if (format === "calculated" && parsedData.placements.length > 0) {
+    const now = new Map(
+      toArray(await eda.pcb_PrimitiveComponent.getAll()).map((raw) => [
+        String(readState(raw, "getState_Designator", "designator") ?? "").toUpperCase(),
+        raw
+      ])
+    );
+    const misplaced: string[] = [];
+    for (const { designator, x, y, rotation } of parsedData.placements) {
+      const raw = now.get(designator.toUpperCase());
+      const read = (field: string): number => Number(readState(raw, `getState_${field}`, field.toLowerCase()));
+      const turn = Math.abs(((((read("Rotation") - (rotation ?? 0)) % 360) + 540) % 360) - 180);
+      if (!raw || !(Math.hypot(read("X") - x, read("Y") - y) < 0.1) || !(turn < 0.1)) misplaced.push(designator);
+    }
+    if (misplaced.length > 0) {
+      throw apiError(
+        "readback_incomplete",
+        `These parts are not where the plan puts them: ${misplaced.slice(0, 20).join(", ")}.`
+      );
+    }
   }
 
   const expectedTracks = parsedData.tracks.length;

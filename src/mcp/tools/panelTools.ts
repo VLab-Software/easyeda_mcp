@@ -8,7 +8,7 @@ export function registerPanelTools(server: McpServer, bridge: EditorClient): voi
     name: "easyeda_get_panel_snapshot",
     title: "Get Front Panel Snapshot",
     description:
-      "Inspect EasyEDA Pro Front Panel / Enclosure documents, dimensions, layers, and primitives (rectangles, ellipses, arcs, paths, texts, dimensions, images) via eda.dmt_Panel, eda.pnl_Document, eda.pnl_Layer, and eda.pnl_Primitive*.",
+      "Inspect EasyEDA Pro Front Panel / Enclosure documents, dimensions, layers, and primitives (rectangles, ellipses, arcs, paths, texts, dimensions, images).",
     method: "getPanelSnapshot",
     inputSchema: {
       includePrimitives: z.boolean().default(true),

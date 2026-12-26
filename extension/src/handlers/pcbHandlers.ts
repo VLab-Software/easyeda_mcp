@@ -24,6 +24,7 @@ import {
   fetchPcbLengthGroups,
   preparePcbNetConstraintMutation
 } from "../mutation/pcbNetConstraintMutations.js";
+import { readPcbPlanModel } from "../pcbPlanModel.js";
 import { preparePcbExternalImportMutation } from "../mutation/pcbExternalImportMutations.js";
 import { fetchPcbTracks, fetchPcbVias, preparePcbTrackViaMutation } from "../mutation/pcbTrackViaMutations.js";
 import {
@@ -919,6 +920,7 @@ export function createPcbHandlers(api: () => EasyEdaApi): Record<string, RpcHand
     prepareNetConstraint: (params: Record<string, any>) => preparePcbNetConstraintMutation(api, params),
     getPcb3dInspection: (params: Record<string, any>) => inspectPcb3d(api, params),
     getPcb3dView: (params: Record<string, any>) => fetchPcb3dView(api, params),
+    getPcbPlanModel: (params: Record<string, any>) => readPcbPlanModel(api, params),
     preparePcbExternalImport: (params: Record<string, any>) => preparePcbExternalImportMutation(api, params)
   };
 }

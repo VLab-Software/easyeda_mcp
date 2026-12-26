@@ -721,19 +721,24 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId
 
 **Scope:** PCB Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
 
-Prepares native auto-routing or destructive unrouting of copper tracks and vias on the active PCB canvas. Supported actions:
+Prepares routing or destructive unrouting of copper tracks and vias on the active PCB canvas. Supported actions:
+- `route`: Calculates the routes with the router of this server, without changing the board. The preview says which nets it connects, which stay open and what the spacing check found; the routes are drawn only after the confirmation, in one undo step.
 - `autoroute`: Routes traces natively for specified nets or all unrouted nets, preserving or rebuilding existing routes.
 - `unroute`: **Destructive operation** that clears and deletes routed tracks and vias for specified nets or across the entire board.
 
 Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId>`, and structured `preview` with baseline routing metrics, target scope, and expected changes. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action`.
 
+**The router of `route`.** It uses the board's own rules: spacing (also of nets with a rule of their own), hole distance, track width per net and via size. It works on 1, 2 or more signal layers, avoids keepouts, cut-outs and the board edge, moves its own routes out of the way when a net has no free path, and connects nets with a copper zone through a via next to each pad. Existing routes stay where they are unless `keepExistingRoutes` is false, which replaces the unlocked ones of the chosen nets in the same step. It takes up to about 40 seconds. Limits: it does not match lengths or route differential pairs side by side (the preview names those nets), and it does not know about current, return paths or noise. Route such nets first by hand or with `netWidths`, then let it do the rest. Rebuild the copper zones and run the DRC afterwards.
+
 On EasyEDA Pro 4.1.79 and later, `autoroute` runs in the background. `easyeda_confirmed_action` answers with status `running` as soon as the job starts. Poll `easyeda_get_mutation_result` for `progress` (0 to 100) until the status is `applied`, `failed` or `canceled`, and use `easyeda_cancel_mutation` to stop it. The editor shows temporary tracks while it works; they stay only if the job completes. Until then other changes are refused with `mutation_busy`, and the PCB should stay the open document. Opening another one does not stop the job, but its progress cannot be read: `progress.state` is `waiting_for_pcb` until you go back. `applied` does not mean fully routed: read `completionPercent` and `unroutedNetNames`. Older versions wait for the autorouter and answer `unknown` after 45 s. The autorouter needs a closed board outline, and a larger board can take many minutes.
 
 **Parameters:**
-- **`action`** (`"autoroute" | "unroute"`, **required**): The routing operation to stage.
+- **`action`** (`"route" | "autoroute" | "unroute"`, **required**): The routing operation to stage.
 - **`nets`** (`string[]`, _optional_): Explicit list of net names to route or unroute (e.g. `["GND", "VCC"]`). If omitted, targets all nets.
 - **`ignoreNets`** (`string[]`, _optional_): List of net names to exclude from autorouting.
 - **`keepExistingRoutes`** (`boolean`, _optional_, default: `true`): Whether to preserve existing tracks during autorouting.
+- **`layers`** (`number[]`, _optional_): `route` only. Layer ids to use: 1 top, 2 bottom, 15 and up for inner layers. Default: every signal layer; planes are never used for tracks.
+- **`netWidths`** (`object`, _optional_): `route` only. Track width in mil per net, such as `{"VIN": 60}`. Where it does not fit, the net gets a thinner track and the preview says so.
 - **`optimization`** (`"completion" | "speed" | "ultra_fast"`, _optional_): What the autorouter aims for; EasyEDA Pro uses `completion` by default. `ultra_fast` needs 4.1.106 or later, always routes every net, and refuses `nets` and `ignoreNets`.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
@@ -744,13 +749,19 @@ On EasyEDA Pro 4.1.79 and later, `autoroute` runs in the background. `easyeda_co
 
 **Scope:** PCB Mutation RPC (`readOnlyHint: false`, `destructiveHint: true`, default timeout: `30000` ms)
 
-Prepares native component auto-placement/auto-layout on the active PCB canvas within the board outline. Arranges components automatically based on schematic connectivity, spacing rules, and board dimensions without applying changes directly.
+Prepares the placement of the parts of the active PCB. Supported actions:
+- `arrange`: Calculates the positions with the placer of this server. It shortens the connections, leaves no overlaps, keeps parts away from the board edge, cut-outs and areas without components, puts bypass capacitors next to supply pins, and keeps every part on its side of the board. The preview lists the new positions and the estimated wire length before and after. It takes up to about 20 seconds.
+- `autolayout`: Runs the native auto-layout of EasyEDA Pro on the whole board.
 
-Returns `mutationId`, exact confirmation token `CONFIRM pcb:autolayout <mutationId>`, and structured `preview`. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action`.
+`arrange` only knows connections and sizes. Put connectors, switches, antennas and hot or noisy parts where they belong first, name them in `keep`, and check the result. Existing tracks do not follow the parts.
+
+Returns `mutationId`, an exact confirmation token, and structured `preview`. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action`.
 
 **Parameters:**
-- **`action`** (`"autolayout"`, _optional_, default: `"autolayout"`): The layout operation to stage.
-- **`components`** (`string[]`, _optional_): Explicit array of component designators to arrange (e.g. `["U1", "R1"]`). If omitted, arranges all unlocked components.
+- **`action`** (`"arrange" | "autolayout"`, _optional_, default: `"autolayout"`): The layout operation to stage.
+- **`components`** (`string[]`, _optional_): `arrange` only. Designators of the parts to move (e.g. `["U1", "R1"]`). Default: all unlocked parts. EasyEDA Pro always arranges the whole board, so `autolayout` refuses it.
+- **`keep`** (`string[]`, _optional_): `arrange` only. Designators of the parts that stay where they are.
+- **`spacing`** (`number`, _optional_, default: `20`): `arrange` only. Distance between parts in mil.
 - **`target`** (`object`, _optional_): Expected document target specification to assert against active canvas.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
@@ -1090,7 +1101,7 @@ Validates and stages external layout or routing geometries into a safe 2-phase m
 
 EasyEDA Pro writes a smaller clearance in the net classes of the DSN than the board asks for. The export raises it to the largest routing clearance of the rule of each net, and reports how many nets changed in `clearancesRaised`. A `.dsn` exported from the editor menu does not have this correction.
 
-The DSN has its own origin, so the import uses the parts in the `.ses` to put the routes in place. It refuses the file with `placement_mismatch` when parts were moved after the export, and with `unknown_layer` when a layer needs `layerMapping`. Routes that are already on the board, and pieces that the file repeats, are not drawn again. The preview has a `check` with the spacing violations, open nets and loose copper that the import would leave. The `.ses` does not carry the hole size of a via, so the hole is half of its diameter. The import is one undo step.
+The DSN has its own origin, so the import uses the parts in the `.ses` to put the routes in place. It refuses the file with `placement_mismatch` when parts were moved after the export, and with `unknown_layer` when a layer needs `layerMapping`. Routes that are already on the board, and pieces that the file repeats, are not drawn again. The preview has a `check` with the spacing violations, open nets and loose copper that the import would leave. The `.ses` does not carry the hole size of a via, so the hole is half of its diameter. The import is one undo step. Tracks are joined and cut before they are drawn, where the editor would do it, so their number can differ from the file.
 
 ---
 
@@ -1591,6 +1602,8 @@ Edits and deletions show the current values in `preview.before.editedRoutes` and
 The check warns and does not block. It does not replace `easyeda_run_drc` after the change.
 
 On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back, and the error says whether the editor confirmed the rollback. On older versions the error lists what was already applied.
+
+The editor cuts a track where another one of the same net touches it, and joins tracks that continue each other. Undoing a batch that drew such tracks can leave the cut or joined pieces on the board, so check it after the undo. The `route` action and the imports draw their tracks already cut and joined, and do not have this problem.
 
 ---
 

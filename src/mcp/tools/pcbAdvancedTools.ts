@@ -9,7 +9,7 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
     name: "easyeda_get_pcb_stackup",
     title: "Get PCB Physical Stackup",
     description:
-      "Inspect the active PCB physical layer stackup (copper thickness, dielectric thickness, material, dielectric constant Er, copper layer count) via eda.pcb_Layer.getStackup and getCurrentPhysicalStackingConfiguration.",
+      "Inspect the active PCB physical layer stackup (copper thickness, dielectric thickness, material, dielectric constant Er, copper layer count).",
     method: "getPcbStackup",
     inputSchema: {
       includeAllConfigurations: z.boolean().default(false),
@@ -39,7 +39,7 @@ export function registerPcbAdvancedTools(server: McpServer, bridge: EditorClient
     name: "easyeda_get_pcb_annotations",
     title: "Get PCB Silkscreen Strings, Dimensions & Fills",
     description:
-      "Inspect PCB silkscreen/copper text strings (eda.pcb_PrimitiveString), mechanical dimensions (eda.pcb_PrimitiveDimension), solid fills (eda.pcb_PrimitiveFill), and images (eda.pcb_PrimitiveImage). Set includeComponentTexts to list the designator texts of the components with position, rotation, size and bounds; change them with modifyComponentText in easyeda_prepare_pcb_batch.",
+      "Inspect PCB silkscreen/copper text strings, mechanical dimensions, solid fills, and images. Set includeComponentTexts to list the designator texts of the components with position, rotation, size and bounds; change them with modifyComponentText in easyeda_prepare_pcb_batch.",
     method: "getPcbAnnotations",
     inputSchema: {
       layer: z.union([z.number(), z.string()]).optional(),

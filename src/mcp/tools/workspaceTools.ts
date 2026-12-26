@@ -39,7 +39,7 @@ export function registerWorkspaceTools(server: McpServer, bridge: EditorClient):
     {
       title: "Set or Clear Canvas Indicator Markers",
       description:
-        "Draw or clear non-destructive visual review indicator markers (points, circles, rectangles, lines, arcs) directly on the EasyEDA Pro schematic or PCB canvas via eda.dmt_EditorControl.generateIndicatorMarkers / removeIndicatorMarkers.",
+        "Draw or clear non-destructive visual review indicator markers (points, circles, rectangles, lines, arcs) directly on the EasyEDA Pro schematic or PCB canvas.",
       inputSchema: {
         action: z.enum(["set", "clear"]).default("set"),
         markers: z.array(IndicatorMarkerSchema).max(200).optional(),
@@ -73,7 +73,7 @@ export function registerWorkspaceTools(server: McpServer, bridge: EditorClient):
     {
       title: "Cross-Probe and Select Primitives",
       description:
-        "Programmatically select or cross-probe components, pins, nets, or primitive IDs on the schematic or PCB canvas via eda.sch_SelectControl / eda.pcb_SelectControl, with optional zoom-to-selection or clear.",
+        "Programmatically select or cross-probe components, pins, nets, or primitive IDs on the schematic or PCB canvas, with optional zoom-to-selection or clear.",
       inputSchema: {
         scope: z.enum(["auto", "schematic", "pcb"]).default("auto"),
         clear: z.boolean().default(false),
