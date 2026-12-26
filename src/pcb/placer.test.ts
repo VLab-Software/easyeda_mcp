@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Point } from "./geometry.js";
 import { placeParts, type Part, type PlacementModel, type PlacementResult } from "./placer.js";
 
@@ -79,6 +79,16 @@ describe("placeParts", () => {
   it("gives the same answer every time", async () => {
     const [first, second] = [await placeParts(model(chain(6))), await placeParts(model(chain(6)))];
     expect(first.placements).toEqual(second.placements);
+  });
+
+  it("gives the same answer on a slow computer", async () => {
+    const fast = await placeParts(model(chain(6)));
+    const clock = vi.spyOn(Date, "now");
+    let now = 0;
+    clock.mockImplementation(() => (now += 5));
+    const slow = await placeParts(model(chain(6)));
+    clock.mockRestore();
+    expect(slow.placements).toEqual(fast.placements);
   });
 
   it("does not move locked parts or the ones to keep, and works around them", async () => {
