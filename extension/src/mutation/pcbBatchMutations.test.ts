@@ -183,7 +183,7 @@ describe("pcbBatchMutations", () => {
     expect(after).toMatchObject({ succeeded: 3, failed: 0 });
   });
 
-  it("does not join tracks that differ in width, lock, layer or net", async () => {
+  it("does not join tracks that differ in width, layer or net", async () => {
     const { drawn, eda } = board();
     const track = { type: "createTrack", net: "A", layer: 1, points: [0, 0, 50, 0] };
     const next = { ...track, points: [50, 0, 100, 0] };
@@ -196,7 +196,7 @@ describe("pcbBatchMutations", () => {
       { ...track, layer: "Inner1" }
     ]);
     const { after } = await apply();
-    expect(drawn).toHaveLength(6);
+    expect(drawn).toHaveLength(5);
     expect(after.results.map((r: any) => r.primitiveIds.length)).toEqual([1, 1, 1, 1, 1, 1]);
   });
 

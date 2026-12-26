@@ -782,18 +782,19 @@ async function settleOnBoard(
   eda: EasyEdaApi,
   data: ParsedExternalData,
   remove: OldRoutes
-): Promise<ParsedExternalData> {
-  if (data.tracks.length === 0) return data;
+): Promise<{ data: ParsedExternalData; replaced: string[] }> {
+  if (data.tracks.length === 0) return { data, replaced: [] };
   const mil = scaleParsed(data, 1 / MM_PER_MIL);
-  const tracks = await settleTracksOnBoard(
+  const { tracks, replaced } = await settleTracksOnBoard(
     eda,
     mil.tracks.map((track) => ({ ...track, layer: Number(track.layer) })),
     new Set([...remove.tracks, ...remove.vias])
   );
-  return scaleParsed(
+  const settled = scaleParsed(
     { ...mil, tracks, totalPrimitives: data.totalPrimitives - data.tracks.length + tracks.length },
     MM_PER_MIL
   );
+  return { data: settled, replaced };
 }
 
 /** A DSN carries the existing routes and the router sends them back, so the same track would be drawn twice. */
@@ -915,7 +916,8 @@ export async function preparePcbExternalImportMutation(
     throw apiError("empty_import", "Every route of the file is already on the board, so there is nothing to import.");
   }
 
-  const parsed = await settleOnBoard(eda, aligned, remove);
+  const { data: parsed, replaced } = await settleOnBoard(eda, aligned, remove);
+  remove.tracks = [...remove.tracks, ...replaced];
 
   const check = await checkRoutes(eda, parsed, remove);
 

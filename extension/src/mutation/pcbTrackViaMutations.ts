@@ -10,6 +10,7 @@ import {
   stringOrUndefined,
   toArray
 } from "../helpers.js";
+import { executePcbBatchMutation } from "./pcbBatchMutations.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import { checkPcbPlan, describePlanCheck } from "../pcbPlanBoard.js";
@@ -614,89 +615,12 @@ export async function executePcbTrackViaMutation(
 
   if (op.entity === "track") {
     if (op.action === "create") {
-      let createdId: string | undefined;
-
-      if (eda.pcb_PrimitiveTrack?.create) {
-        const res = await eda.pcb_PrimitiveTrack.create({
-          net: op.net,
-          layer: op.layer,
-          startX: op.startX,
-          startY: op.startY,
-          endX: op.endX,
-          endY: op.endY,
-          lineWidth: op.lineWidth
-        });
-        createdId = stringOrUndefined(
-          getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??
-            (typeof res === "string" ? res : undefined)
-        );
-      } else if (eda.pcb_PrimitiveLine?.create) {
-        const res = await eda.pcb_PrimitiveLine.create(
-          op.net ?? "",
-          op.layer ?? 1,
-          op.startX,
-          op.startY,
-          op.endX,
-          op.endY,
-          op.lineWidth,
-          false
-        );
-        createdId = stringOrUndefined(
-          getProp(res, "getState_PrimitiveId", ["primitiveId", "id", "uuid"]) ??
-            (typeof res === "string" ? res : undefined)
-        );
-      } else {
-        ensureApi("pcb_PrimitiveTrack", "create", eda);
-      }
-
-      // Readback verification
-      const { tracks } = await fetchPcbTracks(eda, {
-        net: op.net,
-        layer: op.layer,
-        primitiveId: createdId,
-        limit: 10
-      });
-
-      const matchedTrack = createdId ? tracks.find((t) => t.primitiveId === createdId) : tracks[0];
-      if (!matchedTrack) {
-        throw apiError("readback_failed", "Created PCB track could not be verified on readback.");
-      }
-
-      return {
-        executed: true,
-        readback: {
-          action: "createTrack",
-          primitiveId: matchedTrack.primitiveId,
-          track: matchedTrack
-        }
-      };
+      const { entity: _entity, action: _action, ...track } = op;
+      return runAsBatch(api, "createTrack", { type: "createTrack", ...track });
     }
 
     if (op.action === "modify") {
-      if (eda.pcb_PrimitiveTrack?.modify) {
-        await eda.pcb_PrimitiveTrack.modify(op.trackId, op.properties);
-      } else if (eda.pcb_PrimitiveLine?.modify) {
-        await eda.pcb_PrimitiveLine.modify(op.trackId, op.properties);
-      } else {
-        ensureApi("pcb_PrimitiveTrack", "modify", eda);
-      }
-
-      // Readback verification
-      const { tracks } = await fetchPcbTracks(eda, { primitiveId: op.trackId, limit: 1 });
-      const modifiedTrack = tracks[0];
-      if (!modifiedTrack) {
-        throw apiError("readback_failed", `Modified PCB track '${op.trackId}' could not be read back.`);
-      }
-
-      return {
-        executed: true,
-        readback: {
-          action: "modifyTrack",
-          primitiveId: op.trackId,
-          before,
-          track: modifiedTrack
-        }
-      };
+      return runAsBatch(api, "modifyTrack", { type: "modifyTrack", primitiveId: op.trackId, ...op.properties });
     }
 
     if (op.action === "delete") {
@@ -801,4 +725,21 @@ export async function executePcbTrackViaMutation(
   }
 
   throw apiError("invalid_parameters", "Unsupported operation for track/via execution.");
+}
+
+/** A single track goes through the batch, which knows how the editor cuts and joins tracks and makes one undo step. */
+async function runAsBatch(
+  api: () => EasyEdaApi,
+  action: string,
+  operation: Record<string, unknown>
+): Promise<{ executed: boolean; readback: Record<string, unknown> }> {
+  const { executed, readback } = await executePcbBatchMutation(api, { operations: [operation] });
+  const { index: _index, type: _type, ok: _ok, ...result } = (readback.results as Array<Record<string, any>>)[0];
+  const primitiveId = result.primitiveId ?? result.primitiveIds?.[0];
+  const { tracks } = await fetchPcbTracks(api(), { primitiveId, limit: 1 });
+  if (!tracks[0]) throw apiError("readback_failed", `PCB track '${primitiveId}' could not be read back.`);
+  return {
+    executed,
+    readback: { action, ...result, primitiveId, track: tracks[0], undoGroup: readback.undoGroup }
+  };
 }

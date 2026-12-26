@@ -808,6 +808,8 @@ Lists and inspects vias on the active PCB layout with net, center coordinates (`
 
 Stages creating, modifying, or destructively deleting copper tracks and vias on the active PCB layout with safety preview, before-state snapshot, and exact confirmation phrase. Does not modify the PCB until confirmed.
 
+The editor can cut a track in pieces or join it with an old one. The result lists the tracks that are on the board afterwards in `primitiveIds`.
+
 Returns `mutationId`, exact confirmation token `CONFIRM pcb:<track|via>:<create|modify|delete> <mutationId>`, and structured `preview`. Previews expire after 5 minutes and require execution via `easyeda_confirmed_action` with `action="mutation"`.
 
 **Parameters:**
@@ -1601,9 +1603,9 @@ Edits and deletions show the current values in `preview.before.editedRoutes` and
 
 The check warns and does not block. It does not replace `easyeda_run_drc` after the change.
 
-On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back, and the error says whether the editor confirmed the rollback. On older versions the error lists what was already applied.
+On EasyEDA Pro 4.1.93 and later the batch is one undo step. If it stops halfway, it is rolled back. The tracks and vias are then compared with how they were, because the editor can confirm a rollback that leaves some behind, and the error says what remains. On older versions the error lists what was already applied.
 
-The editor cuts a track where another one of the same net touches it, and joins tracks that continue each other. The batch therefore draws all its tracks together, already cut and joined, after its moves, pads and route edits. This way one undo removes them all. `primitiveIds` lists the pieces that cover an operation, so two operations can share one.
+The editor cuts a track where another one of the same net touches it, and joins tracks that continue each other. The batch therefore draws all its tracks together, already cut and joined, after its moves, pads and route edits. An old track that continues a new one is replaced by the joined track, which stays locked if one of them was. This way one undo restores the board. `modifyTrack` works the same way when the new place meets others of the net: the track then gets new ids, listed in `primitiveIds`. `primitiveIds` lists the pieces that cover an operation, so two operations can share one.
 
 ---
 

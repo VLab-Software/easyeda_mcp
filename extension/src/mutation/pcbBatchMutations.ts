@@ -7,8 +7,8 @@ import { extensionMutations } from "./mutationManager.js";
 import { pcbStringStyleArgs } from "./pcbAnnotationMutations.js";
 import { findComponentInPcb } from "./pcbComponentMutations.js";
 import { toOutlinePolygon } from "./pcbCopperKeepoutMutations.js";
-import { overlap, type Segment } from "../../../src/pcb/joints.js";
-import { settleTracksOnBoard } from "../pcbSettleTracks.js";
+import { overlap } from "../../../src/pcb/joints.js";
+import { deleteReplaced, drawTrack, readTracks, settleTracksOnBoard, type BoardTrack } from "../pcbSettleTracks.js";
 import { checkPcbPlan, describePlanCheck, planLayer } from "../pcbPlanBoard.js";
 import {
   assertRoutesEditable,
@@ -323,18 +323,13 @@ function lastBeforeTracks(ops: Array<Record<string, any>>): number {
   return ops.reduce((last, op, i) => (BEFORE_TRACKS.has(op.type) ? i : last), -1);
 }
 
-interface BatchTrack extends Segment {
-  /** The layer as the operation gave it. */
-  givenLayer: unknown;
-}
-
-function trackSegments(op: Record<string, any>): BatchTrack[] {
+function trackSegments(op: Record<string, any>): BoardTrack[] {
   const path: number[] =
     Array.isArray(op.points) && op.points.length >= 4
       ? op.points
       : [Number(op.startX), Number(op.startY), Number(op.endX), Number(op.endY)];
   const givenLayer = op.layer ?? 1;
-  const segments: BatchTrack[] = [];
+  const segments: BoardTrack[] = [];
   for (let i = 0; i + 3 < path.length; i += 2) {
     segments.push({
       net: String(op.net ?? ""),
@@ -355,7 +350,7 @@ function trackSegments(op: Record<string, any>): BatchTrack[] {
  * Draws the tracks of the whole batch together. A piece can belong to several operations when they continue or cover
  * each other, so each operation reports the pieces that it shares a stretch with.
  */
-async function drawBatchTracks(
+async function drawBoardTracks(
   eda: EasyEdaApi,
   ops: Array<Record<string, any>>,
   stopOnError: boolean
@@ -366,12 +361,13 @@ async function drawBatchTracks(
   const wanted = ops.flatMap((op, index) =>
     op.type === "createTrack" ? [{ index, segments: trackSegments(op) }] : []
   );
-  const pieces = await settleTracksOnBoard(
+  const { tracks: pieces, replaced } = await settleTracksOnBoard(
     eda,
     wanted.flatMap(({ segments }) => segments)
   );
-  const ids = new Map<BatchTrack, string>();
-  const errors = new Map<BatchTrack, string>();
+  await deleteReplaced(eda, replaced);
+  const ids = new Map<BoardTrack, string>();
+  const errors = new Map<BoardTrack, string>();
   for (const piece of pieces) {
     try {
       ids.set(piece, requirePrimitiveId(await drawTrack(eda, piece), "createTrack"));
@@ -381,19 +377,21 @@ async function drawBatchTracks(
     }
   }
 
+  // The editor may have joined a new track with an old one, under another id.
+  const onBoard = wanted.length > 0 ? await readTracks(eda) : [];
   const results: Array<Record<string, unknown>> = [];
   const failures: Array<{ index: number; message: string; leftoverIds: string[] }> = [];
   for (const { index, segments } of wanted) {
     const own = pieces.filter(
-      (piece) =>
-        piece.width === segments[0].width &&
-        piece.locked === segments[0].locked &&
-        segments.some((segment) => overlap(piece, segment))
+      (piece) => piece.width === segments[0].width && segments.some((segment) => overlap(piece, segment))
     );
-    const primitiveIds = own.flatMap((piece) => ids.get(piece) ?? []);
+    const drawn = own.filter((piece) => ids.has(piece));
+    const found = onBoard.filter((track) => drawn.some((piece) => overlap(track, piece)));
+    const primitiveIds =
+      found.length > 0 ? found.map((track) => track.primitiveId) : drawn.flatMap((piece) => ids.get(piece) ?? []);
     const message = own.map((piece) => errors.get(piece)).find(Boolean);
     if (message) failures.push({ index, message, leftoverIds: primitiveIds });
-    else if (primitiveIds.length === own.length) {
+    else if (drawn.length === own.length) {
       const { net, givenLayer } = segments[0];
       results.push({
         index,
@@ -407,35 +405,6 @@ async function drawBatchTracks(
     }
   }
   return { results, failures };
-}
-
-async function drawTrack(eda: EasyEdaApi, track: BatchTrack): Promise<unknown> {
-  const { net, givenLayer: layer, startX, startY, endX, endY, width: lineWidth } = track;
-  try {
-    if (eda.pcb_PrimitiveLine?.create) {
-      return await eda.pcb_PrimitiveLine.create(
-        net,
-        layer,
-        startX,
-        startY,
-        endX,
-        endY,
-        lineWidth,
-        Boolean(track.locked)
-      );
-    }
-    if (eda.pcb_PrimitiveTrack?.create) {
-      return await eda.pcb_PrimitiveTrack.create({ net, layer, startX, startY, endX, endY, lineWidth });
-    }
-  } catch (error) {
-    throw apiError(
-      "creation_failed",
-      `EasyEDA Pro refused the segment (${startX}, ${startY}) to (${endX}, ${endY}) on layer ${layer}: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    );
-  }
-  return ensureApi("pcb_PrimitiveLine", "create", eda);
 }
 
 async function runPcbBatch(
@@ -651,7 +620,7 @@ async function runPcbBatch(
     if (problem !== undefined) fail(i, problem);
     if (i !== drawAfter) continue;
 
-    const drawn = await drawBatchTracks(eda, ops, stopOnError);
+    const drawn = await drawBoardTracks(eda, ops, stopOnError);
     results.push(...drawn.results);
     succeeded += drawn.results.length;
     for (const { index, message, leftoverIds } of drawn.failures) fail(index, message, leftoverIds);

@@ -13,7 +13,7 @@ export interface Segment {
   startY: number;
   endX: number;
   endY: number;
-  /** Tracks that differ in this are not joined. */
+  /** The editor joins a locked track with a free one, and the result is locked. */
   locked?: boolean;
 }
 
@@ -30,8 +30,14 @@ const NEAR = 0.05;
 const start = (item: Segment): Point => [item.startX, item.startY];
 const end = (item: Segment): Point => [item.endX, item.endY];
 const same = (a: Point, b: Point): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) <= NEAR;
-const between = <T extends Segment>(item: T, a: Point, b: Point): T => ({
+const sameWidth = (a: Segment, b: Segment): boolean => Math.abs(a.width - b.width) <= 0.02;
+const samePlace = (a: Segment, b: Segment): boolean =>
+  sameWidth(a, b) &&
+  ((same(start(a), start(b)) && same(end(a), end(b))) || (same(start(a), end(b)) && same(end(a), start(b))));
+const between = <T extends Segment>(item: T, a: Point, b: Point, like: Segment = item): T => ({
   ...item,
+  width: like.width,
+  locked: like.locked,
   startX: a[0],
   startY: a[1],
   endX: b[0],
@@ -59,13 +65,7 @@ function join<T extends Segment>(items: T[]): T[] {
   for (let item of items) {
     for (let i = 0; i < result.length; i++) {
       const other = result[i];
-      if (
-        other.width !== item.width ||
-        Boolean(other.locked) !== Boolean(item.locked) ||
-        !inLine(other, item) ||
-        !touches(other, item)
-      )
-        continue;
+      if (!sameWidth(other, item) || !inLine(other, item) || !touches(other, item)) continue;
       const ends = [start(other), end(other), start(item), end(item)];
       let best: [Point, Point] = [ends[0], ends[1]];
       for (const a of ends) {
@@ -75,7 +75,7 @@ function join<T extends Segment>(items: T[]): T[] {
           }
         }
       }
-      item = between(other, ...best);
+      item = { ...between(other, ...best), locked: Boolean(other.locked || item.locked) };
       result.splice(i, 1);
       i = -1;
     }
@@ -146,36 +146,72 @@ export function overlap(a: Segment, b: Segment): boolean {
   return shared.some((p) => !same(p, shared[0]));
 }
 
-/** `joints` and `drawn` are the pads, vias and tracks that are already on the board. */
-export function settleTracks<T extends Segment>(tracks: T[], joints: Joint[] = [], drawn: Segment[] = []): T[] {
+/** Whether the editor would make one track of both. */
+const joinable = (a: Segment, b: Segment): boolean =>
+  a.net === b.net && Object.is(a.layer, b.layer) && sameWidth(a, b) && inLine(a, b) && touches(a, b);
+
+/** The old tracks that the editor would join with the new ones, nearest first. */
+function findJoined<T extends Segment>(items: T[], drawn: T[]): T[] {
+  const found: T[] = [];
+  for (let last = -1; last < found.length;) {
+    last = found.length;
+    const next = drawn.filter((old) => !found.includes(old) && [...items, ...found].some((one) => joinable(old, one)));
+    found.push(...next);
+    if (next.length === 0) break;
+  }
+  return found;
+}
+
+/**
+ * `joints` and `drawn` are the pads, vias and tracks that are already on the board. A track of `drawn` that the editor
+ * would join with a new one is in `replaced`: it has to go first, because it is part of the returned tracks.
+ */
+export function settleTracks<T extends Segment, D extends Segment = Segment>(
+  tracks: T[],
+  joints: Joint[] = [],
+  drawn: D[] = []
+): { tracks: T[]; replaced: D[] } {
   const groups = new Map<string, T[]>();
-  for (const track of tracks) {
+  for (const track of tracks.filter((item) => lengthOf(item) > NEAR)) {
     const key = `${track.layer}|${track.net}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)?.push(track);
   }
-  return [...groups.values()].flatMap((items) => {
+  const replaced: D[] = [];
+  const settled = [...groups.values()].flatMap((items) => {
     const { net, layer } = items[0];
     const here = joints
       .filter((joint) => joint.net === net && (joint.layer === layer || joint.layer === 12))
       .map((joint): Point => [joint.x, joint.y]);
-    const joined = join(items.filter((item) => lengthOf(item) > NEAR));
-    for (const old of drawn.filter((item) => item.net === net && item.layer === layer)) {
-      here.push(start(old), end(old));
+    const near = drawn.filter((old) => old.net === net && old.layer === layer && lengthOf(old) > NEAR);
+    const old = findJoined<Segment>(items, near) as D[];
+    // The new ones come first, so that a joined track keeps the other fields of a new one.
+    const joined = join([...items, ...old.map((track) => between(items[0], start(track), end(track), track))]);
+    for (const other of near.filter((track) => !old.includes(track))) {
+      here.push(start(other), end(other));
       for (const item of joined) {
-        const cross = crossing(item, old);
+        const cross = crossing(item, other);
         if (cross) here.push(cross);
       }
     }
+    const pieces = joined.flatMap((item) =>
+      cut(
+        item,
+        joined.filter((other) => other !== item),
+        here
+      )
+    );
+    // An old track that ends at a pad stays as it is, so it needs no replacement.
+    const unchanged = new Set<T>();
+    for (const track of old) {
+      const twin = pieces.find((piece) => !unchanged.has(piece) && samePlace(piece, track));
+      if (twin) unchanged.add(twin);
+      else replaced.push(track);
+    }
     return order(
-      joined.flatMap((item) =>
-        cut(
-          item,
-          joined.filter((other) => other !== item),
-          here
-        )
-      ),
+      pieces.filter((piece) => !unchanged.has(piece)),
       here
     );
   });
+  return { tracks: settled, replaced };
 }

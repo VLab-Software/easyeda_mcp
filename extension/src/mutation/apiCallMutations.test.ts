@@ -22,7 +22,10 @@ function setup(overrides: Record<string, any> = {}) {
   const groups = {
     beginCommandGroup: vi.fn(async () => ({ groupId: "g1" })),
     commitCommandGroup: vi.fn(async () => true),
-    rollbackCommandGroup: vi.fn(async () => true)
+    rollbackCommandGroup: vi.fn(async () => {
+      vias.delete("v2");
+      return true;
+    })
   };
   const eda: Record<string, any> = {
     dmt_SelectControl: {
@@ -155,6 +158,17 @@ describe("prepareApiCallsMutation", () => {
     await expect(confirm()).rejects.toThrow(/calls\[1\].*rolled back the earlier calls/);
     expect(groups.rollbackCommandGroup).toHaveBeenCalledWith("g1");
     expect(groups.commitCommandGroup).not.toHaveBeenCalled();
+  });
+
+  it("does not believe a confirmed rollback that leaves a via behind", async () => {
+    const { groups, run, eda } = setup();
+    groups.rollbackCommandGroup.mockResolvedValue(true);
+    eda.pcb_PrimitiveVia.modify.mockResolvedValue(undefined);
+    const { confirm } = await run([
+      { method: "pcb_PrimitiveVia.create", args: ["GND", 0, 0, 12, 24] },
+      { method: "pcb_PrimitiveVia.modify", args: ["v1", { x: 5 }] }
+    ]);
+    await expect(confirm()).rejects.toThrow(/NOT rolled back/);
   });
 
   it("does not open an undo group around jobs and refuses the wrong document type", async () => {

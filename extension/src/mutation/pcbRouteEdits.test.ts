@@ -99,6 +99,37 @@ describe("batch edits of tracks and vias", () => {
     expect(store.pcb_PrimitiveVia[0]).toMatchObject({ x: 320, diameter: 30, holeDiameter: 12 });
   });
 
+  it("draws a track again when its new place meets others of its net, and reports the ids on the board", async () => {
+    const { prepare, apply, store, eda } = board();
+    let made = 0;
+    eda.pcb_PrimitiveLine.create = vi.fn(async (net, layer, startX, startY, endX, endY, lineWidth, primitiveLock) => {
+      const item = { primitiveId: `n${++made}`, net, layer, startX, startY, endX, endY, lineWidth, primitiveLock };
+      store.pcb_PrimitiveLine.push(item);
+      return item;
+    });
+    // t3 changes to net A and crosses the end of t1, which is also the start of t2.
+    const place = { net: "A", startX: 200, startY: 0, endX: 200, endY: 200 };
+    const cut = await apply(await prepare([{ type: "modifyTrack", primitiveId: "t3", ...place }]));
+    expect(cut.after.results[0]).toMatchObject({ primitiveIds: ["n1", "n2"], after: { net: "A", primitiveId: "n1" } });
+    expect(eda.pcb_PrimitiveLine.modify).not.toHaveBeenCalled();
+    expect(store.pcb_PrimitiveLine.map((item) => item.primitiveId)).toEqual(["t1", "t2", "n1", "n2"]);
+
+    // A free place keeps the track and its id.
+    const free = await apply(await prepare([{ type: "modifyTrack", primitiveId: "t2", startY: 500, endY: 500 }]));
+    expect(free.after.results[0]).toMatchObject({ primitiveId: "t2" });
+    expect(made).toBe(2);
+  });
+
+  it("reports the joined track when the editor adds a new track to an old one", async () => {
+    const { prepare, apply, store, eda } = board();
+    eda.pcb_PrimitiveLine.create = vi.fn(async () => {
+      store.pcb_PrimitiveLine[2] = { ...store.pcb_PrimitiveLine[2], primitiveId: "joined", endX: 400 };
+      return { primitiveId: "gone" };
+    });
+    const applied = await apply(await prepare([{ type: "createTrack", net: "B", points: [300, 300, 400, 300] }]));
+    expect(applied.after.results[0].primitiveIds).toEqual(["joined"]);
+  });
+
   it("refuses the batch when a track changed after the preview", async () => {
     const { prepare, apply, store, eda } = board();
     const prepared = await prepare([{ type: "deleteTrack", primitiveId: "t1" }]);
