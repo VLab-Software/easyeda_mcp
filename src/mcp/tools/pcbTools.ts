@@ -853,7 +853,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
           .enum(["specctra_ses", "easyeda_router_json", "easyeda_layout_json", "dxf"])
           .describe("External format to parse and import."),
         content: z.string().optional().describe("Inline text or JSON content of the external file."),
-        filePath: z.string().optional().describe("Absolute or relative path to local external file to import."),
+        filePath: z.string().optional().describe("Path of the file on this computer."),
         targetLayer: z
           .union([z.number(), z.string()])
           .optional()
@@ -864,17 +864,18 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         layerMapping: z
           .record(z.string(), z.union([z.number(), z.string()]))
           .optional()
-          .describe("Dictionary mapping external layer identifiers to EasyEDA layer IDs/names."),
-        netMapping: z
-          .record(z.string(), z.string())
-          .optional()
-          .describe("Dictionary mapping external net names to project net names."),
+          .describe("External layer names to EasyEDA layer IDs."),
+        netMapping: z.record(z.string(), z.string()).optional().describe("External net names to project net names."),
         unit: z
           .enum(["mm", "mil", "inch"])
           .optional()
           .describe(
             "Unit of the JSON or DXF coordinates. Default: mm, or the unit the DXF declares. Specctra files declare their own."
           ),
+        replaceExistingRoutes: z
+          .boolean()
+          .default(false)
+          .describe("SES only: also delete the old unlocked routes of its nets."),
         dryRunOnly: z
           .boolean()
           .default(false)

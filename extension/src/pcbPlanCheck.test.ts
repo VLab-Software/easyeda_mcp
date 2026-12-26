@@ -9,7 +9,7 @@ import {
   type Point
 } from "./pcbPlanCheck.js";
 
-const rules = { between: () => 6, holeToHole: 12, source: "test" };
+const rules = { between: () => 6, holeToHole: 12, source: "test", known: true };
 const square = (x: number, y: number, size: number): Point[] => [
   [x, y],
   [x + size, y],
@@ -165,6 +165,8 @@ describe("clearancesFromRules", () => {
     expect(read.between("Track", "SMD Pad")).toBeCloseTo(20);
     expect(read.between("SMD Pad", "Track")).toBeCloseTo(20);
     expect(read.holeToHole).toBeCloseTo(10);
+    const named = clearancesFromRules({ config: { Spacing: { "Safe Spacing": { a: rule(false, 9) } } } }, "a");
+    expect(named.between("Track", "Track")).toBeCloseTo(90);
     expect(clearancesFromRules(undefined)).toMatchObject({ holeToHole: 0, source: expect.stringContaining("6 mil") });
   });
 });

@@ -208,6 +208,8 @@ async function runRoutingJob(
         throw apiError("autoroute_failed", `The autorouter failed: ${reasons.join("; ") || "no reason given"}.`);
       }
       if (state === "completed") {
+        // The editor leaves its "Autorouting" bar at 85 % after an ultra fast job.
+        await optionalCall(() => eda.sys_LoadingAndProgressBar?.destroyProgressBar?.());
         const after = await countRoutes(eda);
         return { jobId, before, after };
       }

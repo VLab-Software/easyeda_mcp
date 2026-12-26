@@ -48,6 +48,8 @@ export interface Clearances {
   between: (a: ShapeKind, b: ShapeKind) => number;
   holeToHole: number;
   source: string;
+  /** False when the rule could not be read and a fixed value is used. */
+  known: boolean;
 }
 
 export interface PlanReport {
@@ -397,14 +399,14 @@ export function parseContour(source: unknown): Point[] | undefined {
 const MIL_PER_UNIT: Record<string, number> = { mm: 1 / 0.0254, mil: 1, inch: 1000, cm: 10 / 0.0254 };
 const FALLBACK_CLEARANCE = 6;
 
-/** Turns the board's default spacing rules (lower triangle, rows named) into a lookup in mil. */
-export function clearancesFromRules(rules: unknown): Clearances {
+/** Turns the board's spacing rules (lower triangle, rows named) into a lookup in mil. Uses the default rule unless one is named. */
+export function clearancesFromRules(rules: unknown, ruleName?: string): Clearances {
   const spacing = (rules as any)?.config?.Spacing;
   const pick = (group: unknown): any =>
     group && typeof group === "object" ? Object.values(group).find((rule: any) => rule?.isSetDefault) : undefined;
   const other = pick(spacing?.["Other Spacing"]);
   const holeToHole = Number(other?.form?.hole2Hole ?? 0) * (MIL_PER_UNIT[String(other?.unit)] ?? 0);
-  const rule = pick(spacing?.["Safe Spacing"]);
+  const rule = ruleName ? spacing?.["Safe Spacing"]?.[ruleName] : pick(spacing?.["Safe Spacing"]);
   const names: string[] = Array.isArray(rule?.row) ? rule.row : [];
   const tables: unknown[] = rule?.tables ? Object.values(rule.tables).map((table: any) => table?.content) : [];
   const scale = MIL_PER_UNIT[String(rule?.unit)];
@@ -412,7 +414,8 @@ export function clearancesFromRules(rules: unknown): Clearances {
     return {
       between: () => FALLBACK_CLEARANCE,
       holeToHole,
-      source: `the board's spacing rule could not be read, so ${FALLBACK_CLEARANCE} mil was used`
+      source: `the board's spacing rule could not be read, so ${FALLBACK_CLEARANCE} mil was used`,
+      known: false
     };
   }
   return {
@@ -424,6 +427,7 @@ export function clearancesFromRules(rules: unknown): Clearances {
       return values.length > 0 ? Math.max(...values) * scale : FALLBACK_CLEARANCE;
     },
     holeToHole,
-    source: "default spacing rule of the board"
+    source: ruleName ? `spacing rule "${ruleName}"` : "default spacing rule of the board",
+    known: true
   };
 }
