@@ -23,7 +23,8 @@ describe("schematicBatchMutations", () => {
       .fn()
       .mockResolvedValueOnce({ getState_PrimitiveId: () => "e-r1", getState_Designator: () => "R1" })
       .mockResolvedValueOnce({ getState_PrimitiveId: () => "e-d1", getState_Designator: () => "LED1" });
-    const modifyComp = vi.fn().mockResolvedValue(true);
+    const parts = new Map<string, any>();
+    const modifyComp = vi.fn(async (id: string, properties: any) => parts.set(id, properties));
     const getAllPinsByPrimitiveId = vi.fn().mockImplementation((id: string) => {
       if (id === "e-r1") {
         return [
@@ -58,6 +59,7 @@ describe("schematicBatchMutations", () => {
         getAll: vi.fn().mockResolvedValue([]),
         create: createComp,
         modify: modifyComp,
+        get: async (id: string) => ({ primitiveId: id, ...parts.get(id) }),
         getAllPinsByPrimitiveId,
         createNetFlag
       },
@@ -94,6 +96,10 @@ describe("schematicBatchMutations", () => {
       succeeded: 6,
       failed: 0
     });
+    expect(prepared.preview).toMatchObject({ impact: expect.stringContaining('"C21190" is 1k 0603') });
+    expect(applied.after.createdComponents[1]).toMatchObject({ device: "LED 0603" });
+    // The editor ignores a "value" property; the value is the attribute "Value".
+    expect(modifyComp).toHaveBeenNthCalledWith(1, "e-r1", { designator: "R1", otherProperty: { Value: "1k" } });
     // Wire from R1.2 (140,200) -> LED1.A (220,240) using orthogonal_h
     expect(createWire).toHaveBeenNthCalledWith(1, [140, 200, 220, 200, 220, 240], "LED_DRV", undefined, undefined);
     // Stub wire for GND flag with offsetY: -30
@@ -115,19 +121,37 @@ describe("schematicBatchMutations", () => {
       lib_Device: { getByLcscIds: vi.fn().mockResolvedValue([]), search },
       sch_PrimitiveComponent: { getAll: vi.fn().mockResolvedValue([]), create }
     };
-    const prepared = await prepareSchematicBatchMutation(() => eda, {
-      operations: [{ type: "createComponent", lcscId: "C404", x: 0, y: 0 }]
-    });
-    const actions = createActionHandlers(() => eda, new DrcRules(() => eda));
-    await expect(
-      actions.confirmedAction({
-        action: "mutation",
-        confirmation: prepared.confirmation,
-        params: { mutationId: prepared.mutationId }
-      })
-    ).rejects.toThrow(/C404/);
+    for (const lcscId of ["C404", "404"]) {
+      await expect(
+        prepareSchematicBatchMutation(() => eda, {
+          operations: [{ type: "createComponent", lcscId, x: 0, y: 0 }]
+        })
+      ).rejects.toThrow(/C404/);
+    }
     expect(search).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("prefers the part with the exact name and refuses an unknown flag type before drawing", async () => {
+    const search = vi.fn().mockResolvedValue([
+      { uuid: "near", name: "LM358DR2G" },
+      { uuid: "exact", name: "LM358" }
+    ]);
+    const eda: Record<string, any> = {
+      dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: "sch-1", documentType: 1 }) },
+      lib_Device: { search }
+    };
+    const part = { type: "createComponent", device: "lm358", x: 0, y: 0 };
+    const prepared = await prepareSchematicBatchMutation(() => eda, { operations: [part, { ...part, x: 50 }] });
+    expect(prepared.preview).toMatchObject({
+      requestedAfter: { operations: [{ device: { uuid: "exact" } }, { device: { uuid: "exact" } }] }
+    });
+    expect(search).toHaveBeenCalledTimes(1);
+    await expect(
+      prepareSchematicBatchMutation(() => eda, {
+        operations: [{ type: "createNetFlag", net: "VCC", flagType: "Supply", x: 0, y: 0 }]
+      })
+    ).rejects.toThrow(/Unsupported flagType "Supply"/);
   });
 
   it("reports a stub wire left behind when its net flag is refused", async () => {

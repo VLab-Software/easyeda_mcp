@@ -1,9 +1,9 @@
 import { runInCommandGroup } from "../commandGroup.js";
 import { createPcbSegment, isCopperLayer, MM_PER_MIL, readState } from "../pcbNative.js";
+import { settleTracksOnBoard } from "../pcbSettleTracks.js";
 import { checkPcbPlan, describePlanCheck, type PlanCheck } from "../pcbPlanBoard.js";
 import { readSpecctraSession, sessionOffset, type SessionPlacement } from "./specctraSession.js";
 import { apiError, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
-import { settleTracks, type Joint } from "../../../src/pcb/joints.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
@@ -778,38 +778,23 @@ async function checkRoutes(
   ]);
 }
 
-/** Joins, cuts and orders the new tracks as the editor would, so that one undo removes them all. */
 async function settleOnBoard(
   eda: EasyEdaApi,
   data: ParsedExternalData,
   remove: OldRoutes
-): Promise<ParsedExternalData> {
-  if (data.tracks.length === 0) return data;
-  const removed = new Set([...remove.tracks, ...remove.vias]);
-  const read = async (className: string, fields: string[]): Promise<any[]> =>
-    toArray(await optionalCall(() => eda[className]?.getAll?.()))
-      .map((raw) =>
-        Object.fromEntries(
-          ["primitiveId", "net", ...fields].map((field) => [
-            field,
-            readState(raw, `getState_${field[0].toUpperCase()}${field.slice(1)}`, field)
-          ])
-        )
-      )
-      .filter((item) => !removed.has(String(item.primitiveId)));
+): Promise<{ data: ParsedExternalData; replaced: string[] }> {
+  if (data.tracks.length === 0) return { data, replaced: [] };
   const mil = scaleParsed(data, 1 / MM_PER_MIL);
-  const lines = await read("pcb_PrimitiveLine", ["layer", "startX", "startY", "endX", "endY"]);
-  const pads = await read("pcb_PrimitivePad", ["layer", "x", "y"]);
-  const vias = await read("pcb_PrimitiveVia", ["x", "y"]);
-  const tracks = settleTracks(
+  const { tracks, replaced } = await settleTracksOnBoard(
+    eda,
     mil.tracks.map((track) => ({ ...track, layer: Number(track.layer) })),
-    [...pads, ...vias.map((via) => ({ ...via, layer: 12 }))] as Joint[],
-    lines.map((line) => ({ ...line, width: 0 }))
+    new Set([...remove.tracks, ...remove.vias])
   );
-  return scaleParsed(
+  const settled = scaleParsed(
     { ...mil, tracks, totalPrimitives: data.totalPrimitives - data.tracks.length + tracks.length },
     MM_PER_MIL
   );
+  return { data: settled, replaced };
 }
 
 /** A DSN carries the existing routes and the router sends them back, so the same track would be drawn twice. */
@@ -931,7 +916,8 @@ export async function preparePcbExternalImportMutation(
     throw apiError("empty_import", "Every route of the file is already on the board, so there is nothing to import.");
   }
 
-  const parsed = await settleOnBoard(eda, aligned, remove);
+  const { data: parsed, replaced } = await settleOnBoard(eda, aligned, remove);
+  remove.tracks = [...remove.tracks, ...replaced];
 
   const check = await checkRoutes(eda, parsed, remove);
 

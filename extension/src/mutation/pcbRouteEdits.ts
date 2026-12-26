@@ -1,5 +1,7 @@
 import { apiError, isNumber, toArray } from "../helpers.js";
+import { overlap, type Segment } from "../../../src/pcb/joints.js";
 import { isCopperLayer, readState } from "../pcbNative.js";
+import { deleteReplaced, drawTrack, readTracks, settleTracksOnBoard } from "../pcbSettleTracks.js";
 import type { EasyEdaApi } from "../types.js";
 
 /** Editing and deleting existing tracks and vias inside a PCB batch. */
@@ -134,10 +136,57 @@ async function findRoute(eda: EasyEdaApi, op: Record<string, any>, id: string): 
   return (await readRoutes(eda, isVia(op.type))).get(id);
 }
 
+const MOVES = ["net", "layer", "startX", "startY", "endX", "endY"];
+
+/**
+ * The editor cuts or joins a track that lands on a pad, a via or another track of its net. The track then has other ids,
+ * and an undo leaves pieces behind. Such a track is deleted and drawn again in its final pieces instead.
+ */
+async function redrawTrack(
+  eda: EasyEdaApi,
+  before: EditedRoute,
+  changes: Record<string, unknown>
+): Promise<Record<string, unknown> | undefined> {
+  const { primitiveId, api: _api, locked, lineWidth, ...place } = { ...before, ...changes } as EditedRoute;
+  const target = {
+    ...place,
+    net: String(place.net ?? ""),
+    width: Number(lineWidth),
+    locked: Boolean(changes.primitiveLock ?? locked)
+  } as unknown as Segment;
+  const { tracks: pieces, replaced } = await settleTracksOnBoard(eda, [target], new Set([primitiveId]));
+  if (pieces.length === 0) throw apiError("invalid_params", `${primitiveId} would have no length.`);
+  if (pieces.length === 1 && replaced.length === 0) return undefined;
+
+  await deleteReplaced(eda, [primitiveId, ...replaced]);
+  for (const piece of pieces) {
+    if (!(await drawTrack(eda, piece))) {
+      throw apiError("mutation_rejected", `EasyEDA Pro removed ${primitiveId} but did not draw it in its new place.`);
+    }
+  }
+  const primitiveIds = (await readTracks(eda))
+    .filter((track) => pieces.some((piece) => overlap(track, piece)))
+    .map((track) => track.primitiveId);
+  if (primitiveIds.length === 0) {
+    throw apiError("readback_failed", `${primitiveId} could not be read back after the change.`);
+  }
+  return {
+    primitiveId: primitiveIds[0],
+    primitiveIds,
+    before,
+    after: { ...before, ...changes, primitiveId: primitiveIds[0] },
+    note: "The track meets others of its net, so EasyEDA Pro keeps it as other tracks with new ids."
+  };
+}
+
 export async function modifyRoute(eda: EasyEdaApi, op: Record<string, any>): Promise<Record<string, unknown>> {
   const before = await findRoute(eda, op, op.primitiveId);
   if (!before) throw apiError("not_found", `${op.primitiveId} is no longer on the PCB.`);
   const { type: _type, primitiveId, ...changes } = op;
+  if (before.api === "pcb_PrimitiveLine" && MOVES.some((field) => changes[field] !== undefined)) {
+    const redrawn = await redrawTrack(eda, before, changes);
+    if (redrawn) return redrawn;
+  }
   const result = await eda[before.api].modify(primitiveId, changes);
   if (!result) throw apiError("mutation_rejected", `EasyEDA Pro did not change ${primitiveId}.`);
   const returnedId = readState(result, "getState_PrimitiveId", "primitiveId");

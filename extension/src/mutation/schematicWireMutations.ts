@@ -1,3 +1,4 @@
+import { toNetFlagType } from "../deviceLookup.js";
 import { apiError, ensureApi, isNumber, isRecord, numeric, optionalCall, toArray, sanitize } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
@@ -346,7 +347,7 @@ export async function prepareSchematicWireMutation(
     const x = Number(params.x);
     const y = Number(params.y);
     const kind = params.kind === "flag" ? "flag" : "label";
-    const flagType = params.flagType ? String(params.flagType) : kind === "flag" ? "Power" : undefined;
+    const flagType = params.flagType ? toNetFlagType(params.flagType) : kind === "flag" ? "Power" : undefined;
     const rotation = isNumber(params.rotation) ? Number(params.rotation) : 0;
     const mirror = Boolean(params.mirror);
 

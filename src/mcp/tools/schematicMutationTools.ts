@@ -48,10 +48,10 @@ export function registerSchematicMutationTools(server: McpServer, bridge: Editor
         properties: z
           .record(z.string(), z.unknown())
           .optional()
-          .describe("Key-value properties to update (designator, value, footprint, rotation, mirror, etc.)"),
+          .describe("Properties to update. Unknown names become attributes of the part"),
         designator: z.string().optional().describe("Designator to assign or update (e.g. 'R10')"),
         value: z.string().optional().describe("Component value (e.g. '10k', '100nF')"),
-        footprint: z.string().optional().describe("Footprint package name (e.g. '0603', 'SOIC-8')"),
+        footprint: z.string().optional().describe("Not editable: use replaceDevice"),
         rotation: z.number().optional().describe("Rotation angle in degrees (0, 90, 180, 270)"),
         mirror: z.boolean().optional().describe("Mirror state"),
         subPartName: z.string().optional().describe("Sub-part name for multi-part components"),

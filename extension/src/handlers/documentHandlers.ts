@@ -83,6 +83,14 @@ export function extractProjectDocuments(projectData: unknown): Record<string, un
   return docs;
 }
 
+/** The editor opens sheets, not schematics, and ignores the ID of a schematic. Its first sheet stands in for it. */
+async function toSheetId(eda: EasyEdaApi, documentId: string): Promise<string> {
+  if (!documentId) return documentId;
+  const schematics = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicsInfo?.())) as any[];
+  const sheet = toArray(schematics.find((item) => item?.uuid === documentId)?.page)[0] as any;
+  return sheet?.uuid ? String(sheet.uuid) : documentId;
+}
+
 /** Names of the sheets that are not open. The editor does not return their components. */
 export async function findUnopenedPages(eda: EasyEdaApi): Promise<string[]> {
   const current = toArray(await optionalCall(() => eda.dmt_Schematic?.getCurrentSchematicAllSchematicPagesInfo?.()));
@@ -331,7 +339,8 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
   async function openDocument(params: Record<string, any>): Promise<Record<string, unknown>> {
     extensionMutations.assertIdle();
     const eda = api();
-    const targetDocId = String(params.documentId ?? params.target?.documentId ?? params.uuid ?? "");
+    const requestedId = String(params.documentId ?? params.target?.documentId ?? params.uuid ?? "");
+    const targetDocId = await toSheetId(eda, requestedId);
     const targetTabId = String(params.tabId ?? params.target?.tabId ?? "");
     const splitScreenId = params.splitScreenId ? String(params.splitScreenId) : undefined;
     const activate = params.activate !== false;
@@ -385,7 +394,7 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
     );
 
     return {
-      opened: true,
+      opened: readbackConfirmed || (!targetDocId && currentTarget.tabId === targetTabId),
       methodUsed,
       documentId: targetDocId || currentTarget.documentId,
       tabId: currentTarget.tabId ?? existingTab?.tabId,

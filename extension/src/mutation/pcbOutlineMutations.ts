@@ -1,5 +1,14 @@
 import { createPcbPolyline, milToMm } from "../pcbNative.js";
-import { apiError, isNumber, isRecord, numeric, optionalCall, sanitize, toArray } from "../helpers.js";
+import {
+  apiError,
+  isNumber,
+  isRecord,
+  numeric,
+  optionalCall,
+  sanitize,
+  toArray,
+  unappliedProperties
+} from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
@@ -862,6 +871,8 @@ export async function executeBoardOutlineMutation(
         );
       }
       await eda.pcb_PrimitivePolyline.modify(op.primitiveId, style);
+      const found = await eda.pcb_PrimitivePolyline.get(op.primitiveId);
+      assertOutlineApplied(Array.isArray(found) ? found[0] : found, style);
       return { executed: true, readback: { primitiveId: op.primitiveId, updates: style, verified: true } };
     }
     if (!eda.pcb_PrimitiveLine?.modify) {
@@ -875,6 +886,7 @@ export async function executeBoardOutlineMutation(
     if (!updated) {
       throw apiError("readback_verification_failed", `Modified segment "${op.primitiveId}" not found in readback.`);
     }
+    assertOutlineApplied(updated, op.updates);
 
     return {
       executed: true,
@@ -887,4 +899,15 @@ export async function executeBoardOutlineMutation(
   }
 
   throw apiError("unsupported_action", `Unsupported execution action '${op.action}'.`);
+}
+
+/** The editor accepts some values without an error and then ignores them. */
+function assertOutlineApplied(primitive: unknown, updates: Record<string, unknown>): void {
+  if (!isRecord(primitive)) {
+    throw apiError("readback_verification_failed", "The outline could not be read back after the change.");
+  }
+  const ignored = unappliedProperties(primitive, updates);
+  if (ignored.length > 0) {
+    throw apiError("readback_verification_failed", `EasyEDA Pro did not apply ${ignored.join(", ")} to the outline.`);
+  }
 }
