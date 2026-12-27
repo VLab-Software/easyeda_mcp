@@ -60,6 +60,10 @@ hero:
     <p>Trace nets, verify circuit connections, and inspect or update native PCB DRC rules.</p>
   </div>
   <div class="quick-card surface-card">
+    <strong>Schematic & PCB editing</strong>
+    <p>Place and wire parts, calculate placement and routes, and apply each change after a preview.</p>
+  </div>
+  <div class="quick-card surface-card">
     <strong>Local bridge</strong>
     <p>Runs locally over stdio and WebSocket (<code>127.0.0.1:8765</code>) with no manual file export.</p>
   </div>

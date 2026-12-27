@@ -11,7 +11,7 @@ Connect any MCP-compatible AI client to your live EasyEDA Pro session.
 
 ## Guides & Reference
 
-- [Practical Workflows](./workflows.md): copy-pasteable prompts for schematic review, circuit assertions, DRC rules, and manufacturing exports
+- [Practical Workflows](./workflows.md): copy-pasteable prompts for schematic review, circuit assertions, placement, routing, DRC rules, and manufacturing exports
 - [Tools Reference](./tools.md): all MCP tools grouped by workflow
 - [DRC Rule Editing](./drc-rules.md): inspect, preview, and update native PCB design rules
 - [Architecture](./architecture.md): server, WebSocket bridge, and extension internals

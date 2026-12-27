@@ -49,6 +49,10 @@ Rebuilding the repository does not automatically update an extension already imp
 2. Re-enable **Allow interactive with external** if EasyEDA Pro reset the toggle.
 3. Click **Advanced -> MCP Bridge -> Reconnect** (or restart EasyEDA Pro if old callbacks remain cached).
 
+### A Tool Returns `unknown_method`
+
+The extension in EasyEDA Pro is older than the MCP server, which `npx` can update by itself. Run `easyeda_doctor` and compare `extension.version` with `extension.expectedVersion`, then follow [Upgrading](./upgrading.md) to import the matching `.eext`.
+
 ### DRC Tool Returns `wrong_document` or `stale_edit`
 
 - **`wrong_document`**: switch the active tab in EasyEDA Pro to the target **PCB** (`documentType: 3`); schematics, symbols, and footprints are rejected.
@@ -67,6 +71,11 @@ Structured errors returned by the bridge include an `errorCode` field for determ
 | Error Code | Cause | Remediation |
 | --- | --- | --- |
 | `api_unavailable` | Required `eda.*` method is missing in your EasyEDA Pro version | Upgrade EasyEDA Pro (`>= 2.3.0`) and inspect `capabilities` in `easyeda_get_context`. |
+| `unknown_method` | The extension is older than the MCP server and does not have the method yet | Import the `.eext` that matches the server. See [Upgrading](./upgrading.md). |
+| `active_document_changed` | Another document became active since the last one the client was told about | Check the active document, then repeat the call or pass `target`. |
+| `document_changed` | The active document changed while a change was being written | The remaining writes were not sent. Inspect the document before you prepare the change again. |
+| `stale_mutation` | The project changed after the preview | Prepare the change again. |
+| `mutation_busy` | Another change is still running | Poll `easyeda_get_mutation_result` until it ends. |
 | `wrong_document` | A PCB-only tool (such as DRC rules) was called while a schematic, symbol, or footprint tab was active | Focus the target **PCB** tab (`documentType: 3`) in EasyEDA Pro. |
 | `missing_document_identity` | Active PCB lacks project, document, or tab UUIDs | Save and reopen the project tab inside EasyEDA Pro, then retry. |
 | `confirmation_required` | Mutating action lacked the required approval phrase or exact `CONFIRM editDrcRules <editId>` | Obtain human approval and pass the exact confirmation string. |
