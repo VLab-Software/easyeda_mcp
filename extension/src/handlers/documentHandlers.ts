@@ -156,6 +156,46 @@ export async function downscaleCapture(
   return { blob: capture, mimeType: fallbackMime };
 }
 
+const LAYER_SHOWN = 1;
+/** The canvas draws the change of layers a moment after the call returns. */
+const REPAINT_MS = 900;
+
+/** Runs `capture` with only these PCB layers visible, and then shows again the ones that were visible before. */
+export async function withOnlyLayers<T>(
+  eda: EasyEdaApi,
+  layers: number[],
+  capture: () => Promise<T>,
+  repaintMs = REPAINT_MS
+): Promise<{ result: T; layersRestored: boolean }> {
+  const readLayers = async (): Promise<Array<{ id: number; layerStatus: number }>> =>
+    toArray(await optionalCall(() => eda.pcb_Layer?.getAllLayers?.())) as Array<{ id: number; layerStatus: number }>;
+  const before = await readLayers();
+  if (before.length === 0 || typeof eda.pcb_Layer?.setLayerVisible !== "function") {
+    throw apiError(
+      "capability_unavailable",
+      "Layers can only be chosen on a PCB, with a version that can show and hide them."
+    );
+  }
+  const unused = layers.filter((id) => !before.some((layer) => layer.id === id && layer.layerStatus !== 0));
+  if (unused.length > 0) throw apiError("invalid_params", `This PCB does not use these layers: ${unused.join(", ")}.`);
+  const shown = before.filter((layer) => layer.layerStatus === LAYER_SHOWN).map((layer) => layer.id);
+
+  let result: T;
+  let layersRestored: boolean;
+  try {
+    if ((await eda.pcb_Layer.setLayerVisible(layers, true)) === false) {
+      throw apiError("layers_rejected", "EasyEDA Pro did not change the visible layers.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, repaintMs));
+    result = await capture();
+  } finally {
+    await optionalCall(() => eda.pcb_Layer.setLayerVisible(shown, true));
+    const after = (await readLayers()).filter((layer) => layer.layerStatus === LAYER_SHOWN).map((layer) => layer.id);
+    layersRestored = after.length === shown.length && shown.every((id) => after.includes(id));
+  }
+  return { result, layersRestored };
+}
+
 export async function convertBlobToDataUrl(blob: unknown): Promise<{ dataUrl: string; base64: string }> {
   if (typeof blob === "string") {
     if (blob.startsWith("data:")) {
@@ -426,7 +466,14 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
     }
 
     const targetTabId = params.tabId ?? currentTarget.tabId;
-    const rawImageBlob = await eda.dmt_EditorControl.getCurrentRenderedAreaImage(targetTabId);
+    const capture = (): Promise<unknown> => eda.dmt_EditorControl.getCurrentRenderedAreaImage(targetTabId);
+    const onlyLayers: number[] | undefined = params.layers?.length ? params.layers.map(Number) : undefined;
+    if (onlyLayers && targetTabId !== currentTarget.tabId) {
+      throw apiError("invalid_params", "Layers can only be chosen for the active tab. Open that PCB first.");
+    }
+    const { result: rawImageBlob, layersRestored } = onlyLayers
+      ? await withOnlyLayers(eda, onlyLayers, capture)
+      : { result: await capture(), layersRestored: true };
 
     if (!rawImageBlob) {
       throw apiError("capture_empty", "getCurrentRenderedAreaImage returned no image data.");
@@ -442,6 +489,10 @@ export function createDocumentHandlers(api: () => EasyEdaApi): Record<string, Rp
       mimeType: compact.mimeType,
       base64,
       imageSize: compact.size,
+      ...(onlyLayers ? { layers: onlyLayers } : {}),
+      ...(layersRestored
+        ? {}
+        : { warning: "The layers that were visible before could not all be shown again. Check the layer panel." }),
       viewport: {
         type: "visible_canvas_area",
         limits: [

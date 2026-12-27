@@ -83,7 +83,7 @@ describe("schematicPcbSyncMutations", () => {
       };
 
       const report = await compareSchematicPcb(() => mockApi);
-      expect(report.syncStatus).toBe("in_sync");
+      expect(report.syncStatus).toBe("names_in_sync");
       expect(report.syncScore).toBe(100);
       expect(report.summary.totalDiscrepancies).toBe(0);
       expect(report.summary.matchedComponentCount).toBe(2);
@@ -258,7 +258,7 @@ describe("schematicPcbSyncMutations", () => {
       };
 
       const fromSch = await compareSchematicPcb(() => scopedApi);
-      expect(fromSch.syncStatus).toBe("in_sync");
+      expect(fromSch.syncStatus).toBe("names_in_sync");
       expect(fromSch.syncScore).toBe(100);
       expect(fromSch.summary.matchedComponentCount).toBe(1);
       expect(fromSch.summary.matchedNetCount).toBe(2);
@@ -266,11 +266,148 @@ describe("schematicPcbSyncMutations", () => {
 
       activeDoc = "pcb";
       const fromPcb = await compareSchematicPcb(() => scopedApi);
-      expect(fromPcb.syncStatus).toBe("in_sync");
+      expect(fromPcb.syncStatus).toBe("names_in_sync");
       expect(fromPcb.syncScore).toBe(100);
       expect(fromPcb.summary.matchedComponentCount).toBe(1);
       expect(fromPcb.summary.matchedNetCount).toBe(2);
       expect(activeDoc).toBe("pcb");
+    });
+
+    describe("the net of every pin", () => {
+      const NETS: Record<string, Record<string, string>> = { R1: { 1: "VCC", 2: "SIG" }, K1: { 1: "SIG", 2: "GND" } };
+
+      /** A project whose sheet with K1 is closed. The editor gives each side only while its tab is in front. */
+      function project(pads: Record<string, Record<string, string>>, start: "sch-1" | "pcb-1" = "pcb-1") {
+        let active: string = start;
+        const onPcb = (): boolean => active.startsWith("pcb");
+        const nets = ["VCC", "SIG", "GND"];
+        const eda: EasyEdaApi = {
+          dmt_SelectControl: {
+            getCurrentDocumentInfo: async () => ({ uuid: active, documentType: onPcb() ? 3 : 1, tabId: `t-${active}` })
+          },
+          dmt_Board: {
+            getCurrentBoardInfo: async () => ({
+              pcb: { uuid: "pcb-1" },
+              schematic: { uuid: "s0", page: [{ uuid: "sch-1" }] }
+            })
+          },
+          dmt_Pcb: { getAllPcbsInfo: async () => [{ uuid: "pcb-other" }, { uuid: "pcb-1" }] },
+          dmt_Schematic: {
+            getAllSchematicsInfo: async () => [{ uuid: "s0", page: [{ uuid: "sch-other" }, { uuid: "sch-1" }] }],
+            getAllSchematicPagesInfo: async () => [
+              { uuid: "sch-1", name: "Main" },
+              { uuid: "sch-2", name: "Relays" }
+            ]
+          },
+          // As in the editor, only pages and boards open. A schematic id does nothing.
+          dmt_EditorControl: { openDocument: async (id: string) => (/^(sch|pcb)-/.test(id) && (active = id), true) },
+          sch_PrimitiveComponent: { getAll: async () => [{ primitiveId: "s1", designator: "R1" }] },
+          sch_Net: { getAllNetsName: async () => (onPcb() ? [] : ["VCC", "SIG"]) },
+          sch_Netlist: {
+            getNetlist: async () =>
+              onPcb()
+                ? ""
+                : JSON.stringify({
+                    components: Object.fromEntries(
+                      Object.entries(NETS).map(([designator, pins]) => [
+                        designator,
+                        {
+                          props: { Designator: designator },
+                          pinInfoMap: Object.fromEntries(
+                            Object.entries(pins).map(([number, net]) => [number, { number, net }])
+                          )
+                        }
+                      ])
+                    )
+                  })
+          },
+          pcb_PrimitiveComponent: {
+            getAll: async () =>
+              onPcb()
+                ? Object.entries(pads).map(([designator, nets]) => ({
+                    primitiveId: designator,
+                    designator,
+                    pads: Object.entries(nets).map(([padNumber, net]) => ({ padNumber, net }))
+                  }))
+                : []
+          },
+          pcb_Net: { getAllNetsName: async () => (onPcb() ? nets : []) }
+        };
+        return { eda, active: () => active };
+      }
+
+      it.each(["sch-1", "pcb-1"] as const)(
+        "is in sync from %s, with a closed sheet and the same board",
+        async (start) => {
+          const { eda, active } = project(NETS, start);
+          const report = await compareSchematicPcb(() => eda);
+          expect(report.syncStatus).toBe("in_sync");
+          expect(report.pins).toEqual({ compared: true, comparedPinCount: 4, mismatches: [], renamedNets: [] });
+          expect(report.summary.untrackedComponentCount).toBe(0);
+          expect(report.warnings?.join(" ")).not.toMatch(/Not compared/);
+          expect(report.schematicTarget?.documentId).toBe("sch-1");
+          expect(active()).toBe(start);
+        }
+      );
+
+      it("counts pads that share a number as one pin", async () => {
+        const { eda } = project(NETS);
+        const getAll = eda.pcb_PrimitiveComponent.getAll;
+        eda.pcb_PrimitiveComponent.getAll = async () =>
+          (await getAll()).map((part: { pads: unknown[] }) => ({ ...part, pads: [...part.pads, part.pads[1]] }));
+        expect((await compareSchematicPcb(() => eda)).syncStatus).toBe("in_sync");
+      });
+
+      it("compares nothing from the start page instead of calling two empty sides equal", async () => {
+        const eda: EasyEdaApi = { dmt_SelectControl: { getCurrentDocumentInfo: async () => undefined } };
+        await expect(compareSchematicPcb(() => eda)).rejects.toThrow(/Nothing was compared/);
+      });
+
+      it("diverges when a pin is on another net and all names still match", async () => {
+        const { eda } = project({ ...NETS, K1: { 1: "GND", 2: "SIG" } });
+        const report = await compareSchematicPcb(() => eda);
+        expect(report.summary).toMatchObject({ extraPcbNetCount: 0, mismatchedPinCount: 2, totalDiscrepancies: 2 });
+        expect(report.syncStatus).toBe("diverged");
+        expect(report.syncScore).toBeLessThan(100);
+        expect(report.recommendations.join(" ")).toMatch(/Correct 2 pins/);
+      });
+
+      it("names in the import preview what the import removes, and refuses it without a preview", async () => {
+        const { eda } = project({ ...NETS, TP1: { 1: "GND" } });
+        eda.pcb_Document = { importChanges: vi.fn(async () => true) };
+        const prepared = await prepareSchematicPcbSyncMutation(() => eda, { action: "syncToPcb" });
+        expect((prepared.preview as { impact: string }).impact).toMatch(/exist only on the PCB.*TP1/);
+        const actions = createActionHandlers(() => eda, {} as any, extensionMutations);
+        await expect(actions.confirmedAction({ action: "importChanges" })).rejects.toThrow(/TP1/);
+        expect(eda.pcb_Document.importChanges).not.toHaveBeenCalled();
+      });
+
+      it("imports directly when nothing would be lost", async () => {
+        const { eda } = project(NETS);
+        eda.pcb_Document = { importChanges: vi.fn(async () => true) };
+        const actions = createActionHandlers(() => eda, {} as any, extensionMutations);
+        await actions.confirmedAction({ action: "importChanges", params: { uuid: "s0" } });
+        expect(eda.pcb_Document.importChanges).toHaveBeenCalledWith("s0", true);
+      });
+
+      it("refuses the import when a part that the preview did not name would be removed", async () => {
+        const pads: Record<string, Record<string, string>> = { ...NETS };
+        const { eda } = project(pads);
+        eda.pcb_Document = { importChanges: vi.fn(async () => true) };
+        const { mutationId, confirmation } = await prepareSchematicPcbSyncMutation(() => eda, { action: "syncToPcb" });
+        pads.TP2 = { 1: "GND" };
+        const actions = createActionHandlers(() => eda, {} as any, extensionMutations);
+        const run = actions.confirmedAction({ action: "mutation", params: { mutationId }, confirmation });
+        await expect(run).rejects.toThrow(/TP2/);
+        expect(eda.pcb_Document.importChanges).not.toHaveBeenCalled();
+      });
+
+      it("does not call an empty PCB in sync when its schematic could not be read", async () => {
+        const { eda } = project({});
+        eda.dmt_EditorControl.openDocument = async () => false;
+        eda.sch_PrimitiveComponent.getAll = async () => [];
+        expect((await compareSchematicPcb(() => eda)).syncStatus).toBe("no_schematic");
+      });
     });
 
     it("reports no_pcb when no PCB components or nets exist", async () => {
@@ -364,7 +501,7 @@ describe("schematicPcbSyncMutations", () => {
       };
 
       const report = await compareSchematicPcb(() => mockApi);
-      expect(report.syncStatus).toBe("in_sync");
+      expect(report.syncStatus).toBe("names_in_sync");
       expect(report.syncScore).toBe(100);
       expect(report.components).toHaveLength(1);
       expect(report.components[0].status).toBe("matched");
@@ -473,7 +610,7 @@ describe("schematicPcbSyncMutations", () => {
       };
 
       const pinReport = await compareSchematicPcb(() => pinDerivedApi);
-      expect(pinReport.syncStatus).toBe("in_sync");
+      expect(pinReport.syncStatus).toBe("names_in_sync");
       expect(pinReport.summary.matchedNetCount).toBe(2);
       expect(pinReport.components[0].pcb?.padCount).toBe(2);
     });

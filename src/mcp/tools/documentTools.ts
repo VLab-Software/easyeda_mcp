@@ -79,12 +79,13 @@ export function registerDocumentTools(server: McpServer, bridge: EditorClient): 
     {
       title: "Render EasyEDA Pro Document View",
       description:
-        "Captures the visible canvas rendering viewport image in EasyEDA Pro (via DMT_EditorControl). Explicitly documents viewport limits and asserts target match.",
+        "Captures the visible area of the canvas as an image. On a PCB, layers shows only those layers in the image.",
       inputSchema: {
         target: DocumentTargetSchema.optional().describe(
           "Expected document target to guard against capturing wrong canvas"
         ),
         tabId: z.string().optional().describe("Target tab ID if capturing a specific open tab"),
+        layers: z.array(z.number().int().positive()).max(60).optional().describe("PCB layer ids, such as [1, 11, 12]"),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
       annotations: {
@@ -94,9 +95,9 @@ export function registerDocumentTools(server: McpServer, bridge: EditorClient): 
         openWorldHint: false
       }
     },
-    async ({ target, tabId, timeoutMs }) => {
+    async ({ target, tabId, layers, timeoutMs }) => {
       try {
-        const result = (await bridge.call("renderDocumentView", { target, tabId }, timeoutMs)) as Record<
+        const result = (await bridge.call("renderDocumentView", { target, tabId, layers }, timeoutMs)) as Record<
           string,
           unknown
         >;

@@ -14,6 +14,16 @@ import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
 import type { MutationRecord } from "../../../src/mutation/contracts.js";
 import { parseProtel2 } from "../../../src/schematic/nativeNetlist.js";
+import {
+  comparePinNets,
+  parseEasyEdaNetlist,
+  type PadNets,
+  type PinMismatch,
+  type SchematicNetlist
+} from "../../../src/schematic/pinNets.js";
+
+/** The most wrong pins and renamed nets listed in a report. The counts cover all of them. */
+const MAX_LISTED_PINS = 100;
 
 export type ComponentSyncStatus =
   "matched" | "schematic_only" | "pcb_only" | "footprint_mismatch" | "pin_pad_count_mismatch";
@@ -21,7 +31,7 @@ export type ComponentSyncStatus =
 export type NetSyncStatus = "matched" | "schematic_only" | "pcb_only";
 
 export type SyncOverallStatus =
-  "in_sync" | "components_in_sync" | "drift_detected" | "diverged" | "no_pcb" | "no_schematic";
+  "in_sync" | "names_in_sync" | "components_in_sync" | "drift_detected" | "diverged" | "no_pcb" | "no_schematic";
 
 export interface ComponentSyncItem {
   designator: string;
@@ -71,10 +81,20 @@ export interface SchematicPcbComparisonReport {
     matchedNetCount: number;
     unroutedSchematicNetCount: number;
     extraPcbNetCount: number;
+    mismatchedPinCount: number;
     totalDiscrepancies: number;
   };
   components: ComponentSyncItem[];
   nets: NetSyncItem[];
+  /** The net of every pin on both sides. `compared` is false when one of them could not be read. */
+  pins:
+    | { compared: false; reason: string }
+    | {
+        compared: true;
+        comparedPinCount: number;
+        mismatches: PinMismatch[];
+        renamedNets: Array<{ schematicNet: string; pcbNet: string }>;
+      };
   warnings?: string[];
   recommendations: string[];
 }
@@ -156,6 +176,8 @@ interface SchematicSideSnapshot {
     }
   >;
   netNames: Set<string>;
+  /** The netlist of all sheets, when the editor gives it. It does so only with a schematic tab in front. */
+  netlist?: SchematicNetlist;
   /** False when only net flags and ports could be read, as happens while the PCB tab is active. */
   netsComplete: boolean;
 }
@@ -174,10 +196,43 @@ interface PcbSideSnapshot {
     }
   >;
   netNames: Set<string>;
+  padNets: PadNets;
   rawComponentCount: number;
 }
 
-async function collectSchematicSide(eda: EasyEdaApi): Promise<SchematicSideSnapshot> {
+/** Right after a tab change the netlist can still be empty, so `attempts` lets the reader wait for it. */
+async function readSchematicNetlist(eda: EasyEdaApi, attempts: number): Promise<SchematicNetlist | undefined> {
+  if (typeof eda.sch_Netlist?.getNetlist !== "function") return undefined;
+  for (let attempt = 1; ; attempt++) {
+    const netlist = parseEasyEdaNetlist(await optionalCall(() => eda.sch_Netlist.getNetlist()));
+    if (netlist || attempt >= attempts) return netlist;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+}
+
+/** The net of each pad of a part. Several pads can share one number. */
+async function readPadNets(
+  eda: EasyEdaApi,
+  primitiveId: string,
+  inlinePads: unknown
+): Promise<Map<string, Set<string>>> {
+  const hasNumbers = (pads: unknown[]): boolean =>
+    pads.some((pad) => readSdkProp(pad, ["getState_PadNumber"], ["padNumber"]) !== undefined);
+  let pads = Array.isArray(inlinePads) ? inlinePads : [];
+  if (!hasNumbers(pads) && primitiveId && eda.pcb_PrimitiveComponent?.getAllPinsByPrimitiveId) {
+    pads = toArray(await optionalCall(() => eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(primitiveId)));
+  }
+  const nets = new Map<string, Set<string>>();
+  for (const pad of hasNumbers(pads) ? pads : []) {
+    const number = String(readSdkProp(pad, ["getState_PadNumber"], ["padNumber"]) ?? "").trim();
+    const net = String(readSdkProp(pad, ["getState_Net"], ["net"]) ?? "").trim();
+    nets.set(number, (nets.get(number) ?? new Set()).add(net));
+  }
+  return nets;
+}
+
+async function collectSchematicSide(eda: EasyEdaApi, netlistAttempts = 1): Promise<SchematicSideSnapshot> {
+  const netlist = await readSchematicNetlist(eda, netlistAttempts);
   let rawSchComponents: unknown[] = [];
   if (eda.sch_PrimitiveComponent?.getAll) {
     rawSchComponents = toArray(await optionalCall(() => eda.sch_PrimitiveComponent.getAll(undefined, true)));
@@ -199,7 +254,7 @@ async function collectSchematicSide(eda: EasyEdaApi): Promise<SchematicSideSnaps
 
   const netlistNets = new Set<string>();
   const netlistPinsByDesignator = new Map<string, Set<string>>();
-  const netlistText = rawSchNets.length === 0 ? await readSchematicNetlistText(eda) : undefined;
+  const netlistText = rawSchNets.length === 0 && !netlist ? await readSchematicNetlistText(eda) : undefined;
   if (netlistText) {
     try {
       const parsedNetlist = parseProtel2(netlistText);
@@ -274,11 +329,27 @@ async function collectSchematicSide(eda: EasyEdaApi): Promise<SchematicSideSnaps
     });
   }
 
+  // The part list only covers open sheets. The netlist adds the parts of the others.
+  for (const [key, component] of netlist?.components ?? []) {
+    for (const { net } of component.pins.values()) if (net) netlistNets.add(net);
+    if (!schCompMap.has(key)) {
+      schCompMap.set(key, {
+        primitiveId: "",
+        designator: component.designator,
+        footprint: component.footprint,
+        pinCount: component.pins.size || undefined
+      });
+    } else if (component.pins.size > 0) {
+      // Pins of a symbol that share a number are one pin, as pads are on the PCB.
+      schCompMap.get(key)!.pinCount = component.pins.size;
+    }
+  }
+
   const netNames = new Set(
     [...rawSchNets.map((n) => String(n).trim()), ...netlistNets, ...pinDerivedSchNets].filter(Boolean)
   );
-  const netsComplete = rawSchNets.length > 0 || netlistNets.size > 0 || pinNetCount > 0;
-  return { schCompMap, netNames, netsComplete };
+  const netsComplete = Boolean(netlist) || rawSchNets.length > 0 || netlistNets.size > 0 || pinNetCount > 0;
+  return { schCompMap, netNames, netsComplete, ...(netlist ? { netlist } : {}) };
 }
 
 async function collectPcbSide(eda: EasyEdaApi): Promise<PcbSideSnapshot> {
@@ -317,6 +388,7 @@ async function collectPcbSide(eda: EasyEdaApi): Promise<PcbSideSnapshot> {
   }
 
   const pcbCompMap: PcbSideSnapshot["pcbCompMap"] = new Map();
+  const padNets: PadNets = new Map();
   for (const item of rawPcbComponents) {
     if (!isRecord(item)) continue;
     const primitiveId = String(readSdkProp(item, ["getState_PrimitiveId"], ["primitiveId", "id", "uuid"]) ?? "").trim();
@@ -335,6 +407,11 @@ async function collectPcbSide(eda: EasyEdaApi): Promise<PcbSideSnapshot> {
       padCount = pcbPadCountByDesignator.get(designator.toUpperCase());
     }
 
+    const nets = await readPadNets(eda, primitiveId, inlinePads);
+    padNets.set(designator.toUpperCase(), nets);
+    // Several pads can be one pin, such as the thermal pads of a module.
+    padCount = [...nets.keys()].filter(Boolean).length || padCount;
+
     const rawLayer = readSdkProp(item, ["getState_Layer"], ["layer", "layerId"]);
     pcbCompMap.set(designator.toUpperCase(), {
       primitiveId,
@@ -348,7 +425,17 @@ async function collectPcbSide(eda: EasyEdaApi): Promise<PcbSideSnapshot> {
   }
 
   const netNames = new Set(rawPcbNets.map((n) => String(n).trim()).filter(Boolean));
-  return { pcbCompMap, netNames, rawComponentCount: rawPcbComponents.length };
+  return { pcbCompMap, netNames, padNets, rawComponentCount: rawPcbComponents.length };
+}
+
+/** The documents of the same board as the active one. A project can hold several boards. */
+async function linkedDocumentIds(eda: EasyEdaApi, wantedType: "schematic" | "pcb"): Promise<string[]> {
+  const board = await optionalCall(() => eda.dmt_Board?.getCurrentBoardInfo?.());
+  if (!isRecord(board)) return [];
+  const documents = wantedType === "pcb" ? [board.pcb] : isRecord(board.schematic) ? toArray(board.schematic.page) : [];
+  return documents
+    .map((document) => (isRecord(document) ? stringOrUndefined(document.uuid) : undefined))
+    .filter((uuid): uuid is string => uuid !== undefined);
 }
 
 async function findCounterpartDoc(
@@ -382,7 +469,8 @@ async function findCounterpartDoc(
     const schematics = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicsInfo?.()));
     for (const sch of schematics) {
       if (!isRecord(sch)) continue;
-      const pages = Array.isArray(sch.pages) ? sch.pages : [];
+      // The editor calls the list `page`. Only a page opens as a tab, not the schematic that holds it.
+      const pages = toArray(sch.page ?? sch.pages);
       for (const page of pages) {
         if (isRecord(page)) {
           const pageUuid = stringOrUndefined(page.uuid ?? page.documentUuid ?? page.id);
@@ -390,7 +478,7 @@ async function findCounterpartDoc(
         }
       }
       const schUuid = stringOrUndefined(sch.uuid ?? sch.documentUuid ?? sch.id);
-      if (schUuid) candidates.push({ documentId: schUuid, type: "schematic" });
+      if (schUuid && pages.length === 0) candidates.push({ documentId: schUuid, type: "schematic" });
     }
   } else {
     const pcbs = toArray(
@@ -403,9 +491,14 @@ async function findCounterpartDoc(
     }
   }
 
+  const linked = new Set(preferredId ? [] : await linkedDocumentIds(eda, wantedType));
+  for (const documentId of linked) candidates.push({ documentId, type: wantedType });
   const matching = candidates.filter((c) => c.type === wantedType);
+  const sameBoard = matching.filter((c) => linked.has(c.documentId));
   const chosen =
     (preferredId ? matching.find((c) => c.documentId === preferredId) : undefined) ??
+    sameBoard.find((c) => c.tabId) ??
+    sameBoard[0] ??
     matching.find((c) => c.tabId) ??
     matching[0];
   if (!chosen) return undefined;
@@ -536,14 +629,17 @@ export async function compareSchematicPcb(
     pcbSide = await collectPcbSide(eda);
     schSide = await collectSchematicSide(eda);
     // Components can be read from the PCB tab, but nets often need the schematic tab in front.
-    const netsMissing = !schSide.netsComplete && pcbSide.netNames.size > 0;
+    const netlistMissing = !schSide.netlist && typeof eda.sch_Netlist?.getNetlist === "function";
+    const netsMissing = (!schSide.netsComplete || netlistMissing) && pcbSide.netNames.size > 0;
     if (allowDocumentSwitch && (netsMissing || (schSide.schCompMap.size === 0 && schSide.netNames.size === 0))) {
       const switched = await collectFromCounterpartTab(eda, activeIdentity, "schematic", params, () =>
-        collectSchematicSide(eda)
+        collectSchematicSide(eda, 10)
       );
       if (switched.result) {
-        schSide =
-          schSide.schCompMap.size > 0 ? { ...switched.result, schCompMap: schSide.schCompMap } : switched.result;
+        schSide = {
+          ...switched.result,
+          schCompMap: new Map([...switched.result.schCompMap, ...schSide.schCompMap])
+        };
         schematicTarget = switched.identity;
       }
       if (switched.warning) warnings.push(switched.warning);
@@ -551,11 +647,14 @@ export async function compareSchematicPcb(
   } else {
     schSide = await collectSchematicSide(eda);
     pcbSide = await collectPcbSide(eda);
+    const padsMissing =
+      Boolean(schSide.netlist) &&
+      pcbSide.pcbCompMap.size > 0 &&
+      [...pcbSide.padNets.values()].every((pads) => pads.size === 0);
     if (
       allowDocumentSwitch &&
       activeIdentity.documentType === "schematic" &&
-      pcbSide.pcbCompMap.size === 0 &&
-      pcbSide.netNames.size === 0
+      (padsMissing || (pcbSide.pcbCompMap.size === 0 && pcbSide.netNames.size === 0))
     ) {
       const switched = await collectFromCounterpartTab(eda, activeIdentity, "pcb", params, () => collectPcbSide(eda));
       if (switched.result) {
@@ -566,7 +665,7 @@ export async function compareSchematicPcb(
     }
   }
 
-  const unopened = await findUnopenedPages(eda);
+  const unopened = schSide.netlist ? [] : await findUnopenedPages(eda);
   if (unopened.length > 0) {
     warnings.push(
       `EasyEDA Pro only reads sheets that are open. Not compared: ${unopened.join(", ")}. Their components may show ` +
@@ -597,6 +696,8 @@ export async function compareSchematicPcb(
     const discrepancies: string[] = [];
 
     if (sch && !pcb) {
+      // A part that the schematic keeps off the board is not missing from it.
+      if (schSide.netlist?.components.get(key)?.onBoard === false) continue;
       discrepancies.push(`Component '${designator}' exists in schematic but is not placed on the PCB.`);
       componentResults.push({
         designator,
@@ -746,17 +847,58 @@ export async function compareSchematicPcb(
     }
   }
 
-  // 6. Calculate Synchronicity Status & Score
+  // 6. Compare the net of every pin
+  const padsRead = [...pcbSide.padNets.values()].some((pads) => pads.size > 0);
+  const pinNets = schSide.netlist && padsRead ? comparePinNets(schSide.netlist, pcbSide.padNets) : undefined;
+  const mismatchedPinCount = pinNets?.mismatches.length ?? 0;
+  const duplicates = schSide.netlist?.duplicates ?? [];
+  if (duplicates.length > 0) {
+    warnings.push(
+      `More than one schematic part uses these designators, so their pins were not compared: ${duplicates.join(", ")}.`
+    );
+  }
+  const pins: SchematicPcbComparisonReport["pins"] = pinNets
+    ? {
+        compared: true,
+        comparedPinCount: pinNets.comparedPins,
+        mismatches: pinNets.mismatches.slice(0, MAX_LISTED_PINS),
+        renamedNets: pinNets.renamedNets.slice(0, MAX_LISTED_PINS)
+      }
+    : {
+        compared: false,
+        reason: schSide.netlist
+          ? "The pads of the PCB could not be read."
+          : "The schematic netlist could not be read. It needs a schematic tab in front."
+      };
+
+  // 7. Calculate Synchronicity Status & Score
   const totalDiscrepancies =
-    unplacedCompCount + untrackedCompCount + mismatchedCompCount + unroutedNetCount + extraPcbNetCount;
+    unplacedCompCount +
+    untrackedCompCount +
+    mismatchedCompCount +
+    unroutedNetCount +
+    extraPcbNetCount +
+    mismatchedPinCount;
+
+  // From the start page both sides read as empty, which must not pass for two equal sides.
+  if (schCompMap.size === 0 && pcbCompMap.size === 0 && !["schematic", "pcb"].includes(activeIdentity.documentType)) {
+    throw apiError(
+      "no_design_document",
+      "Nothing was compared: no schematic or PCB is in front. Open one of them with easyeda_open_document and compare again."
+    );
+  }
 
   let syncStatus: SyncOverallStatus;
   let syncScore: number;
 
-  if (!pcbFound && schCompMap.size > 0) {
+  if (!pcbFound && (schCompMap.size > 0 || activeIdentity.documentType === "schematic")) {
     syncStatus = "no_pcb";
     syncScore = 0;
-  } else if (schCompMap.size === 0 && pcbCompMap.size > 0 && activeIdentity.documentType === "pcb") {
+  } else if (
+    schCompMap.size === 0 &&
+    activeIdentity.documentType === "pcb" &&
+    (pcbCompMap.size > 0 || !schematicTarget)
+  ) {
     syncStatus = "no_schematic";
     syncScore = 0;
     warnings.push(
@@ -768,22 +910,27 @@ export async function compareSchematicPcb(
   } else {
     const comparableSchNets = schematicNetsUnavailableOnPcbTab ? 0 : schNetNames.size;
     const comparablePcbNets = schematicNetsUnavailableOnPcbTab ? 0 : pcbNetNames.size;
-    const totalEntities = schCompMap.size + pcbCompMap.size + comparableSchNets + comparablePcbNets;
+    const comparedEntities = schCompMap.size + pcbCompMap.size + comparableSchNets + comparablePcbNets;
+    const totalEntities = comparedEntities + mismatchedPinCount;
     const matchedEntities = matchedCompCount * 2 + matchedNetCount * 2;
     syncScore =
       totalEntities > 0 ? Math.max(0, Math.min(100, Math.round((matchedEntities / totalEntities) * 100))) : 100;
 
     if (totalDiscrepancies === 0) {
       // Without the schematic nets only the components were compared.
-      syncStatus = schematicNetsUnavailableOnPcbTab ? "components_in_sync" : "in_sync";
-    } else if (totalDiscrepancies <= 2 && mismatchedCompCount === 0) {
+      syncStatus = schematicNetsUnavailableOnPcbTab
+        ? "components_in_sync"
+        : pins.compared || pcbCompMap.size === 0
+          ? "in_sync"
+          : "names_in_sync";
+    } else if (totalDiscrepancies <= 2 && mismatchedCompCount === 0 && mismatchedPinCount === 0) {
       syncStatus = "drift_detected";
     } else {
       syncStatus = "diverged";
     }
   }
 
-  // 7. Formulate actionable recommendations
+  // 8. Formulate actionable recommendations
   const recommendations: string[] = [];
 
   if (syncStatus === "no_pcb") {
@@ -813,6 +960,17 @@ export async function compareSchematicPcb(
         `Review ${untrackedCompCount} PCB components that have no corresponding symbol in the schematic.`
       );
     }
+    if (mismatchedPinCount > 0) {
+      recommendations.push(
+        `Correct ${mismatchedPinCount} pins whose net on the PCB is not the one of the schematic, before you make the board. ` +
+          "pins.mismatches lists them. A sync to PCB brings the nets of the schematic."
+      );
+    }
+    if (syncStatus === "names_in_sync") {
+      recommendations.push(
+        "Part and net names match, but the net of each pin was not compared, so a pin can still be on the wrong net."
+      );
+    }
     if (syncStatus === "components_in_sync") {
       recommendations.push(
         "Components match, but the nets were not compared. Open a schematic tab and rerun 'easyeda_compare_schematic_pcb'."
@@ -840,10 +998,12 @@ export async function compareSchematicPcb(
       matchedNetCount: matchedNetCount,
       unroutedSchematicNetCount: unroutedNetCount,
       extraPcbNetCount: extraPcbNetCount,
+      mismatchedPinCount,
       totalDiscrepancies
     },
     components: componentResults,
     nets: netResults,
+    pins,
     ...(warnings.length > 0 ? { warnings } : {}),
     recommendations
   };
@@ -912,8 +1072,14 @@ export async function prepareSchematicPcbSyncMutation(
     impact = `Creates new PCB board '${boardName}' (${layerCount} copper layers, ${width}x${height}mm) populated with ${beforeComparison.summary.schematicComponentCount} components and ${beforeComparison.summary.schematicNetCount} nets from the active schematic.`;
     scope = `schematic:${beforeComparison.schematicTarget?.documentId ?? "active"}`;
   } else if (canonicalAction === "syncToPcb") {
+    const named = (status: ComponentSyncStatus): string[] =>
+      beforeComparison.components.filter((c) => c.status === status).map((c) => c.designator);
+    const pcbOnly = named("pcb_only");
+    const otherFootprint = named("footprint_mismatch");
     operation = {
       action: "syncToPcb",
+      pcbOnlyComponents: pcbOnly,
+      footprintMismatches: otherFootprint,
       unplacedComponents: beforeComparison.components
         .filter((c) => c.status === "schematic_only")
         .map((c) => c.designator),
@@ -923,6 +1089,15 @@ export async function prepareSchematicPcbSyncMutation(
     const compCount = beforeComparison.summary.unplacedComponentCount;
     const netCount = beforeComparison.summary.unroutedSchematicNetCount;
     impact = `Synchronizes schematic to PCB: pushes ${compCount} unplaced component(s) and ${netCount} net(s) to the PCB document.`;
+    if (beforeComparison.summary.mismatchedPinCount > 0) {
+      impact += ` ${beforeComparison.summary.mismatchedPinCount} pin(s) are on another net than in the schematic.`;
+    }
+    if (pcbOnly.length > 0) {
+      impact += ` These ${pcbOnly.length} part(s) exist only on the PCB, and the import removes them: ${pcbOnly.join(", ")}.`;
+    }
+    if (otherFootprint.length > 0) {
+      impact += ` The footprint can be replaced on: ${otherFootprint.join(", ")}.`;
+    }
     scope = `pcb:${beforeComparison.pcbTarget?.documentId ?? "active"}`;
   } else {
     // syncToSchematic
@@ -1023,6 +1198,15 @@ export async function executeSchematicPcbSyncMutation(
   }
 
   if (op.action === "syncToPcb") {
+    const unseen = (await compareSchematicPcb(api)).components
+      .filter((c) => c.status === "pcb_only" && !toArray(op.pcbOnlyComponents).includes(c.designator))
+      .map((c) => c.designator);
+    if (unseen.length > 0) {
+      throw apiError(
+        "stale_preview",
+        `These parts are now only on the PCB and were not in the preview: ${unseen.join(", ")}. Nothing was imported. Prepare the sync again.`
+      );
+    }
     let syncResult: unknown;
     if (eda.pcb_Document?.importChanges) {
       // The second argument skips the confirmation window and waits until the import has finished.
@@ -1042,7 +1226,15 @@ export async function executeSchematicPcbSyncMutation(
       throw apiError("mutation_rejected", "EasyEDA Pro did not import the schematic changes into the PCB.");
     }
 
-    const afterComparison = await compareSchematicPcb(api);
+    const landed = (report: SchematicPcbComparisonReport): boolean =>
+      report.summary.unplacedComponentCount === 0 && report.summary.mismatchedPinCount === 0;
+    let afterComparison = await compareSchematicPcb(api);
+    if (!landed(afterComparison)) {
+      // The editor can take a moment to show what it imported.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      afterComparison = await compareSchematicPcb(api);
+    }
+    const { pins } = afterComparison;
 
     return {
       executed: true,
@@ -1052,6 +1244,8 @@ export async function executeSchematicPcbSyncMutation(
         afterSyncStatus: afterComparison.syncStatus,
         afterSyncScore: afterComparison.syncScore,
         remainingDiscrepancies: afterComparison.summary.totalDiscrepancies,
+        pinsCompared: pins.compared,
+        ...(pins.compared && pins.mismatches.length > 0 ? { wrongPins: pins.mismatches.slice(0, 20) } : {}),
         ...(afterComparison.syncStatus === "in_sync"
           ? {}
           : {
@@ -1060,8 +1254,7 @@ export async function executeSchematicPcbSyncMutation(
                   ? "Components match. Nets were not compared, because the schematic nets could not be read. Open a schematic sheet and run easyeda_compare_schematic_pcb."
                   : "Differences remain after the import. Run easyeda_compare_schematic_pcb for the details."
             }),
-        verified:
-          afterComparison.summary.schematicComponentCount > 0 && afterComparison.summary.unplacedComponentCount === 0
+        verified: afterComparison.summary.schematicComponentCount > 0 && landed(afterComparison)
       }
     };
   }

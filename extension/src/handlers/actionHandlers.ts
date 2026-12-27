@@ -1,6 +1,7 @@
 import type { DrcRules } from "../drcRules.js";
 import { apiError, ensureApi, optionalCall, pickString } from "../helpers.js";
 import { extractDocumentIdentity } from "../identity.js";
+import { nameUndoStep, newestUndoStep, undoPcbMutation } from "../commandGroup.js";
 import { guardDocumentWrites } from "../documentGuard.js";
 import { executeApiCallsMutation, readAffected } from "../mutation/apiCallMutations.js";
 import { extensionMutations } from "../mutation/mutationManager.js";
@@ -28,7 +29,7 @@ import { executeProjectDocumentMutation } from "../mutation/projectDocumentMutat
 import { executeSchematicAnnotationMutation } from "../mutation/schematicAnnotationMutations.js";
 import { executeSchematicBatchMutation } from "../mutation/schematicBatchMutations.js";
 import { executeSchematicComponentMutation } from "../mutation/schematicComponentMutations.js";
-import { executeSchematicPcbSyncMutation } from "../mutation/schematicPcbSyncMutations.js";
+import { compareSchematicPcb, executeSchematicPcbSyncMutation } from "../mutation/schematicPcbSyncMutations.js";
 import { executeSchematicBusMutation, executeSchematicPortMutation } from "../mutation/schematicPortBusMutations.js";
 import { executeSchematicWireMutation } from "../mutation/schematicWireMutations.js";
 import { executeSymbolPinMutation } from "../mutation/symbolPinMutations.js";
@@ -220,7 +221,8 @@ export function createActionHandlers(
         readbackFn = async () => resultReadback;
       }
 
-      return mutations.apply({
+      const previousStep = newestUndoStep();
+      const applied = await mutations.apply({
         mutationId: params.params.mutationId,
         confirmation: String(params.confirmation ?? ""),
         currentTarget,
@@ -229,6 +231,10 @@ export function createActionHandlers(
         readback: readbackFn,
         readbackTarget: currentTarget
       });
+      if (applied.status === "applied") {
+        nameUndoStep(params.params.mutationId, currentTarget.documentId, previousStep);
+      }
+      return applied;
     }
 
     mutations.assertIdle();
@@ -278,9 +284,48 @@ export function createActionHandlers(
       }
     }
 
+    if (action === "undoMutation") {
+      const mutationId = String(params.params?.mutationId ?? "");
+      if (!mutationId || params.confirmation !== `CONFIRM undo ${mutationId}`) {
+        throw apiError("confirmation_mismatch", "Pass params.mutationId and the exact text CONFIRM undo <mutationId>.");
+      }
+      return {
+        action,
+        ...(await undoPcbMutation(eda, mutationId, documentIdentity.documentId)),
+        target: documentIdentity
+      };
+    }
+
     if (action === "importChanges") {
       ensureApi("pcb_Document", "importChanges", eda);
-      const targetUuid = params.params?.uuid ?? params.uuid ?? documentUuid;
+      // The id is the one of a schematic. Without it the editor takes the schematic of the same board.
+      const targetUuid = params.params?.uuid ?? params.uuid;
+      // This action has no preview, so it must not take parts away unseen.
+      const board = (await optionalCall(() => eda.dmt_Board?.getCurrentBoardInfo?.())) as
+        { schematic?: { uuid?: string } } | undefined;
+      if (targetUuid && targetUuid !== board?.schematic?.uuid) {
+        throw apiError(
+          "invalid_params",
+          "uuid must be the schematic of the active board. Leave it out to import that one. Nothing was imported."
+        );
+      }
+      const comparison = await compareSchematicPcb(api);
+      if (comparison.syncStatus === "no_pcb" || comparison.syncStatus === "no_schematic") {
+        throw apiError(
+          "import_not_checked",
+          "The schematic and the PCB could not both be read, so what the import would remove is not known. Nothing was imported."
+        );
+      }
+      const pcbOnly = comparison.components
+        .filter((component) => component.status === "pcb_only")
+        .map((component) => component.designator);
+      if (pcbOnly.length > 0) {
+        throw apiError(
+          "import_would_remove_parts",
+          `These parts exist only on the PCB, and the import removes them: ${pcbOnly.join(", ")}. Nothing was imported. ` +
+            "Use easyeda_prepare_schematic_pcb_sync with action syncToPcb, whose preview shows them before the confirmation."
+        );
+      }
       const imported = await eda.pcb_Document.importChanges(targetUuid, true);
       return {
         action,

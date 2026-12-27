@@ -1,7 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import { createExportHandlers, pickManufactureApi } from "./exportHandlers.js";
+import { createExportHandlers, pickManufactureApi, saveApiFile } from "./exportHandlers.js";
 
 describe("exportHandlers", () => {
+  it("places a relative folder in the EasyEDA documents folder and keeps an absolute one", async () => {
+    const written: string[] = [];
+    const sys_FileSystem = {
+      saveFile: vi.fn(),
+      getEdaPath: async () => "C:\\Users\\me\\EasyEDA-Pro",
+      createDirectoryInFileSystem: vi.fn(async () => true),
+      saveFileToFileSystem: async (uri: string, _file: File, name: string) => written.push(uri + name) > 0
+    };
+    const save = (folder: string) =>
+      saveApiFile(() => ({ sys_FileSystem }) as any, new File(["x"], "b.csv"), "b.csv", true, folder);
+    await save("exports/rev1");
+    expect(sys_FileSystem.createDirectoryInFileSystem).toHaveBeenCalledWith("C:/Users/me/EasyEDA-Pro/exports/rev1");
+    await save("/tmp/out");
+    await save("D:\\out\\");
+    expect(written).toEqual(["C:/Users/me/EasyEDA-Pro/exports/rev1/b.csv", "/tmp/out/b.csv", "D:\\out\\b.csv"]);
+    await expect(save("../out")).rejects.toThrow(/not valid/);
+  });
+
   describe("pickManufactureApi", () => {
     it("selects sch_ManufactureData automatically when active document is a schematic", async () => {
       const schMfg = { getBomFile: vi.fn() };

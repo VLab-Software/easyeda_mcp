@@ -5,7 +5,8 @@ import {
   convertBlobToDataUrl,
   createDocumentHandlers,
   downscaleCapture,
-  extractProjectDocuments
+  extractProjectDocuments,
+  withOnlyLayers
 } from "./documentHandlers.js";
 
 describe("downscaleCapture", () => {
@@ -30,6 +31,45 @@ describe("downscaleCapture", () => {
       mimeType: "image/jpeg",
       size: { width: 1800, height: 600, originalWidth: 3600, originalHeight: 1200 }
     });
+  });
+});
+
+describe("withOnlyLayers", () => {
+  function layersApi() {
+    const status = new Map([
+      [1, 1],
+      [2, 1],
+      [3, 2],
+      [11, 1],
+      [15, 0]
+    ]);
+    const eda = {
+      pcb_Layer: {
+        getAllLayers: async () => [...status].map(([id, layerStatus]) => ({ id, layerStatus })),
+        setLayerVisible: async (layers: number[]) => {
+          for (const [id, value] of status) if (value) status.set(id, layers.includes(id) ? 1 : 2);
+          return true;
+        }
+      }
+    };
+    const visible = (): number[] => [...status].filter(([, value]) => value === 1).map(([id]) => id);
+    return { eda, visible };
+  }
+
+  it("shows the chosen layers for the capture and the earlier ones afterwards, also when it fails", async () => {
+    const { eda, visible } = layersApi();
+    expect(await withOnlyLayers(eda, [2, 11], async () => visible(), 0)).toEqual({
+      result: [2, 11],
+      layersRestored: true
+    });
+    const failing = withOnlyLayers(eda, [2], () => Promise.reject(new Error("no image")), 0);
+    await expect(failing).rejects.toThrow("no image");
+    expect(visible()).toEqual([1, 2, 11]);
+  });
+
+  it("refuses layers that the board does not use and documents without layers", async () => {
+    await expect(withOnlyLayers(layersApi().eda, [1, 15, 99], async () => 1, 0)).rejects.toThrow(/15, 99/);
+    await expect(withOnlyLayers({}, [1], async () => 1, 0)).rejects.toThrow(/only be chosen on a PCB/);
   });
 });
 
