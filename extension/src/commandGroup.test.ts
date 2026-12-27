@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { nameUndoStep, runInCommandGroup, undoPcbMutation } from "./commandGroup.js";
+import { nameUndoStep, newestUndoStep, runInCommandGroup, undoPcbMutation } from "./commandGroup.js";
 
 type Line = Record<string, unknown>;
 
@@ -28,9 +28,10 @@ function board() {
     }
   };
   const draw = async (id: string, x: number): Promise<void> => {
+    const previous = newestUndoStep();
     const add = async (): Promise<void> => void (lines = [...lines, line(x)]);
     await runInCommandGroup(eda, id, add, (error) => error);
-    nameUndoStep(id, "pcb-1");
+    nameUndoStep(id, "pcb-1", previous);
   };
   return { eda, draw, add: (x: number) => void (lines = [...lines, line(x)]), count: () => lines.length };
 }
@@ -54,6 +55,56 @@ describe("undoPcbMutation", () => {
     add(50);
     await expect(undoPcbMutation(eda, "c", "pcb-1")).rejects.toThrow(/changed after this mutation/);
     expect(eda.pcb_Document.undoLastCommandGroup).not.toHaveBeenCalled();
+  });
+
+  it("does not give an older step the id of a mutation that made none", async () => {
+    const { eda, add } = board();
+    // This change reached the board, but its mutation was reported as failed, so its step has no id.
+    await runInCommandGroup(
+      eda,
+      "failed",
+      async () => add(1),
+      (error) => error
+    );
+    nameUndoStep("schematic-edit", "sch-1", newestUndoStep());
+    await expect(undoPcbMutation(eda, "schematic-edit", "sch-1")).rejects.toThrow(/no undo step/);
+  });
+
+  it("does not call an undo verified when the change cannot be seen", async () => {
+    const { eda } = board();
+    const change = async (id: string): Promise<void> => {
+      const previous = newestUndoStep();
+      await runInCommandGroup(
+        eda,
+        id,
+        async () => undefined,
+        (error) => error
+      );
+      nameUndoStep(id, "pcb-1", previous);
+    };
+    await change("e");
+    expect(await undoPcbMutation(eda, "e", "pcb-1")).toMatchObject({ undone: true, verified: false });
+    await change("f");
+    eda.pcb_Document.undoLastCommandGroup = async () => false;
+    await expect(undoPcbMutation(eda, "f", "pcb-1")).rejects.toThrow(/did not undo/);
+  });
+
+  it("sees a moved text and a changed pad net", async () => {
+    const { eda, draw } = board();
+    const text = { primitiveId: "t1", x: 1, y: 1, rotation: 0, value: "R1" };
+    const pad = { net: "GND" };
+    eda.pcb_PrimitiveAttribute = { getAll: async () => [{ ...text }] };
+    eda.pcb_PrimitiveComponent = {
+      getAll: async () => [{ primitiveId: "p1", x: 0, y: 0, rotation: 0, layer: 1, pads: [{ ...pad }] }]
+    };
+    await draw("g", 1);
+    text.x = 50;
+    await expect(undoPcbMutation(eda, "g", "pcb-1")).rejects.toThrow(/changed after this mutation/);
+    text.x = 1;
+    pad.net = "VCC";
+    await expect(undoPcbMutation(eda, "g", "pcb-1")).rejects.toThrow(/changed after this mutation/);
+    pad.net = "GND";
+    expect(await undoPcbMutation(eda, "g", "pcb-1")).toMatchObject({ verified: true });
   });
 
   it("reports an undo that the editor refuses and one that leaves copper behind", async () => {

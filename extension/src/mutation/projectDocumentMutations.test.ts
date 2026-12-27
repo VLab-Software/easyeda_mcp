@@ -311,14 +311,11 @@ describe("projectDocumentMutations & actionHandlers fixes", () => {
     expect(schSave).toHaveBeenCalledTimes(1);
     expect(pcbSave).not.toHaveBeenCalled();
 
-    const impRes = (await actions.confirmedAction({
-      action: "importChanges",
-      confirmation: "confirma importar",
-      params: { uuid: "pcb-target-99" }
-    })) as Record<string, any>;
-
-    expect(impRes.imported).toBe(true);
-    expect(impRes.documentUuid).toBe("pcb-target-99");
-    expect(importChanges).toHaveBeenCalledWith("pcb-target-99", true);
+    // Neither side can be read here, so what the import would remove is not known.
+    const direct = (params?: object) =>
+      actions.confirmedAction({ action: "importChanges", confirmation: "confirma importar", params });
+    await expect(direct()).rejects.toThrow(/could not both be read/);
+    await expect(direct({ uuid: "pcb-target-99" })).rejects.toThrow(/schematic of the active board/);
+    expect(importChanges).not.toHaveBeenCalled();
   });
 });

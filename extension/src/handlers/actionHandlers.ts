@@ -1,7 +1,7 @@
 import type { DrcRules } from "../drcRules.js";
 import { apiError, ensureApi, optionalCall, pickString } from "../helpers.js";
 import { extractDocumentIdentity } from "../identity.js";
-import { nameUndoStep, undoPcbMutation } from "../commandGroup.js";
+import { nameUndoStep, newestUndoStep, undoPcbMutation } from "../commandGroup.js";
 import { guardDocumentWrites } from "../documentGuard.js";
 import { executeApiCallsMutation, readAffected } from "../mutation/apiCallMutations.js";
 import { extensionMutations } from "../mutation/mutationManager.js";
@@ -221,6 +221,7 @@ export function createActionHandlers(
         readbackFn = async () => resultReadback;
       }
 
+      const previousStep = newestUndoStep();
       const applied = await mutations.apply({
         mutationId: params.params.mutationId,
         confirmation: String(params.confirmation ?? ""),
@@ -230,7 +231,9 @@ export function createActionHandlers(
         readback: readbackFn,
         readbackTarget: currentTarget
       });
-      if (applied.status === "applied") nameUndoStep(params.params.mutationId, currentTarget.documentId);
+      if (applied.status === "applied") {
+        nameUndoStep(params.params.mutationId, currentTarget.documentId, previousStep);
+      }
       return applied;
     }
 
@@ -298,7 +301,22 @@ export function createActionHandlers(
       // The id is the one of a schematic. Without it the editor takes the schematic of the same board.
       const targetUuid = params.params?.uuid ?? params.uuid;
       // This action has no preview, so it must not take parts away unseen.
-      const pcbOnly = (await compareSchematicPcb(api)).components
+      const board = (await optionalCall(() => eda.dmt_Board?.getCurrentBoardInfo?.())) as
+        { schematic?: { uuid?: string } } | undefined;
+      if (targetUuid && targetUuid !== board?.schematic?.uuid) {
+        throw apiError(
+          "invalid_params",
+          "uuid must be the schematic of the active board. Leave it out to import that one. Nothing was imported."
+        );
+      }
+      const comparison = await compareSchematicPcb(api);
+      if (comparison.syncStatus === "no_pcb" || comparison.syncStatus === "no_schematic") {
+        throw apiError(
+          "import_not_checked",
+          "The schematic and the PCB could not both be read, so what the import would remove is not known. Nothing was imported."
+        );
+      }
+      const pcbOnly = comparison.components
         .filter((component) => component.status === "pcb_only")
         .map((component) => component.designator);
       if (pcbOnly.length > 0) {

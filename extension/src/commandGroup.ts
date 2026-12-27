@@ -28,7 +28,7 @@ const sameCopper = (a: Map<string, number>, b: Map<string, number>): boolean =>
 
 interface BoardState {
   copper: Map<string, number>;
-  /** Where each part is. */
+  /** Where each part and each text is, with the nets of the pads and the content of the text. */
   parts: Map<string, string>;
   /** How many of each other primitive the board has. */
   counts: Map<string, number>;
@@ -42,7 +42,16 @@ async function readBoardState(eda: EasyEdaApi): Promise<BoardState> {
     const read = (field: string): unknown =>
       readState(part, `getState_${field[0].toUpperCase()}${field.slice(1)}`, field);
     const place = [Number(read("x")).toFixed(1), Number(read("y")).toFixed(1), Number(read("rotation")) % 360];
-    parts.set(String(read("primitiveId")), [...place, read("layer")].join("|"));
+    const nets = toArray(read("pads")).map((pad) => readState(pad, "getState_Net", "net"));
+    parts.set(String(read("primitiveId")), [...place, read("layer"), ...nets].join("|"));
+  }
+  for (const name of ["Attribute", "String"]) {
+    for (const text of toArray(await optionalCall(() => eda[`pcb_Primitive${name}`]?.getAll?.()))) {
+      const read = (field: string): unknown =>
+        readState(text, `getState_${field[0].toUpperCase()}${field.slice(1)}`, field);
+      const place = [Number(read("x")).toFixed(1), Number(read("y")).toFixed(1), Number(read("rotation")) % 360];
+      parts.set(`${name} ${String(read("primitiveId"))}`, [...place, read("value") ?? read("text")].join("|"));
+    }
   }
   const counts = new Map<string, number>();
   for (const name of COUNTED_CLASSES) {
@@ -68,10 +77,16 @@ interface UndoStep {
 const undoSteps: UndoStep[] = [];
 const MAX_UNDO_STEPS = 20;
 
-/** Ties the newest undo step to the mutation that made it, so that the mutation can be undone by its id. */
-export function nameUndoStep(mutationId: string, documentId: string | undefined): void {
+/** The newest undo step, to be passed to `nameUndoStep` after a mutation. */
+export const newestUndoStep = (): object | undefined => undoSteps[undoSteps.length - 1];
+
+/**
+ * Ties the undo step that a mutation made to its id. `previous` is the newest step from before the mutation: when it
+ * still is the newest one, the mutation made none, and an older step must not get its id.
+ */
+export function nameUndoStep(mutationId: string, documentId: string | undefined, previous: object | undefined): void {
   const newest = undoSteps[undoSteps.length - 1];
-  if (newest && !newest.mutationId) Object.assign(newest, { mutationId, documentId });
+  if (newest && newest !== previous) Object.assign(newest, { mutationId, documentId });
 }
 
 /**
@@ -114,9 +129,16 @@ export async function undoPcbMutation(
   }
   const undone = (await eda.pcb_Document.undoLastCommandGroup()) === true;
   const now = await readBoardState(eda);
-  if (sameBoard(step.before, now)) {
+  // Some changes, such as the width of a zone, are not among the things compared. Then only the editor's word counts.
+  const visible = !sameBoard(step.before, step.after);
+  if (sameBoard(step.before, now) && (visible || undone)) {
     undoSteps.pop();
-    return { mutationId, undone: true, verified: true };
+    return {
+      mutationId,
+      undone: true,
+      verified: visible,
+      ...(visible ? {} : { note: "EasyEDA Pro reports the undo, but this kind of change could not be checked." })
+    };
   }
   if (!undone && sameBoard(step.after, now)) {
     throw apiError("undo_rejected", "EasyEDA Pro did not undo the change. The board is as it was before this call.");

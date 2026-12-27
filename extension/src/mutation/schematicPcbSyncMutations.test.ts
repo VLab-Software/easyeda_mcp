@@ -286,7 +286,10 @@ describe("schematicPcbSyncMutations", () => {
             getCurrentDocumentInfo: async () => ({ uuid: active, documentType: onPcb() ? 3 : 1, tabId: `t-${active}` })
           },
           dmt_Board: {
-            getCurrentBoardInfo: async () => ({ pcb: { uuid: "pcb-1" }, schematic: { page: [{ uuid: "sch-1" }] } })
+            getCurrentBoardInfo: async () => ({
+              pcb: { uuid: "pcb-1" },
+              schematic: { uuid: "s0", page: [{ uuid: "sch-1" }] }
+            })
           },
           dmt_Pcb: { getAllPcbsInfo: async () => [{ uuid: "pcb-other" }, { uuid: "pcb-1" }] },
           dmt_Schematic: {
@@ -377,6 +380,33 @@ describe("schematicPcbSyncMutations", () => {
         const actions = createActionHandlers(() => eda, {} as any, extensionMutations);
         await expect(actions.confirmedAction({ action: "importChanges" })).rejects.toThrow(/TP1/);
         expect(eda.pcb_Document.importChanges).not.toHaveBeenCalled();
+      });
+
+      it("imports directly when nothing would be lost", async () => {
+        const { eda } = project(NETS);
+        eda.pcb_Document = { importChanges: vi.fn(async () => true) };
+        const actions = createActionHandlers(() => eda, {} as any, extensionMutations);
+        await actions.confirmedAction({ action: "importChanges", params: { uuid: "s0" } });
+        expect(eda.pcb_Document.importChanges).toHaveBeenCalledWith("s0", true);
+      });
+
+      it("refuses the import when a part that the preview did not name would be removed", async () => {
+        const pads: Record<string, Record<string, string>> = { ...NETS };
+        const { eda } = project(pads);
+        eda.pcb_Document = { importChanges: vi.fn(async () => true) };
+        const { mutationId, confirmation } = await prepareSchematicPcbSyncMutation(() => eda, { action: "syncToPcb" });
+        pads.TP2 = { 1: "GND" };
+        const actions = createActionHandlers(() => eda, {} as any, extensionMutations);
+        const run = actions.confirmedAction({ action: "mutation", params: { mutationId }, confirmation });
+        await expect(run).rejects.toThrow(/TP2/);
+        expect(eda.pcb_Document.importChanges).not.toHaveBeenCalled();
+      });
+
+      it("does not call an empty PCB in sync when its schematic could not be read", async () => {
+        const { eda } = project({});
+        eda.dmt_EditorControl.openDocument = async () => false;
+        eda.sch_PrimitiveComponent.getAll = async () => [];
+        expect((await compareSchematicPcb(() => eda)).syncStatus).toBe("no_schematic");
       });
     });
 

@@ -358,7 +358,7 @@ Prepares a multi-bit bus polyline or diagonal bus entry tap mutation (`createBus
 
 Prepares a synchronization or board creation mutation between Schematic and PCB in EasyEDA Pro (`syncToPcb`, `syncToSchematic`, `createPcbFromSchematic`) with cross-domain discrepancy preview, before/after score evaluation, and exact confirmation phrase. Does not write until confirmed via `easyeda_confirmed_action`.
 
-The `syncToPcb` preview names the parts that exist only on the PCB, because the import removes them, the parts whose footprint can be replaced, and how many pins are on another net. After the import the net of every pin is compared again: `verified` is true only when no part is missing and no pin is wrong, and `wrongPins` lists up to 20 that are.
+The `syncToPcb` preview names the parts that exist only on the PCB, because the import removes them, the parts whose footprint can be replaced, and how many pins are on another net. After the import the net of every pin is compared again: `verified` is true only when no part is missing and no pin is wrong, and `wrongPins` lists up to 20 that are. If a part that the preview did not name would be removed, the import stops with `stale_preview`.
 
 **Parameters:**
 - **`action`** (`string`, **required**, enum: `syncToPcb`, `syncToSchematic`, `createPcbFromSchematic`): Synchronization or board creation action to perform.
@@ -1918,8 +1918,8 @@ Executes a mutating EasyEDA Pro action only after human confirmation is verified
   - Native operations: `autoroute` (when without file) or `nativeAutoRoute`, `autolayout` (when without file) or `nativeAutoLayout`, and `unroute` (destructive track/via clearing).
   - External file imports: `importAutoRouteFile` or `autoroute` with `params.file`, `importAutoLayoutFile` or `autolayout` with `params.file`.
   - Mutation lifecycle: `mutation` (applies staged mutations with `params: { mutationId }`).
-  - `undoMutation` undoes a PCB batch, import, route or placement with `params: { mutationId }`, on EasyEDA Pro 4.1.93 and later. It works on the newest one first, and only while the board is as that change left it. Otherwise nothing is undone and the error says why. The board is compared with how it was before the change.
-  - `importChanges` is refused with `import_would_remove_parts` when parts exist only on the PCB. Use `easyeda_prepare_schematic_pcb_sync`, whose preview names them.
+  - `undoMutation` undoes a PCB batch, import, route or placement with `params: { mutationId }`, on EasyEDA Pro 4.1.93 and later. It works on the newest one first, and only while the board is as that change left it. Otherwise nothing is undone and the error says why. The board is compared with how it was before the change, and `verified: false` means that this kind of change cannot be seen in that comparison.
+  - `importChanges` is refused with `import_would_remove_parts` when parts exist only on the PCB. Use `easyeda_prepare_schematic_pcb_sync`, whose preview names them. It is refused with `import_not_checked` when one side could not be read. An optional `params.uuid` must be the schematic of the active board.
 - **`confirmation`** (`string`, **required**):
   - For **`editDrcRules`**: exact string `CONFIRM editDrcRules <editId>` matching the prepared UUID.
   - For **`mutation`**: exact token `CONFIRM <domain>:<action> <mutationId>`.

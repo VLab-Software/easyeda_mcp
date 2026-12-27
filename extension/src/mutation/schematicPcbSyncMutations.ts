@@ -339,6 +339,9 @@ async function collectSchematicSide(eda: EasyEdaApi, netlistAttempts = 1): Promi
         footprint: component.footprint,
         pinCount: component.pins.size || undefined
       });
+    } else if (component.pins.size > 0) {
+      // Pins of a symbol that share a number are one pin, as pads are on the PCB.
+      schCompMap.get(key)!.pinCount = component.pins.size;
     }
   }
 
@@ -888,10 +891,14 @@ export async function compareSchematicPcb(
   let syncStatus: SyncOverallStatus;
   let syncScore: number;
 
-  if (!pcbFound && schCompMap.size > 0) {
+  if (!pcbFound && (schCompMap.size > 0 || activeIdentity.documentType === "schematic")) {
     syncStatus = "no_pcb";
     syncScore = 0;
-  } else if (schCompMap.size === 0 && pcbCompMap.size > 0 && activeIdentity.documentType === "pcb") {
+  } else if (
+    schCompMap.size === 0 &&
+    activeIdentity.documentType === "pcb" &&
+    (pcbCompMap.size > 0 || !schematicTarget)
+  ) {
     syncStatus = "no_schematic";
     syncScore = 0;
     warnings.push(
@@ -1191,6 +1198,15 @@ export async function executeSchematicPcbSyncMutation(
   }
 
   if (op.action === "syncToPcb") {
+    const unseen = (await compareSchematicPcb(api)).components
+      .filter((c) => c.status === "pcb_only" && !toArray(op.pcbOnlyComponents).includes(c.designator))
+      .map((c) => c.designator);
+    if (unseen.length > 0) {
+      throw apiError(
+        "stale_preview",
+        `These parts are now only on the PCB and were not in the preview: ${unseen.join(", ")}. Nothing was imported. Prepare the sync again.`
+      );
+    }
     let syncResult: unknown;
     if (eda.pcb_Document?.importChanges) {
       // The second argument skips the confirmation window and waits until the import has finished.
