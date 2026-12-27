@@ -119,6 +119,7 @@ Captures the visible canvas rendering viewport image in EasyEDA Pro (via `eda.dm
 **Parameters:**
 - **`target`** (`object`, _optional_): Expected document target to guard against capturing wrong canvas.
 - **`tabId`** (`string`, _optional_): Target tab ID if capturing a specific open tab.
+- **`layers`** (`number[]`, _optional_): On the active PCB, show only these layers in the image, such as `[1, 11, 12]` for top copper, board outline and multi-layer. The layers that were visible come back afterwards. Get the ids from `easyeda_get_pcb_layers`.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ::: warning Viewport and Capture Limits
@@ -357,6 +358,8 @@ Prepares a multi-bit bus polyline or diagonal bus entry tap mutation (`createBus
 
 Prepares a synchronization or board creation mutation between Schematic and PCB in EasyEDA Pro (`syncToPcb`, `syncToSchematic`, `createPcbFromSchematic`) with cross-domain discrepancy preview, before/after score evaluation, and exact confirmation phrase. Does not write until confirmed via `easyeda_confirmed_action`.
 
+The `syncToPcb` preview names the parts that exist only on the PCB, because the import can remove them, the parts whose footprint can be replaced, and how many pins are on another net. After the import the net of every pin is compared again: `verified` is true only when no part is missing and no pin is wrong, and `wrongPins` lists up to 20 that are.
+
 **Parameters:**
 - **`action`** (`string`, **required**, enum: `syncToPcb`, `syncToSchematic`, `createPcbFromSchematic`): Synchronization or board creation action to perform.
 - **`boardName`** (`string`, _optional_): Document title for newly created PCB document (`createPcbFromSchematic`).
@@ -503,7 +506,12 @@ Inspects net ports (hierarchical/sheet connectors and global net flags), multi-b
 
 Performs comprehensive cross-domain differential analysis between Schematic and PCB documents. Identifies unplaced schematic components, untracked PCB parts, package/footprint mismatches, pin/pad count discrepancies, unrouted nets, and overall project synchronicity score (`syncScore`, 0–100%). Generates prioritized recommendations for syncing or board generation.
 
-EasyEDA Pro only reads sheets that are open. `warnings` names the others, whose components may show as `pcb_only`. Open every sheet before you act on that result.
+**The net of every pin.** `pins` compares the net of each schematic pin with the net of its pads, so a part with two pins swapped is found although all net names match.
+- `mismatches`: the first 100 wrong pins, each with `pin` (such as `U1.3`), `schematicNet`, `pcbNet` and `problem` (`wrong_net`, `not_connected_on_pcb`, `connected_only_on_pcb` or `no_pad`). `summary.mismatchedPinCount` counts all of them.
+- `renamedNets`: nets with another name on the PCB that join exactly the same pins. The connections are right.
+- `compared: false` with a `reason` when one side could not be read. The status is then `names_in_sync` at best, never `in_sync`.
+
+The netlist of the editor covers every sheet of the schematic, open or not. It is only available with a schematic tab in front, so from a PCB the tool opens the schematic of the same board for a moment and then goes back. If that netlist cannot be read, only open sheets are compared and `warnings` names the others, whose components may show as `pcb_only`.
 
 **Parameters:**
 - **`schematicTarget`** (`object`, _optional_): Expected schematic document target.
@@ -1064,8 +1072,8 @@ Returns `mutationId`, exact confirmation token `CONFIRM pcb:<action> <mutationId
 - **`net`** (`string`, _optional_): Net name for copper zone creation (e.g. `"GND"`, `"VCC"`).
 - **`layer`** (`string | number`, _optional_, default: `1`): Placement layer (e.g. `1`, `"TopLayer"`, or `"AllLayers"` for keepouts).
 - **`points`** (`array`, _optional_): Array of boundary vertex coordinates (`[{ x, y }]` in mil). Minimum 3 vertices.
-- **`x`** (`number`, _optional_): Shortcut start X coordinate in mil for rectangular area.
-- **`y`** (`number`, _optional_): Shortcut start Y coordinate in mil for rectangular area.
+- **`x`** (`number`, _optional_): Left edge of a rectangular area, in mil.
+- **`y`** (`number`, _optional_): Lower edge of a rectangular area, in mil. Y grows upwards, so for a rectangle given by its top left corner pass `y - height`.
 - **`width`** (`number`, _optional_): Shortcut width in mil for rectangular area.
 - **`height`** (`number`, _optional_): Shortcut height in mil for rectangular area.
 - **`clearance`** (`number`, _optional_): Clearance spacing / isolation rule in mm (for copper zones).
@@ -1464,7 +1472,7 @@ Exports the component Pick and Place (CPL / Centroid) coordinate file from the a
 - **`fileName`** (`string`, _optional_): Custom output filename without extension.
 - **`format`** (`"csv" | "xlsx" | "txt"`, _optional_, default: `"csv"`): File format for the pick and place report.
 - **`unit`** (`"mm" | "mil"`, _optional_, default: `"mm"`): Coordinate unit for component positions.
-- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others.
+- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ---
@@ -1479,7 +1487,7 @@ Exports a Bill of Materials (BOM) from the active project.
 - **`format`** (`"csv" | "xlsx" | "json"`, _optional_, default: `"csv"`): Output BOM format.
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
-- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ---
@@ -1493,7 +1501,7 @@ Exports a netlist from the active schematic or PCB.
 **Parameters:**
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
-- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `30000`): RPC timeout in ms.
 
 ---
@@ -1507,7 +1515,7 @@ Exports Gerber fabrication files from the active PCB.
 **Parameters:**
 - **`fileName`** (`string`, _optional_): Custom output archive filename.
 - **`layers`** (`number[]`, _optional_): Export only these layer IDs, e.g. `[1, 3, 11]` for top copper, top silkscreen and board outline. Default: every layer in use.
-- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---
@@ -1523,7 +1531,7 @@ Exports a PDF of the active schematic or PCB document. To see one PCB layer at a
 - **`pcbPages`** (`("designators" | "bom")[]`, _optional_): PCB only. Extra pages to keep. Default: both. An empty list keeps none. EasyEDA Pro 4.1.128 always includes the assembly and drill drawings.
 - **`scope`** (`"pcb" | "schematic" | "auto"`, _optional_, default: `"auto"`): Source document scope.
 - **`fileName`** (`string`, _optional_): Custom output filename.
-- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads.
+- **`destinationPath`** (`string`, _optional_): Folder to save to without a dialog. EasyEDA Pro accepts only folders it is allowed to write to, such as Documents and Downloads. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---
@@ -1657,7 +1665,7 @@ Exports fabrication and assembly packages beyond Gerber.
 - **`fileType`** (`"2581" | "xml" | "cvg" | "stl" | "step" | "obj"`, _optional_): `2581`, `xml` or `cvg` for `ipc2581c` (`xml` unless given). `stl`, `step` or `obj` for `3d_shell` (`step` unless given).
 - **`unit`** (`"mm" | "inch"`, _optional_): Unit for ODB++ and IPC-2581C.
 - **`otherData`**, **`layers`**, **`objects`** (_optional_): ODB++ options of the EasyEDA Pro API.
-- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others.
+- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---
@@ -1672,7 +1680,7 @@ Exports files for the electrical test of the board.
 - **`format`** (`"test_point" | "flying_probe" | "ipc_d_356a"`, **required**): Test point table, flying probe file or IPC-D-356A netlist.
 - **`fileName`** (`string`, _optional_): Output file name. The extension of the format is added when it is missing.
 - **`fileType`** (`"csv" | "xlsx"`, _optional_): Format of the test point table. `csv` unless given.
-- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others.
+- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---
@@ -1686,7 +1694,7 @@ Exports the active PCB for another program.
 **Parameters:**
 - **`format`** (`"dsn" | "altium" | "pads"`, **required**): Specctra DSN for an external autorouter, Altium Designer or PADS.
 - **`fileName`** (`string`, _optional_): Output file name. The extension of the format is added when it is missing.
-- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others.
+- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 A DSN export raises the clearances that EasyEDA Pro writes too small, and reports it in `clearancesRaised`. See [`easyeda_prepare_pcb_external_import`](#easyeda_prepare_pcb_external_import) for the full routing steps.
@@ -1793,7 +1801,7 @@ Exports the active front panel.
 - **`format`** (`"svg" | "preview_svg" | "pdf"`, _optional_, default: `svg`): Manufacturing SVG, preview SVG or PDF.
 - **`svgMargin`** (`number`, _optional_): Margin of the SVG.
 - **`fileName`** (`string`, _optional_): Output file name.
-- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others.
+- **`destinationPath`** (`string`, _optional_): Folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others. A relative folder such as `exports` is created inside the EasyEDA documents folder.
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 ---
@@ -1905,15 +1913,18 @@ Orders, project and folder deletion, project sharing, network, disk, account dat
 Executes a mutating EasyEDA Pro action only after human confirmation is verified.
 
 **Parameters:**
-- **`action`** (`"save" | "importChanges" | "autoroute" | "autolayout" | "nativeAutoRoute" | "nativeAutoLayout" | "unroute" | "importAutoRouteFile" | "importAutoLayoutFile" | "editDrcRules" | "mutation"`, **required**): Target mutation to execute.
+- **`action`** (`"save" | "importChanges" | "autoroute" | "autolayout" | "nativeAutoRoute" | "nativeAutoLayout" | "unroute" | "importAutoRouteFile" | "importAutoLayoutFile" | "editDrcRules" | "mutation" | "undoMutation"`, **required**): Target mutation to execute.
   - Native operations: `autoroute` (when without file) or `nativeAutoRoute`, `autolayout` (when without file) or `nativeAutoLayout`, and `unroute` (destructive track/via clearing).
   - External file imports: `importAutoRouteFile` or `autoroute` with `params.file`, `importAutoLayoutFile` or `autolayout` with `params.file`.
   - Mutation lifecycle: `mutation` (applies staged mutations with `params: { mutationId }`).
+  - `undoMutation` undoes a PCB batch, import, route or placement with `params: { mutationId }`, on EasyEDA Pro 4.1.93 and later. It works on the newest one first, and only while the board is as that change left it. Otherwise nothing is undone and the error says why. The board is compared with how it was before the change.
+  - `importChanges` is refused with `import_would_remove_parts` when parts exist only on the PCB. Use `easyeda_prepare_schematic_pcb_sync`, whose preview names them.
 - **`confirmation`** (`string`, **required**):
   - For **`editDrcRules`**: exact string `CONFIRM editDrcRules <editId>` matching the prepared UUID.
   - For **`mutation`**: exact token `CONFIRM <domain>:<action> <mutationId>`.
+  - For **`undoMutation`**: exact text `CONFIRM undo <mutationId>`.
   - For **`save`**, **`importChanges`**, **`autoroute`**, **`autolayout`**, **`unroute`**: explicit phrase containing `I confirm`, `confirmed`, `confirma`, or `confirmo`.
-- **`params`** (`object`, _optional_): Required for `editDrcRules` (`{ "editId": "<UUID>" }`) and `mutation` (`{ "mutationId": "<UUID>" }`).
+- **`params`** (`object`, _optional_): Required for `editDrcRules` (`{ "editId": "<UUID>" }`) and for `mutation` and `undoMutation` (`{ "mutationId": "<UUID>" }`).
 - **`timeoutMs`** (`number`, _optional_, default: `60000`): RPC timeout in ms.
 
 For staged mutations (`action: "mutation"`), the extension also tracks a 45-second execution deadline,

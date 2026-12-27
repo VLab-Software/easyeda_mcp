@@ -58,7 +58,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
@@ -78,7 +78,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
@@ -104,7 +104,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(60_000)
     },
@@ -134,7 +134,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(60_000)
     },
@@ -156,7 +156,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
@@ -198,7 +198,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },
@@ -226,7 +226,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(60_000)
     },
@@ -249,7 +249,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(60_000)
     },
@@ -276,7 +276,7 @@ export function registerExportTools(server: McpServer, bridge: EditorClient): vo
         .min(1)
         .optional()
         .describe(
-          "Optional folder to save into without a dialog. EasyEDA Pro allows folders such as Documents and Downloads and refuses others."
+          "Folder to save into without a dialog, in Documents or Downloads, or a name such as exports for one in the EasyEDA folder."
         ),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
     },

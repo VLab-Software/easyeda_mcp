@@ -57,6 +57,20 @@ export async function pickManufactureApi(
   return eda.sch_ManufactureData;
 }
 
+const isAbsolutePath = (path: string): boolean => /^([\\/~]|[A-Za-z]:)/.test(path);
+
+/** A folder inside the EasyEDA documents folder, created when it is missing. */
+async function folderInDocuments(eda: EasyEdaApi, name: string): Promise<string> {
+  const root = await optionalCall(() => eda.sys_FileSystem.getEdaPath?.());
+  if (typeof root !== "string" || !root || name.split(/[\\/]/).includes("..")) {
+    throw apiError("invalid_params", `Pass an absolute destinationPath. The folder "${name}" could not be placed.`);
+  }
+  const folder = `${root.replace(/\\/g, "/").replace(/\/$/, "")}/${name.replace(/\\/g, "/")}`;
+  // It answers false for a folder that exists, so the write that follows is what tells whether the folder is usable.
+  await optionalCall(() => eda.sys_FileSystem.createDirectoryInFileSystem?.(folder));
+  return folder;
+}
+
 export async function saveApiFile(
   api: () => EasyEdaApi,
   file: unknown,
@@ -88,8 +102,8 @@ export async function saveApiFile(
   const hasExtension = /\.[^./\\]+$/.test(rawName);
   const fileName = !hasExtension && ext ? `${rawName}.${ext}` : rawName;
   const validation = validateExportContent(format, normalizedFile, fileName, destinationPath);
-  const directory = destinationPath?.trim();
-  if (directory) {
+  const requested = destinationPath?.trim();
+  if (requested) {
     if (!eda.sys_FileSystem.saveFileToFileSystem) {
       throw apiError(
         "capability_unavailable",
@@ -97,8 +111,9 @@ export async function saveApiFile(
       );
     }
     if (!validation.checks.every((check) => check.check !== "destination_hygiene" || check.passed)) {
-      throw apiError("invalid_params", `destinationPath or file name is not valid: ${directory}`);
+      throw apiError("invalid_params", `destinationPath or file name is not valid: ${requested}`);
     }
+    const directory = isAbsolutePath(requested) ? requested : await folderInDocuments(eda, requested);
     const uri = /[\\/]$/.test(directory) ? directory : `${directory}/`;
     const written = await eda.sys_FileSystem.saveFileToFileSystem(uri, normalizedFile, fileName);
     return {

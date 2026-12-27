@@ -432,6 +432,10 @@ export async function getBoardOutlineSummary(
   };
 }
 
+/** Below 1 mil the width was most likely meant in mm. */
+const thinLineNote = (lineWidth: number): string =>
+  lineWidth < 1 ? ` The line is only ${lineWidth} mil wide: lineWidth is in mil, and 10 mil is about 0.254 mm.` : "";
+
 export async function prepareBoardOutlineMutation(
   api: () => EasyEdaApi,
   params: Record<string, any>
@@ -480,7 +484,7 @@ export async function prepareBoardOutlineMutation(
       height
     };
 
-    const impact = `Sets rectangular board outline ${width}x${height} mil (${milToMm(width).toFixed(2)}x${milToMm(height).toFixed(2)} mm) at (${x}, ${y}) on layer ${outlineLayer.name} (clearing existing: ${clearExisting}).`;
+    const impact = `Sets rectangular board outline ${width}x${height} mil (${milToMm(width).toFixed(2)}x${milToMm(height).toFixed(2)} mm) at (${x}, ${y}) on layer ${outlineLayer.name} (clearing existing: ${clearExisting}).${thinLineNote(lineWidth)}`;
     const preview = {
       impact,
       scope: `document:${currentTarget.documentId ?? "active_pcb"}`,
@@ -559,7 +563,7 @@ export async function prepareBoardOutlineMutation(
       height: Number((maxY - minY).toFixed(4))
     };
 
-    const impact = `Sets polygonal board outline with ${points.length} vertices on layer ${outlineLayer.name} (clearing existing: ${clearExisting}).`;
+    const impact = `Sets polygonal board outline with ${points.length} vertices on layer ${outlineLayer.name} (clearing existing: ${clearExisting}).${thinLineNote(lineWidth)}`;
     const preview = {
       impact,
       scope: `document:${currentTarget.documentId ?? "active_pcb"}`,

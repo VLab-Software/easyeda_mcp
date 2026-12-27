@@ -12,7 +12,7 @@ export function registerActionTools(server: McpServer, bridge: EditorClient): vo
     {
       title: "Confirmed EasyEDA Pro action",
       description:
-        "Runs a mutating EasyEDA Pro action after human approval. For editDrcRules pass params:{editId} and the exact prepared confirmation. Saving the PCB remains separate.",
+        "Runs a mutating EasyEDA Pro action after human approval. editDrcRules takes params:{editId}. undoMutation takes params:{mutationId} and undoes the newest PCB batch, import or route. Saving stays separate.",
       inputSchema: {
         action: z.enum([
           "save",
@@ -25,12 +25,13 @@ export function registerActionTools(server: McpServer, bridge: EditorClient): vo
           "importAutoRouteFile",
           "importAutoLayoutFile",
           "editDrcRules",
-          "mutation"
+          "mutation",
+          "undoMutation"
         ]),
         confirmation: z
           .string()
           .describe(
-            "DRC: exact CONFIRM editDrcRules <editId> after human review. Mutation: exact CONFIRM <domain>:<action> <mutationId>. Legacy actions require an explicit confirmation phrase."
+            "editDrcRules: CONFIRM editDrcRules <editId>. mutation: CONFIRM <domain>:<action> <mutationId>. undoMutation: CONFIRM undo <mutationId>. Others: a phrase with 'confirm'."
           ),
         params: z.record(z.string(), z.unknown()).optional(),
         timeoutMs: DefaultTimeoutSchema.default(60_000)
@@ -50,11 +51,11 @@ export function registerActionTools(server: McpServer, bridge: EditorClient): vo
           if (confirmation !== drcConfirmation(edit.editId))
             return fail(new Error("DRC edit blocked: use the exact prepared edit confirmation after human approval."));
           mutationDispatched = true;
-        } else if (action === "mutation") {
+        } else if (action === "mutation" || action === "undoMutation") {
           if (!params?.mutationId) {
-            return fail(new Error("Mutation action requires params.mutationId."));
+            return fail(new Error(`Action "${action}" requires params.mutationId.`));
           }
-          mutationDispatched = true;
+          mutationDispatched = action === "mutation";
         } else if (!hasExplicitMutationConfirmation(confirmation)) {
           return fail(
             new Error(
