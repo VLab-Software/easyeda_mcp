@@ -1,9 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { EditorClient } from "../../editor/EditorClient.js";
 import { type EditorStatus, PROTOCOL_VERSION } from "../../protocol/messages.js";
-import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "../../version.js";
+import { EXTENSION_VERSION, MCP_SERVER_NAME, MCP_SERVER_VERSION } from "../../version.js";
 import { ok } from "../toolResult.js";
-import { DefaultTimeoutSchema, doctorNextSteps, registerReadTool } from "./common.js";
+import { DefaultTimeoutSchema, doctorNextSteps, registerReadTool, versionMismatch } from "./common.js";
 
 const STATUS_REFRESH_TIMEOUT_MS = 3_000;
 
@@ -76,7 +76,9 @@ export function registerStatusTools(server: McpServer, bridge: EditorClient): vo
       const summary = status.connected
         ? status.compatibility?.compatible === false
           ? "Bridge diagnostics found a protocol compatibility problem."
-          : "Bridge diagnostics look healthy."
+          : versionMismatch(status.extensionVersion)
+            ? "Bridge diagnostics found that the extension and the MCP server are from different releases."
+            : "Bridge diagnostics look healthy."
         : "Bridge diagnostics found that the EasyEDA Pro extension is disconnected.";
       return ok(summary, {
         doctor: {
@@ -92,6 +94,7 @@ export function registerStatusTools(server: McpServer, bridge: EditorClient): vo
             connected: status.connected,
             connectionState: status.connectionState ?? (status.connected ? "connected" : "disconnected"),
             version: status.extensionVersion,
+            expectedVersion: EXTENSION_VERSION,
             protocolVersion: status.protocolVersion,
             compatibility: status.compatibility ?? {
               compatible: false,

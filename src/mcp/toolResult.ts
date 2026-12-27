@@ -84,7 +84,14 @@ function normalizeError(error: unknown): { message: string; [key: string]: unkno
       error: error.code ?? "easyeda_rpc_error",
       message: error.message,
       retryable: false,
-      details: error.details
+      details: error.details,
+      ...(error.code === "unknown_method"
+        ? {
+            nextSteps: [
+              "The extension in EasyEDA Pro is older than this MCP server. Run easyeda_doctor to compare the versions, then import the matching easyeda_mcp_bridge.eext."
+            ]
+          }
+        : {})
     };
   }
 

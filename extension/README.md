@@ -62,5 +62,6 @@ Supports native PCB rule reads, edit previews, and confirmed updates (`CONFIRM e
 
 - This project is live-extension only; it does not parse `.epro` archives.
 - Read, navigation, and export tools run directly.
-- Project-changing actions go through `easyeda_confirmed_action`.
+- Project changes are previewed first and applied through `easyeda_confirmed_action`.
+- Import the `.eext` again after each update of the MCP server. `easyeda_doctor` says when the two do not match.
 - Connection defaults are defined in `extension/src/bridgeConfig.ts`.

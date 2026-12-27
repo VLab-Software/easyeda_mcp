@@ -144,7 +144,11 @@ jobs:
                 '',
                 '```bash',
                 'npx -y @vlabsoftware/easyeda-pro-mcp setup',
-                '```'
+                '```',
+                '',
+                '### Upgrading',
+                '',
+                `Import the new \`.eext\` in EasyEDA Pro as well: the extension does not update by itself, and this server needs extension v${manifest.version}. See the [upgrade guide](https://vlabsoft.org/easyeda_mcp/upgrading) and the [changelog](https://vlabsoft.org/easyeda_mcp/changelog).`
               ];
 
           fs.writeFileSync('RELEASE_NOTES.md', [
@@ -246,7 +250,8 @@ jobs:
           fi
 
       - name: Publish to Official MCP Registry
-        if: steps.npm_publish.outputs.published == 'true' && needs.release.outputs.is_prerelease != 'true'
+        # A staged package is not on npm yet, and the registry needs it there. Run this job again after approving it.
+        if: contains(fromJSON('["true", "already"]'), steps.npm_publish.outputs.published) && needs.release.outputs.is_prerelease != 'true'
         run: |
           ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
           OS=$(uname -s | tr '[:upper:]' '[:lower:]')

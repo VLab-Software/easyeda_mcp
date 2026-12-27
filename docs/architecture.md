@@ -14,7 +14,7 @@ flowchart LR
 
 1. **Live editor source of truth**: queries run against the active schematic or PCB open in EasyEDA Pro rather than fragile offline file exports.
 2. **Read-first by default**: inspection tools never alter the project, and project edits need a preview and a confirmation.
-3. **Two-phase confirmed mutations**: high-impact edits (such as PCB DRC rules) require an immutable preview (`easyeda_prepare_drc_edit`), human approval of an exact confirmation token, target-identity checks, and native readback verification.
+3. **Two-phase confirmed mutations**: high-impact edits (such as routing or PCB DRC rules) require an immutable preview from a `prepare` tool, human approval of an exact confirmation token, target-identity checks, and native readback verification.
 4. **Actionable diagnostics**: every error returns a deterministic `errorCode` (`wrong_document`, `stale_edit`, `api_unavailable`, etc.) and remediation steps.
 
 ## Core Modules
@@ -30,7 +30,7 @@ flowchart LR
 | **DRC Handler** | `extension/src/drcRules.ts` | Reads `eda.pcb_Drc` surfaces, stages immutable previews with 15-minute TTL, verifies PCB identity, and performs readback checks. |
 | **PCB Router and Placer** | `src/pcb/` | Calculates routes (`router.ts`) and part positions (`placer.ts`) from a board model, and stages the result as one change (`plan.ts`). `geometry.ts` is shared with the extension's plan check, and `joints.ts` with its imports. |
 | **Board Model** | `extension/src/pcbPlanModel.ts` | Reads the copper, parts, rules and layers of the open PCB for that calculation. Read only. |
-| **Release Identity** | `src/version.ts` | Single source of truth for server (`1.1.0`), extension (`0.2.0`), and bridge protocol (`0.1.0`) versions, verified in `src/version.test.ts`. |
+| **Release Identity** | `src/version.ts` | Server and extension versions, written by the release workflow and compared with every manifest in `src/version.test.ts`. The bridge protocol version is in `src/protocol/messages.ts`. |
 
 ## Why the Server Has Its Own Router
 

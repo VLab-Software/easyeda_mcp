@@ -4,7 +4,7 @@ EasyEDA Pro MCP runs locally and is designed to expose only the active EasyEDA P
 
 ## Supported Versions
 
-Security updates are currently provided for the latest public beta release.
+Security updates are currently provided for the latest stable release.
 
 ## Reporting a Vulnerability
 
@@ -26,7 +26,8 @@ Include:
 - The WebSocket bridge listens on `127.0.0.1` by default.
 - Among web pages, the bridge accepts only the EasyEDA Pro editor and addresses set in `EASYEDA_MCP_ALLOWED_ORIGINS`.
 - MCP clients must be explicitly configured to run the local server.
-- Most tools are read-only inspection, navigation, or export helpers.
-- Project-changing actions go through `easyeda_confirmed_action` and require explicit confirmation text.
+- Inspection, navigation and export tools do not change the project.
+- Project changes are prepared as a preview and applied only by `easyeda_confirmed_action` with an explicit confirmation text.
+- `easyeda_call_api` runs only read methods of the EasyEDA Pro API. Orders, account data, network and disk methods are blocked.
 
 Do not expose the bridge host or port to untrusted networks.

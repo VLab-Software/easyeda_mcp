@@ -67,7 +67,31 @@ After reviewing `changedKeys`, `before`, and `requestedAfter`, approve the exact
 
 ---
 
-## 4. Manufacturing Sign-Off Package
+## 4. Place and Route a PCB
+
+Open the **PCB tab**. The board needs a closed outline, and its parts must already be on the PCB.
+
+```text
+Read the board with easyeda_list_pcb_components and easyeda_get_drc_rules. I placed the connectors, the antenna and the power parts: keep them where they are.
+Calculate positions for the other parts with easyeda_prepare_pcb_layout (action "arrange") and show me the preview.
+```
+
+After you confirm the placement:
+
+```text
+Calculate the routes with easyeda_prepare_pcb_routing (action "route"). Tell me which nets stay open and what the spacing check found, and wait for my confirmation.
+After it is applied, rebuild the copper zones and run easyeda_run_drc.
+```
+
+::: warning What the Calculation Does Not Know
+It follows spacing and width rules, but it does not match lengths, route differential pairs such as USB side by side, or judge heat, noise and antennas. Place and route those parts first, and review the result before you order boards.
+:::
+
+Placement and routes are one undo step each on EasyEDA Pro 4.1.93 and later.
+
+---
+
+## 5. Manufacturing Sign-Off Package
 
 Generate fabrication and assembly outputs from the active schematic or PCB.
 
