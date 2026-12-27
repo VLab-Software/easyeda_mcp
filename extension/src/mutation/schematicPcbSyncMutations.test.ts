@@ -347,6 +347,14 @@ describe("schematicPcbSyncMutations", () => {
         }
       );
 
+      it("counts pads that share a number as one pin", async () => {
+        const { eda } = project(NETS);
+        const getAll = eda.pcb_PrimitiveComponent.getAll;
+        eda.pcb_PrimitiveComponent.getAll = async () =>
+          (await getAll()).map((part: { pads: unknown[] }) => ({ ...part, pads: [...part.pads, part.pads[1]] }));
+        expect((await compareSchematicPcb(() => eda)).syncStatus).toBe("in_sync");
+      });
+
       it("compares nothing from the start page instead of calling two empty sides equal", async () => {
         const eda: EasyEdaApi = { dmt_SelectControl: { getCurrentDocumentInfo: async () => undefined } };
         await expect(compareSchematicPcb(() => eda)).rejects.toThrow(/Nothing was compared/);

@@ -404,7 +404,10 @@ async function collectPcbSide(eda: EasyEdaApi): Promise<PcbSideSnapshot> {
       padCount = pcbPadCountByDesignator.get(designator.toUpperCase());
     }
 
-    padNets.set(designator.toUpperCase(), await readPadNets(eda, primitiveId, inlinePads));
+    const nets = await readPadNets(eda, primitiveId, inlinePads);
+    padNets.set(designator.toUpperCase(), nets);
+    // Several pads can be one pin, such as the thermal pads of a module.
+    padCount = [...nets.keys()].filter(Boolean).length || padCount;
 
     const rawLayer = readSdkProp(item, ["getState_Layer"], ["layer", "layerId"]);
     pcbCompMap.set(designator.toUpperCase(), {
