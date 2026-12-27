@@ -290,13 +290,14 @@ describe("schematicPcbSyncMutations", () => {
           },
           dmt_Pcb: { getAllPcbsInfo: async () => [{ uuid: "pcb-other" }, { uuid: "pcb-1" }] },
           dmt_Schematic: {
-            getAllSchematicsInfo: async () => [{ uuid: "s0", pages: [{ uuid: "sch-other" }, { uuid: "sch-1" }] }],
+            getAllSchematicsInfo: async () => [{ uuid: "s0", page: [{ uuid: "sch-other" }, { uuid: "sch-1" }] }],
             getAllSchematicPagesInfo: async () => [
               { uuid: "sch-1", name: "Main" },
               { uuid: "sch-2", name: "Relays" }
             ]
           },
-          dmt_EditorControl: { openDocument: async (id: string) => ((active = id), true) },
+          // As in the editor, only pages and boards open. A schematic id does nothing.
+          dmt_EditorControl: { openDocument: async (id: string) => (/^(sch|pcb)-/.test(id) && (active = id), true) },
           sch_PrimitiveComponent: { getAll: async () => [{ primitiveId: "s1", designator: "R1" }] },
           sch_Net: { getAllNetsName: async () => (onPcb() ? [] : ["VCC", "SIG"]) },
           sch_Netlist: {
@@ -346,6 +347,11 @@ describe("schematicPcbSyncMutations", () => {
         }
       );
 
+      it("compares nothing from the start page instead of calling two empty sides equal", async () => {
+        const eda: EasyEdaApi = { dmt_SelectControl: { getCurrentDocumentInfo: async () => undefined } };
+        await expect(compareSchematicPcb(() => eda)).rejects.toThrow(/Nothing was compared/);
+      });
+
       it("diverges when a pin is on another net and all names still match", async () => {
         const { eda } = project({ ...NETS, K1: { 1: "GND", 2: "SIG" } });
         const report = await compareSchematicPcb(() => eda);
@@ -355,7 +361,7 @@ describe("schematicPcbSyncMutations", () => {
         expect(report.recommendations.join(" ")).toMatch(/Correct 2 pins/);
       });
 
-      it("names in the import preview what the import can remove, and refuses it without a preview", async () => {
+      it("names in the import preview what the import removes, and refuses it without a preview", async () => {
         const { eda } = project({ ...NETS, TP1: { 1: "GND" } });
         eda.pcb_Document = { importChanges: vi.fn(async () => true) };
         const prepared = await prepareSchematicPcbSyncMutation(() => eda, { action: "syncToPcb" });

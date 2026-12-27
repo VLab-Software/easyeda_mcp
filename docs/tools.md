@@ -358,7 +358,7 @@ Prepares a multi-bit bus polyline or diagonal bus entry tap mutation (`createBus
 
 Prepares a synchronization or board creation mutation between Schematic and PCB in EasyEDA Pro (`syncToPcb`, `syncToSchematic`, `createPcbFromSchematic`) with cross-domain discrepancy preview, before/after score evaluation, and exact confirmation phrase. Does not write until confirmed via `easyeda_confirmed_action`.
 
-The `syncToPcb` preview names the parts that exist only on the PCB, because the import can remove them, the parts whose footprint can be replaced, and how many pins are on another net. After the import the net of every pin is compared again: `verified` is true only when no part is missing and no pin is wrong, and `wrongPins` lists up to 20 that are.
+The `syncToPcb` preview names the parts that exist only on the PCB, because the import removes them, the parts whose footprint can be replaced, and how many pins are on another net. After the import the net of every pin is compared again: `verified` is true only when no part is missing and no pin is wrong, and `wrongPins` lists up to 20 that are.
 
 **Parameters:**
 - **`action`** (`string`, **required**, enum: `syncToPcb`, `syncToSchematic`, `createPcbFromSchematic`): Synchronization or board creation action to perform.
@@ -509,6 +509,7 @@ Performs comprehensive cross-domain differential analysis between Schematic and 
 **The net of every pin.** `pins` compares the net of each schematic pin with the net of its pads, so a part with two pins swapped is found although all net names match.
 - `mismatches`: the first 100 wrong pins, each with `pin` (such as `U1.3`), `schematicNet`, `pcbNet` and `problem` (`wrong_net`, `not_connected_on_pcb`, `connected_only_on_pcb` or `no_pad`). `summary.mismatchedPinCount` counts all of them.
 - `renamedNets`: nets with another name on the PCB that join exactly the same pins. The connections are right.
+- With no schematic or PCB in front, such as on the start page, nothing can be read and the tool fails with `no_design_document`.
 - `compared: false` with a `reason` when one side could not be read. The status is then `names_in_sync` at best, never `in_sync`.
 
 The netlist of the editor covers every sheet of the schematic, open or not. It is only available with a schematic tab in front, so from a PCB the tool opens the schematic of the same board for a moment and then goes back. If that netlist cannot be read, only open sheets are compared and `warnings` names the others, whose components may show as `pcb_only`.

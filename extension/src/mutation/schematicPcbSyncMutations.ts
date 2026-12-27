@@ -463,7 +463,8 @@ async function findCounterpartDoc(
     const schematics = toArray(await optionalCall(() => eda.dmt_Schematic?.getAllSchematicsInfo?.()));
     for (const sch of schematics) {
       if (!isRecord(sch)) continue;
-      const pages = Array.isArray(sch.pages) ? sch.pages : [];
+      // The editor calls the list `page`. Only a page opens as a tab, not the schematic that holds it.
+      const pages = toArray(sch.page ?? sch.pages);
       for (const page of pages) {
         if (isRecord(page)) {
           const pageUuid = stringOrUndefined(page.uuid ?? page.documentUuid ?? page.id);
@@ -471,7 +472,7 @@ async function findCounterpartDoc(
         }
       }
       const schUuid = stringOrUndefined(sch.uuid ?? sch.documentUuid ?? sch.id);
-      if (schUuid) candidates.push({ documentId: schUuid, type: "schematic" });
+      if (schUuid && pages.length === 0) candidates.push({ documentId: schUuid, type: "schematic" });
     }
   } else {
     const pcbs = toArray(
@@ -484,8 +485,9 @@ async function findCounterpartDoc(
     }
   }
 
-  const matching = candidates.filter((c) => c.type === wantedType);
   const linked = new Set(preferredId ? [] : await linkedDocumentIds(eda, wantedType));
+  for (const documentId of linked) candidates.push({ documentId, type: wantedType });
+  const matching = candidates.filter((c) => c.type === wantedType);
   const sameBoard = matching.filter((c) => linked.has(c.documentId));
   const chosen =
     (preferredId ? matching.find((c) => c.documentId === preferredId) : undefined) ??
@@ -872,6 +874,14 @@ export async function compareSchematicPcb(
     extraPcbNetCount +
     mismatchedPinCount;
 
+  // From the start page both sides read as empty, which must not pass for two equal sides.
+  if (schCompMap.size === 0 && pcbCompMap.size === 0 && !["schematic", "pcb"].includes(activeIdentity.documentType)) {
+    throw apiError(
+      "no_design_document",
+      "Nothing was compared: no schematic or PCB is in front. Open one of them with easyeda_open_document and compare again."
+    );
+  }
+
   let syncStatus: SyncOverallStatus;
   let syncScore: number;
 
@@ -1073,7 +1083,7 @@ export async function prepareSchematicPcbSyncMutation(
       impact += ` ${beforeComparison.summary.mismatchedPinCount} pin(s) are on another net than in the schematic.`;
     }
     if (pcbOnly.length > 0) {
-      impact += ` These ${pcbOnly.length} part(s) exist only on the PCB, and the import can remove them: ${pcbOnly.join(", ")}.`;
+      impact += ` These ${pcbOnly.length} part(s) exist only on the PCB, and the import removes them: ${pcbOnly.join(", ")}.`;
     }
     if (otherFootprint.length > 0) {
       impact += ` The footprint can be replaced on: ${otherFootprint.join(", ")}.`;

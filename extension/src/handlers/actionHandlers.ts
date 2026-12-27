@@ -304,7 +304,7 @@ export function createActionHandlers(
       if (pcbOnly.length > 0) {
         throw apiError(
           "import_would_remove_parts",
-          `These parts exist only on the PCB, and the import can remove them: ${pcbOnly.join(", ")}. Nothing was imported. ` +
+          `These parts exist only on the PCB, and the import removes them: ${pcbOnly.join(", ")}. Nothing was imported. ` +
             "Use easyeda_prepare_schematic_pcb_sync with action syncToPcb, whose preview shows them before the confirmation."
         );
       }
