@@ -301,7 +301,7 @@ export function registerSchematicTools(server: McpServer, bridge: EditorClient):
     name: "easyeda_compare_schematic_pcb",
     title: "Compare schematic and PCB",
     description:
-      "Performs cross-domain discrepancy analysis between Schematic and PCB in EasyEDA Pro. Detects unplaced components, untracked PCB parts, footprint mismatches, pin/pad count discrepancies, unrouted nets, and overall synchronicity score.",
+      "Compares the schematic with the PCB: missing and extra parts, footprints, pin counts, net names and the net of every pin.",
     method: "compareSchematicPcb",
     inputSchema: {
       schematicTarget: DocumentTargetSchema.optional().describe("Expected schematic document target"),
