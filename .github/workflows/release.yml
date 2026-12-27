@@ -144,7 +144,11 @@ jobs:
                 '',
                 '```bash',
                 'npx -y @vlabsoftware/easyeda-pro-mcp setup',
-                '```'
+                '```',
+                '',
+                '### Upgrading',
+                '',
+                `Import the new \`.eext\` in EasyEDA Pro as well: the extension does not update by itself, and this server needs extension v${manifest.version}. See the [upgrade guide](https://vlabsoft.org/easyeda_mcp/upgrading) and the [changelog](https://vlabsoft.org/easyeda_mcp/changelog).`
               ];
 
           fs.writeFileSync('RELEASE_NOTES.md', [

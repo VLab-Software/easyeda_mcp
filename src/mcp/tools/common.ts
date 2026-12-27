@@ -2,6 +2,7 @@ import * as z from "zod/v4";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { EditorClient } from "../../editor/EditorClient.js";
 import type { EditorStatus } from "../../protocol/messages.js";
+import { EXTENSION_VERSION } from "../../version.js";
 import { ok, fail } from "../toolResult.js";
 
 export const DefaultTimeoutSchema = z.number().int().positive().max(120_000).default(10_000);
@@ -59,6 +60,17 @@ export function registerReadTool(server: McpServer, bridge: EditorClient, config
   );
 }
 
+/** Which half to update when the installed extension is not the one released with this server. */
+export function versionMismatch(installed?: string): "extension" | "server" | undefined {
+  if (!installed || installed === EXTENSION_VERSION) return undefined;
+  const parts = (version: string) => version.split("-")[0].split(".").map(Number);
+  const mine = parts(EXTENSION_VERSION);
+  const difference = parts(installed)
+    .map((part, index) => part - mine[index])
+    .find((part) => part !== 0);
+  return difference !== undefined && difference > 0 ? "server" : "extension";
+}
+
 export function doctorNextSteps(status: EditorStatus): string[] {
   if (status.connectionState === "port-in-use") {
     return [
@@ -81,6 +93,16 @@ export function doctorNextSteps(status: EditorStatus): string[] {
       "Rebuild and reload the EasyEDA Pro extension.",
       "Restart the MCP client session so it reloads the latest tool catalog.",
       "Verify that the extension and MCP server are built from the same repository state."
+    ];
+  }
+
+  const outdated = versionMismatch(status.extensionVersion);
+  if (outdated) {
+    return [
+      `EasyEDA Pro runs extension ${status.extensionVersion}, and this MCP server was released with ${EXTENSION_VERSION}. Tools can fail or be missing until both match.`,
+      outdated === "extension"
+        ? "Run `npx -y @vlabsoftware/easyeda-pro-mcp@latest setup` to get easyeda_mcp_bridge.eext, then import it in Advanced -> Extensions Manager and keep external interaction allowed."
+        : "Update the MCP server to the latest version and restart the MCP client session."
     ];
   }
 
