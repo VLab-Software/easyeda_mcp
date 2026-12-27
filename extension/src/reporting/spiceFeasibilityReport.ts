@@ -2,6 +2,7 @@ import { extractDocumentIdentity } from "../identity.js";
 import { inferDocumentType, optionalCall, sanitize, timestamp, toArray } from "../helpers.js";
 import { validateExportContent } from "./exportEnhancements.js";
 import type { EasyEdaApi } from "../types.js";
+import { collectSchematicSnapshot } from "../handlers/schematicHandlers.js";
 
 export type SpiceAnalysisType = "op" | "tran" | "ac" | "dc";
 
@@ -100,7 +101,9 @@ export function classifyComponentForSpice(rawComp: Record<string, any>, pins: un
   const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : "U";
 
   const rawAttrs = rawComp.attributes ?? rawComp.props ?? {};
-  const valueAttr = String(rawComp.value ?? rawAttrs.value ?? rawAttrs.Value ?? "").trim();
+  const valueAttr = String(
+    rawComp.value ?? rawAttrs.value ?? rawAttrs.Value ?? rawComp.otherProperty?.Value ?? ""
+  ).trim();
   const spiceModelAttr = String(rawAttrs.spice_model ?? rawAttrs.SpiceModel ?? rawAttrs.model ?? "").trim();
   const spiceSubcktAttr = String(rawAttrs.spice_subckt ?? rawAttrs.subckt ?? "").trim();
 
@@ -270,6 +273,7 @@ export async function evaluateSpiceFeasibility(
   const netFlagNames = new Set<string>();
   let floatingPinsTotal = 0;
 
+  const lookupPinNet = await createPinNetLookup(api);
   for (const item of rawComponents) {
     if (!item || typeof item !== "object") continue;
     const comp = item as Record<string, any>;
@@ -288,6 +292,7 @@ export async function evaluateSpiceFeasibility(
       pins = toArray(comp.pins);
     }
 
+    pins = withNets(compId, pins as any[], lookupPinNet);
     const audit = classifyComponentForSpice(comp, pins);
     componentAudits.push(audit);
 
@@ -424,6 +429,46 @@ export async function evaluateSpiceFeasibility(
   };
 }
 
+/** SPICE reads "M" as milli and does not accept unit symbols. */
+export function toSpiceValue(value: string): string {
+  const match = value.trim().match(/^([\d.]+)\s*(meg|[pnuµμmkKMG])?\s*(?:Ω|Ω|ohms?|F|H)?$/i);
+  if (!match) return value;
+  const [, number, prefix = ""] = match;
+  if (prefix === "M" || prefix.toLowerCase() === "meg") return `${number}MEG`;
+  if (prefix === "µ" || prefix === "μ") return `${number}u`;
+  return `${number}${prefix === "K" ? "k" : prefix}`;
+}
+
+type PinNetLookup = (componentId: unknown, pin: any) => string | undefined;
+
+/** The editor's pin objects carry no net, so nets come from the traced schematic connectivity. */
+async function createPinNetLookup(api: () => EasyEdaApi): Promise<PinNetLookup> {
+  const snapshot = await optionalCall(() => collectSchematicSnapshot(api, { includeRaw: false, allPages: true }));
+  const nets = new Map<string, string>();
+  for (const net of snapshot?.nets ?? []) {
+    for (const pin of net.connectedPins) {
+      if (pin.componentPrimitiveId && pin.pinNumber) {
+        nets.set(`${pin.componentPrimitiveId}#${pin.pinNumber}`, net.name);
+      }
+    }
+  }
+  return (componentId, pin) => nets.get(`${String(componentId)}#${String(pin?.pinNumber ?? pin?.number ?? "")}`);
+}
+
+function withNets(componentId: unknown, pins: any[], lookup: PinNetLookup): any[] {
+  return pins.map((pin) => {
+    const net = pin?.net || pin?.netName || lookup(componentId, pin);
+    return net ? { ...pin, pinName: pin?.pinName, pinNumber: pin?.pinNumber, net } : pin;
+  });
+}
+
+/** Library parts do not list pins in SPICE order, so match by pin name before falling back to position. */
+function pinNet(pins: any[], names: string[], fallbackIndex: number): unknown {
+  const named = pins.find((pin) => names.includes(String(pin?.pinName ?? pin?.name ?? "").toUpperCase()));
+  const pin = named ?? pins[fallbackIndex];
+  return pin?.net ?? pin?.netName;
+}
+
 /**
  * Generates standard SPICE formatted netlist (.cir / .sp) from active schematic.
  */
@@ -471,6 +516,7 @@ export async function generateSpiceNetlist(
     return sanitizedNode;
   };
 
+  const lookupPinNet = await createPinNetLookup(api);
   for (const item of rawComponents) {
     if (!item || typeof item !== "object") continue;
     const comp = item as Record<string, any>;
@@ -487,11 +533,12 @@ export async function generateSpiceNetlist(
       pins = toArray(comp.pins);
     }
 
+    pins = withNets(compId, pins as any[], lookupPinNet);
     const audit = classifyComponentForSpice(comp, pins);
     if (audit.spiceCategory === "non_electrical") continue;
 
     const des = audit.designator;
-    const val = String(audit.parameters.value ?? audit.parameters.dc ?? "1k");
+    const val = toSpiceValue(String(audit.parameters.value ?? audit.parameters.dc ?? "1k"));
 
     if (
       audit.spiceCategory === "primitive_r" ||
@@ -502,15 +549,15 @@ export async function generateSpiceNetlist(
       const p2 = mapNode(pins[1]?.net ?? pins[1]?.netName, `${des}_2`);
       elements.push(`${des} ${p1} ${p2} ${val}`);
     } else if (audit.spiceCategory === "primitive_diode") {
-      const pAnode = mapNode(pins[0]?.net ?? pins[0]?.netName, `${des}_A`);
-      const pCathode = mapNode(pins[1]?.net ?? pins[1]?.netName, `${des}_K`);
+      const pAnode = mapNode(pinNet(pins, ["A", "ANODE", "+"], 0), `${des}_A`);
+      const pCathode = mapNode(pinNet(pins, ["K", "C", "CATHODE", "-"], 1), `${des}_K`);
       const mod = audit.modelName ?? "D_GENERIC";
       referencedModels.add(mod);
       elements.push(`${des} ${pAnode} ${pCathode} ${mod}`);
     } else if (audit.spiceCategory === "primitive_transistor") {
-      const pC = mapNode(pins[0]?.net ?? pins[0]?.netName, `${des}_C`);
-      const pB = mapNode(pins[1]?.net ?? pins[1]?.netName, `${des}_B`);
-      const pE = mapNode(pins[2]?.net ?? pins[2]?.netName, `${des}_E`);
+      const pC = mapNode(pinNet(pins, ["C", "COLLECTOR", "D", "DRAIN"], 0), `${des}_C`);
+      const pB = mapNode(pinNet(pins, ["B", "BASE", "G", "GATE"], 1), `${des}_B`);
+      const pE = mapNode(pinNet(pins, ["E", "EMITTER", "S", "SOURCE"], 2), `${des}_E`);
       const mod = audit.modelName ?? "NPN_GENERIC";
       referencedModels.add(mod);
       elements.push(`${des} ${pC} ${pB} ${pE} ${mod}`);

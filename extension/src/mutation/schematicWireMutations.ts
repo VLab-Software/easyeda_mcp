@@ -1,4 +1,5 @@
-import { apiError, ensureApi, isNumber, isRecord, numeric, optionalCall, toArray } from "../helpers.js";
+import { toNetFlagType } from "../deviceLookup.js";
+import { apiError, ensureApi, isNumber, isRecord, numeric, optionalCall, toArray, sanitize } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import { extensionMutations } from "./mutationManager.js";
 import type { EasyEdaApi } from "../types.js";
@@ -346,8 +347,9 @@ export async function prepareSchematicWireMutation(
     const x = Number(params.x);
     const y = Number(params.y);
     const kind = params.kind === "flag" ? "flag" : "label";
-    const flagType = params.flagType ? String(params.flagType) : kind === "flag" ? "Power" : undefined;
+    const flagType = params.flagType ? toNetFlagType(params.flagType) : kind === "flag" ? "Power" : undefined;
     const rotation = isNumber(params.rotation) ? Number(params.rotation) : 0;
+    const mirror = Boolean(params.mirror);
 
     const operation = {
       action: "addNetLabel",
@@ -356,7 +358,8 @@ export async function prepareSchematicWireMutation(
       y,
       kind,
       flagType,
-      rotation
+      rotation,
+      mirror
     };
 
     const before = {
@@ -438,7 +441,14 @@ export async function executeSchematicWireMutation(
 
   if (op.action === "modifyWire") {
     ensureApi("sch_PrimitiveWire", "modify", eda);
-    await eda.sch_PrimitiveWire.modify(op.wireId, op.properties);
+    const { coordinates, ...rest } = op.properties;
+    // The SDK names the geometry "line". It also drops the net when only the geometry changes, so keep it.
+    const currentNet = (await findWireById(api, op.wireId)).net;
+    await eda.sch_PrimitiveWire.modify(op.wireId, {
+      ...(currentNet ? { net: currentNet } : {}),
+      ...rest,
+      ...(coordinates ? { line: coordinates } : {})
+    });
 
     try {
       const wire = await findWireById(api, op.wireId);
@@ -449,6 +459,13 @@ export async function executeSchematicWireMutation(
         });
       }
       const points = op.properties.coordinates ? extractPointsFromFlat(op.properties.coordinates) : [];
+      const actualPoints = extractPointsFromFlat(normalizeLineCoordinates(wire.line ?? wire.coordinates));
+      const missing = [points[0], points[points.length - 1]].filter(
+        (point) => point && !actualPoints.some((p) => Math.abs(p.x - point.x) < 0.01 && Math.abs(p.y - point.y) < 0.01)
+      );
+      if (missing.length > 0) {
+        throw apiError("readback_verification_failed", `Wire ${op.wireId} did not move to the requested coordinates.`);
+      }
       const affectedConnections = points.length > 0 ? await findTouchingConnections(api, points) : [];
 
       return {
@@ -504,7 +521,8 @@ export async function executeSchematicWireMutation(
         op.net,
         op.x,
         op.y,
-        op.rotation
+        op.rotation,
+        op.mirror
       );
     } else if (eda.sch_PrimitiveAttribute?.createNetLabel) {
       createdItem = await eda.sch_PrimitiveAttribute.createNetLabel(op.x, op.y, op.net);
@@ -539,7 +557,7 @@ export async function executeSchematicWireMutation(
         x: op.x,
         y: op.y,
         kind: op.kind,
-        createdItem,
+        createdItem: sanitize(createdItem),
         affectedConnections,
         verified: true
       }

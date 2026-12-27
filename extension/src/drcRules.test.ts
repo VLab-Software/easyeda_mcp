@@ -77,6 +77,15 @@ describe("DRC editing", () => {
     expect(f.engine.result({ editId: edit.editId })).toMatchObject({ status: "unknown" });
     await expect(f.apply(edit)).rejects.toThrow("cannot be repeated");
   });
+  it("accepts a readback that differs only by unit rounding", async () => {
+    const f = fixture();
+    f.drc.overwriteCurrentRuleConfiguration.mockImplementationOnce(async () => {
+      f.setCurrent({ testRule: 0.17599659999999998 });
+      return true;
+    });
+    const edit = await f.prepare({ type: "updateCurrentConfiguration", config: { testRule: 0.1759966 } });
+    expect((await f.apply(edit)).status).toBe("applied");
+  });
   it("reads native rules, capabilities and identity without saving", async () => {
     const f = fixture();
     const result = await f.engine.read({});

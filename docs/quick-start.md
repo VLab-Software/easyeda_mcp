@@ -29,10 +29,10 @@ If you cloned the repository to contribute or test local changes, run `npm insta
 
 ## 2. Install the EasyEDA Pro Extension
 
-1. In EasyEDA Pro, open **Extensions -> Extensions Manager** and import the exported `easyeda_mcp_bridge.eext` (or download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Software/easyeda_mcp/releases/latest/download/easyeda_mcp_bridge.eext) from the latest release).
+1. In EasyEDA Pro, open **Advanced -> Extensions Manager** and import the exported `easyeda_mcp_bridge.eext` (or download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Software/easyeda_mcp/releases/latest/download/easyeda_mcp_bridge.eext) from the latest release).
 2. Enable **Allow interactive with external** for **EasyEDA MCP Bridge** (required for local WebSocket access on `ws://127.0.0.1:8765`).
 3. Open a schematic or PCB document.
-4. Click **MCP Bridge -> Reconnect** in the top menu if the server was started after EasyEDA Pro.
+4. The extension connects by itself a few seconds after EasyEDA Pro and the MCP server are open, and again after the server restarts. With several editor windows, the first one keeps the connection: click **Advanced -> MCP Bridge -> Reconnect** in another window to move it there.
 
 ## 3. Manual / 1-Click Client Setup (Optional)
 
@@ -115,5 +115,5 @@ You are ready when `easyeda_doctor` reports:
 - **[AI Client Setup](./ai-client-setup.md)** — 1-click install links, client-specific config files, and environment variables
 - **[Hardware Engineering Assistant (HEA)](./hea-skills.md)** — empower your AI agent with expert DFM, MCU strapping, and schematic engineering skills
 - **[Practical Workflows](./workflows.md)** — copy-pasteable prompts for schematic reviews, circuit assertions, DRC rules, and manufacturing exports
-- **[Tools Reference](./tools.md)** — full specification of all 24 MCP tools
+- **[Tools Reference](./tools.md)** — full specification of all MCP tools
 - **[DRC Rule Editing](./drc-rules.md)** — two-phase preview and confirmation workflow for PCB design rules

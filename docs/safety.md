@@ -6,10 +6,34 @@ EasyEDA Pro MCP is **read-first by default**. Inspection, net tracing, schematic
 
 | Tier | Tools | Guarantee |
 | --- | --- | --- |
-| **Read-Only Inspection & Exports** | 22 tools (`readOnlyHint: true`, `destructiveHint: false`) | Safe to invoke automatically. Never modifies schematic, PCB, or rule profiles. |
-| **Non-Mutating Preview** | [`easyeda_prepare_drc_edit`](./tools.md#easyeda_prepare_drc_edit) (`readOnlyHint: false`, `destructiveHint: false`) | Stages an in-memory DRC diff (`editId`) with a 15-minute TTL without modifying the PCB or saving profiles. |
-| **Confirmed Legacy Actions** | [`easyeda_confirmed_action`](./tools.md#easyeda_confirmed_action) (`save`, `importChanges`, `autoroute`, `autolayout`) | Blocked unless `confirmation` includes an explicit approval phrase (`I confirm`, `confirmed`, `confirma`, `confirmo`). |
+| **Read-Only Inspection & Exports** | Inspection and export tools (`readOnlyHint: true`, `destructiveHint: false`) | Safe to invoke automatically. Never modifies schematic, PCB, or rule profiles. |
+| **Editor View** | `easyeda_open_document`, `easyeda_set_indicator_markers`, `easyeda_cross_probe_select`, `easyeda_control_3d_camera` | Changes what the editor shows, not the design. |
+| **Closing Tabs** | `easyeda_close_document`, `easyeda_manage_workspace_view` (`close_tab`) | Refused without `discardUnsavedChanges: true`, because EasyEDA Pro drops unsaved changes without asking. |
+| **Prepared Changes** | Every other `easyeda_prepare_*` tool | Stages a schematic, PCB, library, project or API change and returns a `mutationId` and a preview. The project stays as it is, and the preview expires after 5 to 15 minutes, at its `expiresAt`. |
+| **Confirmed Changes** | [`easyeda_confirmed_action`](./tools.md#easyeda_confirmed_action) (`action: "mutation"`) | Requires the `mutationId` and the exact string `CONFIRM <domain>:<action> <mutationId>` from the preview. Each preview runs once, and the result is read back. |
+| **DRC Rule Preview** | [`easyeda_prepare_drc_edit`](./tools.md#easyeda_prepare_drc_edit) (`readOnlyHint: true`, `destructiveHint: false`) | Stages an in-memory DRC diff (`editId`) with a 15-minute TTL without modifying the PCB or saving profiles. |
+| **Confirmed Legacy Actions** | [`easyeda_confirmed_action`](./tools.md#easyeda_confirmed_action) (`save`, `importChanges`, `autoroute`, `autolayout`, `unroute`) | Blocked unless `confirmation` includes an explicit approval phrase (`I confirm`, `confirmed`, `confirma`, `confirmo`). |
 | **Confirmed DRC Rule Edits** | [`easyeda_confirmed_action`](./tools.md#easyeda_confirmed_action) (`action: "editDrcRules"`) | Requires a valid `editId` and the exact string `CONFIRM editDrcRules <editId>` enforced by both the MCP server and the EasyEDA extension. |
+
+## Active Document Protection
+
+EasyEDA Pro writes to whichever tab is active. Three checks keep a change on the document it was prepared for:
+
+1. **At prepare time**, a call without `target` is refused once if the active document changed since the last one the client was told about.
+2. **At confirmation time**, the active document must be the one in the preview.
+3. **Before every write** of a schematic, PCB or API mutation, the active document is checked again. After a change, no further write is sent, even if the original tab becomes active again.
+
+Library, project and schematic-to-PCB sync mutations move between documents on purpose, so the third check does not apply to them.
+
+## Full API Access {#full-api-access}
+
+`easyeda_call_api` and `easyeda_prepare_api_calls` accept any official method that `src/api/policy.ts` allows. The MCP server and the extension both apply that policy. The server also refuses names that are not in the official API.
+
+| Access | Examples | Rule |
+| --- | --- | --- |
+| Read | `get*`, `find*`, `check*`, unit and geometry helpers | Runs directly |
+| Write | Everything that is not read or blocked | Needs a preview and an exact confirmation |
+| Blocked | Purchase orders, project and folder deletion, project sharing, account data, network, disk, extension storage, editor interface, callbacks | Never runs |
 
 ## Defense-in-Depth for PCB DRC Edits
 

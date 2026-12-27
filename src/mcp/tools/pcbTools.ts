@@ -3,6 +3,7 @@ import * as z from "zod/v4";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { EditorClient } from "../../editor/EditorClient.js";
 import { ok, fail } from "../toolResult.js";
+import { preparePlacement, prepareRoutes } from "../../pcb/plan.js";
 import { DefaultTimeoutSchema, DocumentTargetSchema, registerReadTool } from "./common.js";
 
 export function registerPcbTools(server: McpServer, bridge: EditorClient): void {
@@ -30,6 +31,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         .max(500)
         .optional()
         .describe("Maximum number of detailed violation records to return."),
+      offset: z.number().int().nonnegative().optional(),
       compareWithEditor: z
         .boolean()
         .optional()
@@ -111,6 +113,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
       includeComponentPads: z.boolean().default(true).describe("Include pads belonging to footprint components."),
       includeStandalonePads: z.boolean().default(true).describe("Include standalone / free canvas pads."),
       limit: z.number().int().positive().max(1000).default(200),
+      offset: z.number().int().nonnegative().optional(),
       includeRaw: z.boolean().default(false),
       target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
@@ -186,7 +189,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     name: "easyeda_get_board_outline",
     title: "Inspect PCB Board Outline",
     description:
-      "Inspects the board outline boundary, bounding box (minX, minY, maxX, maxY, width, height), perimeter, estimated area, loop closure status, and segments on the active PCB.",
+      "Inspects the board outline boundary, bounding box (minX, minY, maxX, maxY, width, height), perimeter, estimated area, loop closure status, and segments on the active PCB. Lengths are in mil (1 mm ≈ 39.37 mil).",
     method: "getBoardOutline",
     inputSchema: {
       includeSegments: z.boolean().default(true).describe("Include individual segment coordinates and primitives."),
@@ -202,31 +205,31 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare Board Outline Mutation",
       description:
-        "Prepares creation, rectangular/polygonal sizing, clearing, or segment modification of the board outline on the active PCB. Returns a mutationId and exact confirmation phrase required for execution via easyeda_confirmed_action.",
+        "Prepares creation, rectangular/polygonal sizing, clearing, or segment modification of the board outline on the active PCB. All sizes are in mil (1 mm ≈ 39.37 mil). Returns a mutationId and exact confirmation phrase required for execution via easyeda_confirmed_action.",
       inputSchema: {
         action: z
           .enum(["set_rectangle", "create", "set_polygon", "clear", "modify_segment"])
           .default("set_rectangle")
           .describe("Board outline mutation action to perform."),
-        x: z.number().default(0).describe("Origin X coordinate in mm (for set_rectangle / create)."),
-        y: z.number().default(0).describe("Origin Y coordinate in mm (for set_rectangle / create)."),
-        width: z.number().positive().optional().describe("Board width in mm (for set_rectangle / create)."),
-        height: z.number().positive().optional().describe("Board height in mm (for set_rectangle / create)."),
+        x: z.number().default(0).describe("Origin X coordinate in mil (for set_rectangle / create)."),
+        y: z.number().default(0).describe("Origin Y coordinate in mil (for set_rectangle / create)."),
+        width: z.number().positive().optional().describe("Board width in mil (for set_rectangle / create)."),
+        height: z.number().positive().optional().describe("Board height in mil (for set_rectangle / create)."),
         points: z
           .array(z.object({ x: z.number(), y: z.number() }))
           .min(3)
           .optional()
-          .describe("Array of vertex coordinates in mm for polygonal outline (for set_polygon)."),
-        lineWidth: z.number().positive().default(0.2).describe("Outline track line width in mm (default: 0.2)."),
+          .describe("Array of vertex coordinates in mil for polygonal outline (for set_polygon)."),
+        lineWidth: z.number().positive().optional().describe("Outline line width in mil (default: 10 mil ≈ 0.254 mm)."),
         clearExisting: z
           .boolean()
           .default(true)
           .describe("Whether to delete existing board outline primitives before creating new ones."),
         primitiveId: z.string().optional().describe("Target segment primitive ID (for modify_segment)."),
-        startX: z.number().optional().describe("New start X coordinate in mm (for modify_segment)."),
-        startY: z.number().optional().describe("New start Y coordinate in mm (for modify_segment)."),
-        endX: z.number().optional().describe("New end X coordinate in mm (for modify_segment)."),
-        endY: z.number().optional().describe("New end Y coordinate in mm (for modify_segment)."),
+        startX: z.number().optional().describe("New start X coordinate in mil (for modify_segment)."),
+        startY: z.number().optional().describe("New start Y coordinate in mil (for modify_segment)."),
+        endX: z.number().optional().describe("New end X coordinate in mil (for modify_segment)."),
+        endY: z.number().optional().describe("New end Y coordinate in mil (for modify_segment)."),
         target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
@@ -299,20 +302,18 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare PCB Auto-routing or Unrouting",
       description:
-        "Prepares native auto-routing or destructive unrouting of tracks/vias on the active PCB canvas with explicit nets scope, safety preview, and exact confirmation phrase. Does not modify the PCB until confirmed.",
+        "Prepares routing or unrouting of the active PCB, with a preview and an exact confirmation phrase. 'route' uses the router of this server: the preview shows what it connected before anything is drawn. 'autoroute' runs the EasyEDA router in the background: follow it with easyeda_get_mutation_result, stop it with easyeda_cancel_mutation.",
       inputSchema: {
-        action: z
-          .enum(["autoroute", "unroute"])
-          .describe("Routing operation: autoroute to route traces, or unroute to destructively clear tracks/vias."),
-        nets: z
-          .array(z.string())
+        action: z.enum(["route", "autoroute", "unroute"]).describe("unroute deletes tracks and vias."),
+        nets: z.array(z.string()).optional().describe("Net names to target. If omitted, all nets."),
+        ignoreNets: z.array(z.string()).optional().describe("Net names to leave out of autorouting."),
+        keepExistingRoutes: z.boolean().default(true).describe("Keep existing tracks during autorouting."),
+        layers: z.array(z.number().int()).optional().describe("route: layer ids to use (1 top, 2 bottom, 15+ inner)."),
+        netWidths: z.record(z.string(), z.number().positive()).optional().describe("route: track width per net, mil."),
+        optimization: z
+          .enum(["completion", "speed", "ultra_fast"])
           .optional()
-          .describe("Explicit array of net names to target (e.g. ['GND', 'VCC']). If omitted, targets all nets."),
-        ignoreNets: z.array(z.string()).optional().describe("Array of net names to exclude from autorouting."),
-        keepExistingRoutes: z
-          .boolean()
-          .default(true)
-          .describe("Whether to preserve existing tracks during autorouting."),
+          .describe("Autorouting goal, default completion. ultra_fast routes every net and takes no net lists."),
         target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
@@ -323,13 +324,20 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         openWorldHint: false
       }
     },
-    async ({ action, nets, ignoreNets, keepExistingRoutes, target, timeoutMs }) => {
+    async ({ action, nets, ignoreNets, keepExistingRoutes, layers, netWidths, optimization, target, timeoutMs }) => {
       try {
-        const result = (await bridge.call(
-          "preparePcbRouting",
-          { action, nets, ignoreNets, keepExistingRoutes, target },
-          timeoutMs
-        )) as Record<string, unknown>;
+        const result =
+          action === "route"
+            ? await prepareRoutes(
+                bridge,
+                { nets, ignoreNets, keepExistingRoutes, layers, netWidths, target },
+                timeoutMs
+              )
+            : ((await bridge.call(
+                "preparePcbRouting",
+                { action, nets, ignoreNets, keepExistingRoutes, optimization, target },
+                timeoutMs
+              )) as Record<string, unknown>);
 
         const mutationId = String(result.mutationId ?? "");
         const confirmation = String(result.confirmation ?? "");
@@ -354,15 +362,15 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare PCB Auto-layout",
       description:
-        "Prepares native component auto-placement/auto-layout on the active PCB canvas within the board outline with safety preview and exact confirmation phrase. Does not modify the PCB until confirmed.",
+        "Prepares part placement on the active PCB, with a preview and an exact confirmation phrase. 'arrange' uses the placer of this server: short connections, no overlaps. 'autolayout' is the EasyEDA one.",
       inputSchema: {
-        action: z.literal("autolayout").default("autolayout").describe("Layout operation to perform."),
+        action: z.enum(["arrange", "autolayout"]).default("autolayout"),
         components: z
           .array(z.string())
           .optional()
-          .describe(
-            "Explicit array of component designators to arrange (e.g. ['U1', 'R1']). If omitted, arranges all unlocked components."
-          ),
+          .describe("arrange: parts to move, default all unlocked. autolayout always moves the whole board."),
+        keep: z.array(z.string()).optional().describe("arrange: parts that stay, such as connectors."),
+        spacing: z.number().positive().optional().describe("arrange: mil between parts, default 20."),
         target: DocumentTargetSchema.optional().describe("Expected active PCB target."),
         timeoutMs: DefaultTimeoutSchema.default(30_000)
       },
@@ -373,18 +381,21 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         openWorldHint: false
       }
     },
-    async ({ action, components, target, timeoutMs }) => {
+    async ({ action, components, keep, spacing, target, timeoutMs }) => {
       try {
-        const result = (await bridge.call("preparePcbLayout", { action, components, target }, timeoutMs)) as Record<
-          string,
-          unknown
-        >;
+        const result =
+          action === "arrange"
+            ? await preparePlacement(bridge, { components, keep, spacing, target }, timeoutMs)
+            : ((await bridge.call("preparePcbLayout", { action, components, target }, timeoutMs)) as Record<
+                string,
+                unknown
+              >);
 
         const mutationId = String(result.mutationId ?? "");
         const confirmation = String(result.confirmation ?? "");
         const preview = (result.preview as { impact?: string; scope?: string }) ?? {};
         const summary = [
-          `Prepared PCB auto-layout mutation:`,
+          `Prepared PCB layout mutation '${action}':`,
           `Impact: ${preview.impact ?? "none"}`,
           `Scope: ${preview.scope ?? "active document"}`,
           `Confirmation phrase required: "${confirmation}"`,
@@ -412,6 +423,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         .describe("Optional filter by layer name or layer ID (e.g. 1, 'TopLayer', 2, 'BottomLayer')."),
       primitiveId: z.string().min(1).optional().describe("Optional filter by track primitive ID."),
       limit: z.number().int().positive().max(500).default(100).describe("Maximum number of tracks to return."),
+      offset: z.number().int().nonnegative().optional(),
       includeRaw: z.boolean().default(false).describe("Include raw underlying primitive data."),
       target: DocumentTargetSchema.optional(),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
@@ -429,6 +441,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
       net: z.string().min(1).optional().describe("Optional filter by net name (e.g. 'GND', 'VCC')."),
       primitiveId: z.string().min(1).optional().describe("Optional filter by via primitive ID."),
       limit: z.number().int().positive().max(500).default(100).describe("Maximum number of vias to return."),
+      offset: z.number().int().nonnegative().optional(),
       includeRaw: z.boolean().default(false).describe("Include raw underlying primitive data."),
       target: DocumentTargetSchema.optional(),
       timeoutMs: DefaultTimeoutSchema.default(30_000)
@@ -452,35 +465,13 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
           .union([z.string(), z.number()])
           .optional()
           .describe("Placement layer for created track (default: 1 / TopLayer)."),
-        startX: z
-          .number()
-          .optional()
-          .describe(
-            "Start X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."
-          ),
-        startY: z
-          .number()
-          .optional()
-          .describe(
-            "Start Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."
-          ),
-        endX: z
-          .number()
-          .optional()
-          .describe("End X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."),
-        endY: z
-          .number()
-          .optional()
-          .describe("End Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for track creation)."),
+        startX: z.number().optional().describe("Start X in mil (1 mm ≈ 39.37 mil)."),
+        startY: z.number().optional().describe("Start Y in mil (1 mm ≈ 39.37 mil)."),
+        endX: z.number().optional().describe("End X in mil (1 mm ≈ 39.37 mil)."),
+        endY: z.number().optional().describe("End Y in mil (1 mm ≈ 39.37 mil)."),
         lineWidth: z.number().positive().optional().describe("Track line width in mil (default: 10 mil ≈ 0.254 mm)."),
-        x: z
-          .number()
-          .optional()
-          .describe("Center X coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for via creation)."),
-        y: z
-          .number()
-          .optional()
-          .describe("Center Y coordinate in mil (EasyEDA Pro native canvas unit; 1 mm ≈ 39.37 mil, for via creation)."),
+        x: z.number().optional().describe("Center X in mil (1 mm ≈ 39.37 mil)."),
+        y: z.number().optional().describe("Center Y in mil (1 mm ≈ 39.37 mil)."),
         diameter: z
           .number()
           .positive()
@@ -600,14 +591,21 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
         points: z
           .array(z.object({ x: z.number(), y: z.number() }))
           .optional()
-          .describe("Array of boundary vertices ({ x, y } in mm). Minimum 3 vertices."),
-        x: z.number().optional().describe("Shortcut start X coordinate in mm for rectangular area."),
-        y: z.number().optional().describe("Shortcut start Y coordinate in mm for rectangular area."),
-        width: z.number().positive().optional().describe("Shortcut width in mm for rectangular area."),
-        height: z.number().positive().optional().describe("Shortcut height in mm for rectangular area."),
-        clearance: z.number().positive().optional().describe("Clearance spacing in mm (for copper zones)."),
+          .describe("Array of boundary vertices ({ x, y } in mil; 1 mm ≈ 39.37 mil). Minimum 3 vertices."),
+        x: z.number().optional().describe("Shortcut start X coordinate in mil for rectangular area."),
+        y: z.number().optional().describe("Shortcut start Y coordinate in mil for rectangular area."),
+        width: z.number().positive().optional().describe("Shortcut width in mil for rectangular area."),
+        height: z.number().positive().optional().describe("Shortcut height in mil for rectangular area."),
+        clearance: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Clearance in mm. EasyEDA Pro 4.1 ignores it and uses the design rules."),
         fillType: z.string().optional().describe("Fill style for copper zones: 'solid', 'grid', or 'none'."),
-        keepoutType: z.string().optional().describe("Keepout restriction type: 'all', 'track', 'via', 'copper', etc."),
+        keepoutType: z
+          .string()
+          .optional()
+          .describe("Keepout restriction type: 'all', 'components', 'track' or 'copper'."),
         properties: z
           .record(z.string(), z.unknown())
           .optional()
@@ -756,7 +754,7 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
     {
       title: "Prepare PCB net constraint mutation",
       description:
-        "Prepares creating, modifying, or deleting net classes, differential pairs, or equal length groups with safety preview, API capability check, and exact confirmation phrase. Does not modify the PCB until confirmed.",
+        "Prepares creating, modifying, or deleting net classes, differential pairs, or equal length groups with safety preview, API capability check, and exact confirmation phrase. Does not modify the PCB until confirmed. EasyEDA Pro 4.1 stores only the name and the nets: other values come back in notApplied and must be set in the design rules.",
       inputSchema: {
         entity: z
           .enum(["netClass", "differentialPair", "lengthGroup"])
@@ -870,22 +868,29 @@ export function registerPcbTools(server: McpServer, bridge: EditorClient): void 
           .enum(["specctra_ses", "easyeda_router_json", "easyeda_layout_json", "dxf"])
           .describe("External format to parse and import."),
         content: z.string().optional().describe("Inline text or JSON content of the external file."),
-        filePath: z.string().optional().describe("Absolute or relative path to local external file to import."),
+        filePath: z.string().optional().describe("Path of the file on this computer."),
         targetLayer: z
           .union([z.number(), z.string()])
           .optional()
           .describe(
-            "Default or target PCB layer for imported geometries (default: 1 for Top, 10 for BoardOutline/DXF)."
+            "Default or target PCB layer for imported geometries (default: 1 for Top, 11 for BoardOutline/DXF)."
           ),
         defaultNet: z.string().optional().describe("Default net name for imported routing traces."),
         layerMapping: z
           .record(z.string(), z.union([z.number(), z.string()]))
           .optional()
-          .describe("Dictionary mapping external layer identifiers to EasyEDA layer IDs/names."),
-        netMapping: z
-          .record(z.string(), z.string())
+          .describe("External layer names to EasyEDA layer IDs."),
+        netMapping: z.record(z.string(), z.string()).optional().describe("External net names to project net names."),
+        unit: z
+          .enum(["mm", "mil", "inch"])
           .optional()
-          .describe("Dictionary mapping external net names to project net names."),
+          .describe(
+            "Unit of the JSON or DXF coordinates. Default: mm, or the unit the DXF declares. Specctra files declare their own."
+          ),
+        replaceExistingRoutes: z
+          .boolean()
+          .default(false)
+          .describe("SES only: also delete the old unlocked routes of its nets."),
         dryRunOnly: z
           .boolean()
           .default(false)

@@ -1,8 +1,18 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { MCP_SERVER_VERSION } from "../version.js";
 
 export const PACKAGE_NAME = "@vlabsoftware/easyeda-pro-mcp";
+
+/**
+ * What the AI clients should run. A pre-release names its npm tag, because the bare
+ * package name would start the stable server next to the pre-release extension.
+ */
+export function packageSpec(version: string = MCP_SERVER_VERSION): string {
+  const tag = /^\d+\.\d+\.\d+-([a-z]+)/i.exec(version)?.[1];
+  return tag ? `${PACKAGE_NAME}@${tag}` : PACKAGE_NAME;
+}
 export const DEFAULT_SERVER_NAME = "easyeda-pro";
 export const BUNDLED_EXTENSION_FILENAME = "easyeda_mcp_bridge.eext";
 
@@ -546,7 +556,7 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
     mode,
     platform,
     localEntryPath,
-    packageName: options.packageName ?? PACKAGE_NAME
+    packageName: options.packageName ?? packageSpec()
   });
 
   const allTargets = resolveClientTargets({ platform, homeDir, cwd, env });

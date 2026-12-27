@@ -11,15 +11,15 @@ Choose whichever option is easiest:
   npx -y @vlabsoftware/easyeda-pro-mcp export-extension .
   ```
   *(Running `npx -y @vlabsoftware/easyeda-pro-mcp setup` also exports `easyeda_mcp_bridge.eext` automatically.)*
-- **Prebuilt release**: download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Software/easyeda_mcp/releases/latest/download/easyeda_mcp_bridge.eext) (or the versioned `easyeda-mcp-bridge_v0.2.0.eext`) from [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases/latest).
+- **Prebuilt release**: download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Software/easyeda_mcp/releases/latest/download/easyeda_mcp_bridge.eext) (the versioned `easyeda-mcp-bridge_v<version>.eext` is the same file) from [GitHub Releases](https://github.com/VLab-Software/easyeda_mcp/releases/latest).
 - **Local build**: run `npm run setup:local` in the repository root to generate `build/dist/easyeda_mcp_bridge.eext`.
 
 ## 2. Import & Enable External Access
 
-1. In EasyEDA Pro (`>= 2.3.0`), open **Extensions -> Extensions Manager** and import the `.eext` file.
+1. In EasyEDA Pro (`>= 2.3.0`), open **Advanced -> Extensions Manager** and import the `.eext` file.
 2. Enable **Allow interactive with external** for **EasyEDA MCP Bridge**.
 3. Open a schematic or PCB document.
-4. Click **MCP Bridge -> Reconnect** in the top toolbar if the MCP server was started after EasyEDA Pro.
+4. The extension connects by itself a few seconds after EasyEDA Pro and the MCP server are open, and again after the server restarts. With several editor windows, the first one keeps the connection: click **Advanced -> MCP Bridge -> Reconnect** in another window to move it there.
 
 ::: warning Required Permission
 Without **Allow interactive with external**, EasyEDA Pro blocks `eda.sys_WebSocket` from connecting to `ws://127.0.0.1:8765` and `easyeda_doctor` will report `connected: false`.
@@ -31,8 +31,8 @@ Once enabled, the extension adds an **MCP Bridge** menu across the **Home**, **S
 
 | Menu Command | Description |
 | --- | --- |
-| **Connect / Reconnect** | Establish or refresh the WebSocket connection to `ws://127.0.0.1:8765`. |
-| **Disconnect** | Cleanly close the active WebSocket bridge connection. |
+| **Connect** | Open the WebSocket connection to `ws://127.0.0.1:8765`. |
+| **Reconnect** | Close the connection and open it again. |
 | **Show Status** | Display a toast with the current connection state and bridge URL. |
 | **Run Diagnostics** | Inspect active document metadata, capability detection, and handshake status inside EasyEDA Pro. |
 
@@ -42,8 +42,8 @@ Rebuilding or pulling the MCP server repository does **not** automatically repla
 
 1. Import the new `easyeda_mcp_bridge.eext` in **Extensions Manager**.
 2. Verify **Allow interactive with external** is still enabled.
-3. Click **MCP Bridge -> Reconnect** (or restart EasyEDA Pro if previous callbacks remain cached).
-4. Run `easyeda_doctor` from your AI client and confirm `extension.version: "0.2.0"` and `compatibility.compatible: true`.
+3. Click **Advanced -> MCP Bridge -> Reconnect** (or restart EasyEDA Pro if previous callbacks remain cached).
+4. Run `easyeda_doctor` from your AI client and confirm that `extension.version` is the same as `extension.expectedVersion`.
 
 ## Extension Packaging Specification
 
@@ -53,5 +53,5 @@ If you modify code under `extension/`:
 | --- | --- |
 | Archive layout | `extension.json` must sit at the root of the `.eext` zip archive |
 | `name` | `5–30` lowercase ASCII letters, digits, or hyphens (`easyeda-mcp-bridge`) |
-| `uuid` | Exactly `32` lowercase alphanumeric characters (`a4b7d48db3c44b2c9ad13a5a8c8b6071`) |
+| `uuid` | Exactly `32` lowercase alphanumeric characters (`easyedamcpbridge202605240001abcd`) |
 | Bundle target | `esbuild` with `--platform=browser --format=iife --global-name=edaEsbuildExportName` |

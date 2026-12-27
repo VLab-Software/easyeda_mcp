@@ -37,8 +37,8 @@ In EasyEDA Pro:
 1. import or load the packaged extension
 2. enable external interaction permission
 3. open a schematic or PCB
-4. use `MCP Bridge -> Reconnect` if it does not connect automatically
-5. use `MCP Bridge -> Run Diagnostics` if you need extension-side status
+4. use `Advanced -> MCP Bridge -> Reconnect` if it does not connect by itself
+5. use `Advanced -> MCP Bridge -> Run Diagnostics` if you need extension-side status
 
 ## Verify
 
@@ -62,5 +62,6 @@ Supports native PCB rule reads, edit previews, and confirmed updates (`CONFIRM e
 
 - This project is live-extension only; it does not parse `.epro` archives.
 - Read, navigation, and export tools run directly.
-- Project-changing actions go through `easyeda_confirmed_action`.
+- Project changes are previewed first and applied through `easyeda_confirmed_action`.
+- Import the `.eext` again after each update of the MCP server. `easyeda_doctor` says when the two do not match.
 - Connection defaults are defined in `extension/src/bridgeConfig.ts`.

@@ -5,7 +5,7 @@ import {
   type EnvContext,
   exportBundledExtension,
   isClientId,
-  PACKAGE_NAME,
+  packageSpec,
   runSetup,
   type SetupReport,
   SUPPORTED_CLIENT_IDS
@@ -253,7 +253,7 @@ function renderSetupReport(report: SetupReport): string {
   if (activeClients.length === 0) {
     lines.push("");
     lines.push(
-      `Tip: No installed client directories were auto-detected. Run "npx -y ${PACKAGE_NAME} setup --client cursor" (or --all) to create config files explicitly.`
+      `Tip: No installed client directories were auto-detected. Run "npx -y ${packageSpec()} setup --client cursor" (or --all) to create config files explicitly.`
     );
   }
 
@@ -289,11 +289,11 @@ function renderMainHelp(): string {
     `EasyEDA Pro MCP v${MCP_SERVER_VERSION} (extension v${EXTENSION_VERSION})`,
     "",
     "Usage:",
-    `  npx -y ${PACKAGE_NAME}                   Start the MCP server over stdio (default for AI clients)`,
-    `  npx -y ${PACKAGE_NAME} setup [options]   Auto-configure AI clients and export easyeda_mcp_bridge.eext`,
-    `  npx -y ${PACKAGE_NAME} export-extension  Copy easyeda_mcp_bridge.eext to a folder (default: current dir)`,
-    `  npx -y ${PACKAGE_NAME} --version         Print server and bundled extension versions`,
-    `  npx -y ${PACKAGE_NAME} --help            Show this help message`,
+    `  npx -y ${packageSpec()}                   Start the MCP server over stdio (default for AI clients)`,
+    `  npx -y ${packageSpec()} setup [options]   Auto-configure AI clients and export easyeda_mcp_bridge.eext`,
+    `  npx -y ${packageSpec()} export-extension  Copy easyeda_mcp_bridge.eext to a folder (default: current dir)`,
+    `  npx -y ${packageSpec()} --version         Print server and bundled extension versions`,
+    `  npx -y ${packageSpec()} --help            Show this help message`,
     "",
     "Setup Options:",
     `  --client, -c <ids>      Comma-separated clients (${SUPPORTED_CLIENT_IDS.join(", ")})`,
@@ -309,7 +309,7 @@ function renderMainHelp(): string {
 
 function renderSetupHelp(): string {
   return [
-    `Usage: npx -y ${PACKAGE_NAME} setup [options]`,
+    `Usage: npx -y ${packageSpec()} setup [options]`,
     "",
     "Automatically configures detected MCP clients on your machine and exports easyeda_mcp_bridge.eext.",
     "",
@@ -329,7 +329,7 @@ function renderSetupHelp(): string {
 
 function renderExportExtensionHelp(): string {
   return [
-    `Usage: npx -y ${PACKAGE_NAME} export-extension [destination] [options]`,
+    `Usage: npx -y ${packageSpec()} export-extension [destination] [options]`,
     "",
     "Copies the bundled easyeda_mcp_bridge.eext file so you can import it in EasyEDA Pro Extensions Manager.",
     "",

@@ -6,6 +6,19 @@ export default defineConfig({
   base: "/easyeda_mcp/",
   cleanUrls: true,
   lastUpdated: true,
+  markdown: {
+    config(md) {
+      // GitHub keeps the underscores of a heading in its anchor and VitePress writes hyphens. The links use GitHub's form.
+      md.core.ruler.push("tool-anchors", (state) => {
+        for (const token of state.tokens.flatMap((block) => block.children ?? [])) {
+          const href = token.type === "link_open" ? token.attrGet("href") : null;
+          if (href?.includes("#easyeda_")) {
+            token.attrSet("href", href.replace(/#easyeda_\w+/, (anchor) => anchor.replaceAll("_", "-")));
+          }
+        }
+      });
+    }
+  },
   themeConfig: {
     logo: "/landing.svg",
     nav: [

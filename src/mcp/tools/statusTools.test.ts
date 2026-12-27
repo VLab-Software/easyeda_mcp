@@ -2,7 +2,8 @@ import type { EditorStatus } from "../../protocol/messages.js";
 import { describe, expect, it, vi } from "vitest";
 import { McpServer } from "@modelcontextprotocol/server";
 import { registerStatusTools } from "./statusTools.js";
-import { doctorNextSteps } from "./common.js";
+import { doctorNextSteps, versionMismatch } from "./common.js";
+import { EXTENSION_VERSION } from "../../version.js";
 
 describe("statusTools", () => {
   it("registers status and context tools on the McpServer", () => {
@@ -45,5 +46,17 @@ describe("statusTools", () => {
       updatedAt: new Date().toISOString()
     });
     expect(healthySteps[0]).toContain("The bridge looks healthy");
+  });
+
+  it("says which half to update when the extension is from another release", () => {
+    expect(versionMismatch(undefined)).toBeUndefined();
+    expect(versionMismatch(EXTENSION_VERSION)).toBeUndefined();
+    expect(versionMismatch("0.6.2")).toBe("extension");
+    expect(versionMismatch(`${EXTENSION_VERSION.split("-")[0]}-alpha.0`)).toBe("extension");
+    expect(versionMismatch("99.0.0")).toBe("server");
+
+    const connected = { connected: true, documentName: "Board", updatedAt: "2026-11-01T00:00:00.000Z" };
+    expect(doctorNextSteps({ ...connected, extensionVersion: "0.6.2" }).join(" ")).toContain("easyeda_mcp_bridge.eext");
+    expect(doctorNextSteps({ ...connected, extensionVersion: EXTENSION_VERSION })[0]).toContain("looks healthy");
   });
 });

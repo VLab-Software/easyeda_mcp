@@ -7,7 +7,7 @@ Quick diagnostics and fixes organized by symptom and error code.
 Before diving into specific errors, run these two checks:
 
 1. **From your AI client**: ask the agent to run [`easyeda_doctor`](./tools.md#easyeda_doctor) and inspect `extension.connected`, `compatibility.compatible`, and `activeDocument`.
-2. **Inside EasyEDA Pro**: click **MCP Bridge -> Run Diagnostics** (or **MCP Bridge -> Show Status**) in the top toolbar to see whether the extension is connected to `ws://127.0.0.1:8765`.
+2. **Inside EasyEDA Pro**: click **Advanced -> MCP Bridge -> Run Diagnostics** (or **Advanced -> MCP Bridge -> Show Status**) to see whether the extension is connected to `ws://127.0.0.1:8765`.
 
 ---
 
@@ -16,8 +16,8 @@ Before diving into specific errors, run these two checks:
 ### `connected: false` in `easyeda_doctor`
 
 1. Confirm EasyEDA Pro (`>= 2.3.0`) is open with a schematic or PCB tab loaded.
-2. Open **Extensions -> Extensions Manager** and verify **EasyEDA MCP Bridge** is imported and **Allow interactive with external** is enabled.
-3. Click **MCP Bridge -> Reconnect** in the EasyEDA Pro top toolbar.
+2. Open **Advanced -> Extensions Manager** and verify **EasyEDA MCP Bridge** is imported and **Allow interactive with external** is enabled.
+3. Click **Advanced -> MCP Bridge -> Reconnect**.
 4. Run `easyeda_doctor` again.
 
 ### No `easyeda_*` Tools Appear in the AI Client
@@ -30,6 +30,7 @@ Before diving into specific errors, run these two checks:
 
 - Verify another stale MCP server process is not occupying a mismatched port, and that `EASYEDA_MCP_WS_HOST` / `EASYEDA_MCP_WS_PORT` were not changed on only one side.
 - Ensure local firewall or endpoint security software permits loopback (`127.0.0.1`) WebSocket connections.
+- If `easyeda_doctor` reports a refused connection from the address of your own EasyEDA deployment, add that address to [`EASYEDA_MCP_ALLOWED_ORIGINS`](./ai-client-setup.md#environment-variables) and restart the MCP server.
 
 ### Multiple MCP Clients Running at Once, or `port-in-use` in `easyeda_doctor`
 
@@ -46,7 +47,11 @@ Rebuilding the repository does not automatically update an extension already imp
 
 1. Import the updated `build/dist/easyeda_mcp_bridge.eext` in **Extensions Manager**.
 2. Re-enable **Allow interactive with external** if EasyEDA Pro reset the toggle.
-3. Click **MCP Bridge -> Reconnect** (or restart EasyEDA Pro if old callbacks remain cached).
+3. Click **Advanced -> MCP Bridge -> Reconnect** (or restart EasyEDA Pro if old callbacks remain cached).
+
+### A Tool Returns `unknown_method`
+
+The extension in EasyEDA Pro is older than the MCP server, which `npx` can update by itself. Run `easyeda_doctor` and compare `extension.version` with `extension.expectedVersion`, then follow [Upgrading](./upgrading.md) to import the matching `.eext`.
 
 ### DRC Tool Returns `wrong_document` or `stale_edit`
 
@@ -66,6 +71,11 @@ Structured errors returned by the bridge include an `errorCode` field for determ
 | Error Code | Cause | Remediation |
 | --- | --- | --- |
 | `api_unavailable` | Required `eda.*` method is missing in your EasyEDA Pro version | Upgrade EasyEDA Pro (`>= 2.3.0`) and inspect `capabilities` in `easyeda_get_context`. |
+| `unknown_method` | The extension is older than the MCP server and does not have the method yet | Import the `.eext` that matches the server. See [Upgrading](./upgrading.md). |
+| `active_document_changed` | Another document became active since the last one the client was told about | Check the active document, then repeat the call or pass `target`. |
+| `document_changed` | The active document changed while a change was being written | The remaining writes were not sent. Inspect the document before you prepare the change again. |
+| `stale_mutation` | The project changed after the preview | Prepare the change again. |
+| `mutation_busy` | Another change is still running | Poll `easyeda_get_mutation_result` until it ends. |
 | `wrong_document` | A PCB-only tool (such as DRC rules) was called while a schematic, symbol, or footprint tab was active | Focus the target **PCB** tab (`documentType: 3`) in EasyEDA Pro. |
 | `missing_document_identity` | Active PCB lacks project, document, or tab UUIDs | Save and reopen the project tab inside EasyEDA Pro, then retry. |
 | `confirmation_required` | Mutating action lacked the required approval phrase or exact `CONFIRM editDrcRules <editId>` | Obtain human approval and pass the exact confirmation string. |

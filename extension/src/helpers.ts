@@ -172,6 +172,27 @@ export function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/**
+ * Lists the requested scalar properties that a primitive read back from the editor does not have.
+ * EasyEDA Pro accepts some properties without an error and then ignores them.
+ */
+export function unappliedProperties(primitive: unknown, requested: Record<string, unknown>): string[] {
+  if (!primitive || typeof primitive !== "object") return [];
+  const source = primitive as Record<string, any>;
+  return Object.entries(requested)
+    .filter(([key, value]) => {
+      if (value === undefined || value === null || typeof value === "object") return false;
+      const getter = source[`getState_${key.charAt(0).toUpperCase()}${key.slice(1)}`];
+      if (typeof getter !== "function") return !(key in source) || differs(source[key], value);
+      return differs(getter.call(source), value);
+    })
+    .map(([key]) => key);
+}
+
+function differs(actual: unknown, value: unknown): boolean {
+  return typeof value === "number" && typeof actual === "number" ? Math.abs(actual - value) > 0.01 : actual !== value;
+}
+
 export function numeric(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -196,4 +217,12 @@ export function showMessage(title: string, message: string): void {
     return;
   }
   log("warn", `${title}: ${message}`);
+}
+
+/** One page of a list, and where the next one starts when there is more. */
+export function paginate<T>(items: T[], limit: number, offset?: unknown): { page: T[]; nextOffset?: number } {
+  const start = Math.max(0, Math.floor(Number(offset ?? 0)) || 0);
+  const page = items.slice(start, start + limit);
+  const end = start + page.length;
+  return page.length > 0 && end < items.length ? { page, nextOffset: end } : { page };
 }

@@ -414,19 +414,12 @@ describe("pcbTrackViaMutations", () => {
     });
 
     it("executes track modify and verifies readback", async () => {
-      const modifiedTrack = {
-        getState_PrimitiveId: () => "trk-1",
-        getState_Net: () => "GND",
-        getState_Layer: () => 1,
-        getState_LineWidth: () => 0.5,
-        getState_StartX: () => 10,
-        getState_StartY: () => 10,
-        getState_EndX: () => 30,
-        getState_EndY: () => 10
-      };
-      const api = createMockApi([modifiedTrack, mockTrack2]);
+      const line: Record<string, any> = { primitiveId: "trk-1", net: "GND", layer: 1, lineWidth: 0.2 };
+      Object.assign(line, { startX: 10, startY: 10, endX: 30, endY: 10 });
+      const modify = vi.fn(async (_id: string, changes: object) => Object.assign(line, changes));
+      const api = { pcb_PrimitiveLine: { getAll: async () => [line], modify } };
 
-      const res = await executePcbTrackViaMutation(() => api, {
+      const res = await executePcbTrackViaMutation(() => api as any, {
         entity: "track",
         action: "modify",
         trackId: "trk-1",
@@ -434,7 +427,11 @@ describe("pcbTrackViaMutations", () => {
       });
 
       expect(res.executed).toBe(true);
-      expect((res.readback.track as any).lineWidth).toBe(0.5);
+      expect(res.readback).toMatchObject({
+        primitiveId: "trk-1",
+        before: { lineWidth: 0.2 },
+        track: { lineWidth: 0.5 }
+      });
     });
 
     it("executes track delete and verifies removal on readback", async () => {

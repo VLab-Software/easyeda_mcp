@@ -2,22 +2,19 @@ import * as z from "zod/v4";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { EditorClient } from "../../editor/EditorClient.js";
 import type { EditorStatus } from "../../protocol/messages.js";
+import { EXTENSION_VERSION } from "../../version.js";
 import { ok, fail } from "../toolResult.js";
 
 export const DefaultTimeoutSchema = z.number().int().positive().max(120_000).default(10_000);
 
-export const DocumentTargetSchema = z.object({
-  projectId: z.string().optional(),
-  projectName: z.string().optional(),
-  documentId: z.string().optional(),
-  documentName: z.string().optional(),
-  documentType: z.enum(["schematic", "pcb", "symbol", "footprint", "unknown"]).optional(),
-  tabId: z.string().optional(),
-  pageId: z.string().optional(),
-  pageIndex: z.number().int().optional(),
-  fingerprint: z.string().optional(),
-  capturedAt: z.string().optional()
-});
+/** Loose on purpose: the extension checks every identity field, and listing them all in 50+ tools costs tokens. */
+export const DocumentTargetSchema = z
+  .looseObject({
+    documentId: z.string().optional(),
+    documentName: z.string().optional(),
+    tabId: z.string().optional()
+  })
+  .describe("Refuse unless this document is active. Accepts a target returned by another tool.");
 
 export const mutatingConfirmationRegex =
   /(?:^|[^a-z0-9_])(?:confirm|confirmed|confirma|confirmo|confirmar|confirmado)(?:$|[^a-z0-9_])/i;
@@ -63,6 +60,17 @@ export function registerReadTool(server: McpServer, bridge: EditorClient, config
   );
 }
 
+/** Which half to update when the installed extension is not the one released with this server. */
+export function versionMismatch(installed?: string): "extension" | "server" | undefined {
+  if (!installed || installed === EXTENSION_VERSION) return undefined;
+  const parts = (version: string) => version.split("-")[0].split(".").map(Number);
+  const mine = parts(EXTENSION_VERSION);
+  const difference = parts(installed)
+    .map((part, index) => part - mine[index])
+    .find((part) => part !== 0);
+  return difference !== undefined && difference > 0 ? "server" : "extension";
+}
+
 export function doctorNextSteps(status: EditorStatus): string[] {
   if (status.connectionState === "port-in-use") {
     return [
@@ -76,7 +84,7 @@ export function doctorNextSteps(status: EditorStatus): string[] {
       "Open EasyEDA Pro.",
       "Install or reload the EasyEDA MCP extension.",
       "Enable external interaction/WebSocket permission in EasyEDA Pro.",
-      "Keep the MCP server running and wait for the extension to auto-connect."
+      "Wait a few seconds: the extension connects by itself. If it does not, click Advanced -> MCP Bridge -> Reconnect in EasyEDA Pro."
     ];
   }
 
@@ -85,6 +93,16 @@ export function doctorNextSteps(status: EditorStatus): string[] {
       "Rebuild and reload the EasyEDA Pro extension.",
       "Restart the MCP client session so it reloads the latest tool catalog.",
       "Verify that the extension and MCP server are built from the same repository state."
+    ];
+  }
+
+  const outdated = versionMismatch(status.extensionVersion);
+  if (outdated) {
+    return [
+      `EasyEDA Pro runs extension ${status.extensionVersion}, and this MCP server was released with ${EXTENSION_VERSION}. Tools can fail or be missing until both match.`,
+      outdated === "extension"
+        ? "Run `npx -y @vlabsoftware/easyeda-pro-mcp@latest setup` to get easyeda_mcp_bridge.eext, then import it in Advanced -> Extensions Manager and keep external interaction allowed."
+        : "Update the MCP server to the latest version and restart the MCP client session."
     ];
   }
 

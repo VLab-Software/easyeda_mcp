@@ -351,22 +351,15 @@ describe("PCB Board Outline Mutations & Inspection", () => {
   });
 
   describe("executeBoardOutlineMutation & actionHandlers confirmation", () => {
-    it("executes set_rectangle, creates 4 lines and verifies readback", async () => {
-      let linesState: any[] = [];
-      const createMock = vi.fn(
-        async (_net: string, layer: any, startX: number, startY: number, endX: number, endY: number) => {
-          const newLine = {
-            primitiveId: `line_${linesState.length + 1}`,
-            layer,
-            startX,
-            startY,
-            endX,
-            endY
-          };
-          linesState.push(newLine);
-          return newLine;
-        }
-      );
+    it("executes set_rectangle, draws one closed polyline, removes the old outline afterwards and verifies readback", async () => {
+      let polylines: any[] = [{ primitiveId: "old", layer: 11, polygon: { polygon: [0, 0, "L", 5, 0, 5, 5, 0, 0] } }];
+      const calls: string[] = [];
+      const createMock = vi.fn(async (_net: string, layer: number, polygon: any, lineWidth: number) => {
+        calls.push("create");
+        const polyline = { primitiveId: "new", layer, polygon, lineWidth };
+        polylines.push(polyline);
+        return polyline;
+      });
 
       const zoomMock = vi.fn(async () => true);
 
@@ -378,13 +371,16 @@ describe("PCB Board Outline Mutations & Inspection", () => {
           }))
         },
         pcb_Layer: {
-          getAllLayers: vi.fn(async () => [{ id: 10, name: "BoardOutline" }])
+          getAllLayers: vi.fn(async () => [{ id: 11, name: "BoardOutline" }])
         },
-        pcb_PrimitiveLine: {
-          getAll: vi.fn(async () => linesState),
+        pcb_MathPolygon: { createPolygon: (source: unknown[]) => ({ polygon: source }) },
+        pcb_PrimitivePolyline: {
+          getAll: vi.fn(async () => polylines),
           create: createMock,
-          delete: vi.fn(async (ids: string[]) => {
-            linesState = linesState.filter((l) => !ids.includes(l.primitiveId));
+          delete: vi.fn(async (ids: string | string[]) => {
+            calls.push("delete");
+            polylines = polylines.filter((p) => ![ids].flat().includes(p.primitiveId));
+            return true;
           })
         },
         pcb_Document: {
@@ -402,7 +398,9 @@ describe("PCB Board Outline Mutations & Inspection", () => {
       });
 
       expect(result.executed).toBe(true);
-      expect(createMock).toHaveBeenCalledTimes(4);
+      expect(createMock).toHaveBeenCalledTimes(1);
+      expect(calls).toEqual(["create", "delete"]);
+      expect(polylines.map((p) => p.primitiveId)).toEqual(["new"]);
       expect(zoomMock).toHaveBeenCalled();
       expect(result.readback).toMatchObject({
         segmentCount: 4,
@@ -417,6 +415,42 @@ describe("PCB Board Outline Mutations & Inspection", () => {
         },
         verified: true
       });
+    });
+
+    it("fails when the editor ignores a new outline width", async () => {
+      const outline = { primitiveId: "o1", layer: 11, lineWidth: 10 };
+      const api = () => ({ pcb_PrimitivePolyline: { get: async () => outline, modify: vi.fn() } }) as any;
+      const op = { action: "modify_segment", primitiveId: "o1", updates: { lineWidth: 6 } };
+      await expect(executeBoardOutlineMutation(api, op)).rejects.toThrow(/did not apply lineWidth/);
+      outline.lineWidth = 6.0001;
+      expect((await executeBoardOutlineMutation(api, op)).readback).toMatchObject({ verified: true });
+    });
+
+    it("keeps the previous outline when the editor refuses the new one", async () => {
+      const remove = vi.fn();
+      const api = () => ({
+        dmt_SelectControl: { getCurrentDocumentInfo: vi.fn(async () => ({ uuid: "pcb-doc-1", documentType: 3 })) },
+        pcb_Layer: { getAllLayers: vi.fn(async () => [{ id: 11, name: "BoardOutline" }]) },
+        pcb_MathPolygon: { createPolygon: (source: unknown[]) => ({ polygon: source }) },
+        pcb_PrimitivePolyline: {
+          getAll: vi.fn(async () => [
+            { primitiveId: "old", layer: 11, polygon: { polygon: [0, 0, "L", 5, 0, 5, 5, 0, 0] } }
+          ]),
+          create: vi.fn(async () => undefined),
+          delete: remove
+        }
+      });
+      await expect(
+        executeBoardOutlineMutation(api, {
+          action: "set_rectangle",
+          x: 0,
+          y: 0,
+          width: 10,
+          height: 10,
+          clearExisting: true
+        })
+      ).rejects.toThrow(/previous one was kept/);
+      expect(remove).not.toHaveBeenCalled();
     });
 
     it("clears board outline and verifies via confirmed_action integration", async () => {

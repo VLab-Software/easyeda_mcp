@@ -49,6 +49,15 @@ const fail = (code: string, message: string): never => {
   throw Object.assign(new Error(message), { code });
 };
 // A retained/public result wraps already validated rule data in preview metadata.
+// EasyEDA converts units on the way in, so numbers come back changed in the last digits.
+const rounded = (value: unknown): unknown =>
+  typeof value === "number"
+    ? Number(value.toPrecision(12))
+    : Array.isArray(value)
+      ? value.map(rounded)
+      : value && typeof value === "object"
+        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rounded(item)]))
+        : value;
 const copy = <T>(value: T): T => JSON.parse(canonical(value, 64));
 
 /** Single-operation edits: no implicit save, replay or rollback. Retained only in this JS instance. */
@@ -261,7 +270,7 @@ export class DrcRules {
         (op.type === "createConfiguration" && after?.name !== op.configurationName) ||
         canonical(await this.target()) !== canonical(edit.target) ||
         edit.generation !== this.generation ||
-        canonical(actual) !== canonical(expected)
+        canonical(rounded(actual)) !== canonical(rounded(expected))
       )
         fail("readback_mismatch", "DRC readback did not match the reviewed edit; do not retry");
       edit.status = "applied";

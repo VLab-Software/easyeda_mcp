@@ -271,12 +271,13 @@ Any client that supports local `stdio` MCP servers (**Windsurf**, **Cline**, **Z
 
 ### Environment Variables
 
-The WebSocket bridge binds to `127.0.0.1:8765` by default. Change these variables only if you also update `extension/src/bridgeConfig.ts` and rebuild the `.eext` package:
+The WebSocket bridge binds to `127.0.0.1:8765` by default. Change the host or port only if you also update `extension/src/bridgeConfig.ts` and rebuild the `.eext` package:
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `EASYEDA_MCP_WS_HOST` | `127.0.0.1` | Local WebSocket bind address for the extension bridge |
 | `EASYEDA_MCP_WS_PORT` | `8765` | Local WebSocket port for the extension bridge |
+| `EASYEDA_MCP_ALLOWED_ORIGINS` | _(empty)_ | Extra editor addresses, separated by commas. Needed only for a private EasyEDA deployment, for example `https://eda.example.com`. The official EasyEDA and LCEDA sites and the desktop app always work. |
 
 ---
 

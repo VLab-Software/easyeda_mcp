@@ -403,7 +403,7 @@ describe("EasyEDA extension bridge handlers", () => {
     expect(resultMessage.kind).toBe("result");
     expect(resultMessage.requestId).toBe("cpl-1");
     expect(resultMessage.result).toMatchObject({
-      saved: true,
+      saved: "unconfirmed",
       fileName: "my-cpl.csv",
       betaApi: true
     });

@@ -366,11 +366,22 @@ describe("pcbDrcNormalizer", () => {
       );
       expect(normalized.primitiveIds).toEqual(["e1e3", "e1e24"]);
       expect(normalized.nets).toEqual(["GND", "RF_IN"]);
-      expect(normalized.coordinates).toEqual({ x: 170.886785, y: 174.987495 });
+      expect(normalized.coordinates?.x).toBeCloseTo(1708.86785);
+      expect(normalized.coordinates?.y).toBeCloseTo(1749.87495);
       expect(normalized.evidence).toMatchObject({
         actual: "0mm",
         expected: ">= 0.152mm"
       });
     });
+  });
+
+  it("pages through violations until none are left", () => {
+    const violations = [0, 1, 2, 3, 4].map((i) => normalizeDrcViolation({ message: `v${i}` }, i));
+    const first = filterAndLimitViolations(violations, { limit: 3 });
+    expect(first).toMatchObject({ nextOffset: 3, totalMatches: 5 });
+    const second = filterAndLimitViolations(violations, { limit: 3, offset: first.nextOffset });
+    expect([...first.filtered, ...second.filtered]).toEqual(violations);
+    expect(second.nextOffset).toBeUndefined();
+    expect(second.warnings).toEqual([]);
   });
 });

@@ -52,11 +52,13 @@
 
 ## Key Features
 
-- **Live schematic & PCB introspection** — Give AI agents structured access to your open EasyEDA Pro project without screenshots or manual exports.
+- **Live schematic & PCB inspection** — Give AI agents structured access to your open EasyEDA Pro project without screenshots or manual exports.
 - **Circuit tracing & verification** — Trace nets and component pins, find unconnected pins, and run programmatic assertions (pull-ups/downs, decoupling capacitors, USB-C `5.1k` CC paths).
 - **Native PCB DRC rule management** — Read active design rules, saved profiles, and net/region tables, preview changes safely, and apply confirmed rule updates with readback verification.
-- **Editor navigation & fabrication exports** — Focus components or regions directly in EasyEDA Pro and export BOM, Netlist, Gerber, and PDF files.
-- **Local & read-first by default** — Runs locally over `stdio` and `ws://127.0.0.1:8765`. Inspection is read-only; mutating actions require explicit human confirmation.
+- **Schematic & PCB editing** — Create projects, place and wire parts, draw tracks, vias and copper zones, and build custom library parts, one change at a time or in batches.
+- **Built-in placement & routing** — Calculate part positions and routes from the board's own rules, see what would stay open before anything is drawn, and undo the result in one step.
+- **Editor navigation & fabrication exports** — Focus components or regions directly in EasyEDA Pro and export BOM, netlist, Gerber, PDF, STEP, ODB++, and more.
+- **Local & read-first by default** — Runs locally over `stdio` and `ws://127.0.0.1:8765`. Inspection is read-only. Every change to a project is previewed first and needs an exact confirmation.
 
 ## 🧠 Supercharge with HEA (Hardware Engineering Assistant)
 
@@ -111,7 +113,7 @@ This builds `dist/index.js`, `build/dist/easyeda_mcp_bridge.eext`, and `build/di
 
 1. In EasyEDA Pro, open **Extensions Manager** and import the exported `easyeda_mcp_bridge.eext` *(or download [`easyeda_mcp_bridge.eext`](https://github.com/VLab-Software/easyeda_mcp/releases/latest/download/easyeda_mcp_bridge.eext) from Releases)*.
 2. Enable **Allow interactive with external** for **EasyEDA MCP Bridge**.
-3. Open your schematic or PCB project *(if needed, click **MCP Bridge -> Reconnect** in the top toolbar)*.
+3. Open your schematic or PCB project *(if needed, click **Advanced -> MCP Bridge -> Reconnect**)*.
 
 ### 3. Or Add the MCP Server Manually / 1-Click
 
@@ -220,20 +222,29 @@ Verify USB1 with easyeda_verify_connections: check that CC1 and CC2 each have a 
 Read the active PCB design rules with easyeda_get_drc_rules and summarize track width, via size, and clearance limits.
 ```
 
+```text
+Calculate a placement with easyeda_prepare_pcb_layout and the routes with easyeda_prepare_pcb_routing. Show me each preview before you apply it.
+```
+
 More examples: **[Practical Workflows](https://vlabsoft.org/easyeda_mcp/workflows)**
 
 ---
 
-## Available Tools (32)
+## Available Tools (110)
 
-| Category | Tools |
-| --- | --- |
-| **Status & Context** | `easyeda_doctor` · `easyeda_live_status` · `easyeda_get_context` · `easyeda_get_selection` |
-| **Schematic Inspection & Search** | `easyeda_schematic_snapshot` · `easyeda_list_schematic_components` · `easyeda_get_component_pins` · `easyeda_find_component` · `easyeda_find_net` · `easyeda_search_library` |
-| **Circuit Tracing & Verification** | `easyeda_trace_net` · `easyeda_trace_component` · `easyeda_find_unconnected_pins` · `easyeda_validate_schematic_area` · `easyeda_verify_connections` |
-| **PCB Layout & DRC Rules** | `easyeda_run_drc` · `easyeda_get_pcb_layers` · `easyeda_get_routing_status` · `easyeda_list_pcb_components` · `easyeda_highlight_net` · `easyeda_get_drc_rules` · `easyeda_prepare_drc_edit` · `easyeda_get_drc_edit_result` |
-| **Navigation & Exports** | `easyeda_navigate_component` · `easyeda_navigate_region` · `easyeda_zoom_board` · `easyeda_export_cpl` · `easyeda_export_bom` · `easyeda_export_netlist` · `easyeda_export_gerber` · `easyeda_export_pdf` |
-| **Confirmed Actions** | `easyeda_confirmed_action` (`save`, `importChanges`, `autoroute`, `autolayout`, `editDrcRules`) |
+| Category | Tools | What they do |
+| --- | --- | --- |
+| **Status & Context** | 4 | Connection check, active document and selection: `easyeda_doctor`, `easyeda_get_context` |
+| **Documents, Project & View** | 11 | Create and open projects and documents, capture the canvas, mark and select objects: `easyeda_prepare_project_document`, `easyeda_render_document_view` |
+| **Schematic Editing** | 10 | Parts, wires, ports, buses, notes and batches, and the update of the PCB: `easyeda_prepare_schematic_batch`, `easyeda_prepare_schematic_pcb_sync` |
+| **Schematic Search & Inspection** | 9 | Snapshots, nets, pins, library search and comparison with the PCB: `easyeda_schematic_snapshot`, `easyeda_search_library` |
+| **Circuit Tracing & Verification** | 6 | ERC, net tracing and circuit checks: `easyeda_trace_net`, `easyeda_verify_connections` |
+| **PCB Layout, Routing & DRC** | 37 | Outline, layers, placement, routing, copper, net constraints, 3D and design rules: `easyeda_prepare_pcb_layout`, `easyeda_prepare_pcb_routing`, `easyeda_run_drc` |
+| **Libraries, Navigation & Exports** | 24 | Custom parts, part comparison and fabrication files: `easyeda_prepare_library_item`, `easyeda_export_gerber`, `easyeda_export_bom` |
+| **Front Panel** | 3 | Inspection, check and export of front panels: `easyeda_get_panel_snapshot` |
+| **SPICE** | 2 | Simulation check and netlist: `easyeda_generate_spice_netlist` |
+| **Full EasyEDA Pro API** | 3 | Search and call the official API methods that have no tool of their own: `easyeda_search_api`, `easyeda_call_api` |
+| **Confirmed Actions** | 1 | Applies a change after your confirmation: `easyeda_confirmed_action` |
 
 Full parameter schemas and examples: **[Tools Reference](https://vlabsoft.org/easyeda_mcp/tools)** · **[DRC Rule Editing](https://vlabsoft.org/easyeda_mcp/drc-rules)**
 
@@ -245,9 +256,9 @@ Full parameter schemas and examples: **[Tools Reference](https://vlabsoft.org/ea
 | --- | --- |
 | **[Quick Start](https://vlabsoft.org/easyeda_mcp/quick-start)** | Shortest path from zero to a working bridge |
 | **[AI Client Setup](https://vlabsoft.org/easyeda_mcp/ai-client-setup)** | Detailed setup for Claude Code, Codex, Claude Desktop, Cursor, VS Code, Antigravity & others |
-| **[Practical Workflows](https://vlabsoft.org/easyeda_mcp/workflows)** | Copy-pasteable prompts for schematic review, circuit assertions, DRC, and exports |
+| **[Practical Workflows](https://vlabsoft.org/easyeda_mcp/workflows)** | Copy-pasteable prompts for schematic review, circuit assertions, placement, routing, DRC, and exports |
 | **[HEA Skills Integration](https://vlabsoft.org/easyeda_mcp/hea-skills)** | Supercharge your agent with hardware engineering knowledge, DFM, and schematic review skills |
-| **[Upgrading & Compatibility](https://vlabsoft.org/easyeda_mcp/upgrading)** | Server/Extension version matrix and 3-step upgrade checklist |
+| **[Upgrading & Compatibility](https://vlabsoft.org/easyeda_mcp/upgrading)** | Which extension belongs to each server version, and how to update both |
 | **[Troubleshooting](https://vlabsoft.org/easyeda_mcp/troubleshooting)** | Common fixes and bridge error code reference |
 | **[Architecture](https://vlabsoft.org/easyeda_mcp/architecture)** & **[Safety Model](https://vlabsoft.org/easyeda_mcp/safety)** | How the local WebSocket bridge and confirmation gates work |
 | **[Changelog](./docs/changelog.md)** & **[Releases](https://github.com/VLab-Software/easyeda_mcp/releases)** | Version history and prebuilt `.eext` / `.mcpb` downloads |

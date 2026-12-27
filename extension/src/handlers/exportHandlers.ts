@@ -75,7 +75,9 @@ export async function saveApiFile(
     return {
       saved: false,
       file: sanitize(file),
-      reason: "EasyEDA returned a non-File value; returning it without saving.",
+      reason: file
+        ? "EasyEDA returned a non-File value; returning it without saving."
+        : "EasyEDA Pro returned no file for this export.",
       betaApi,
       validation: sanitize(validation)
     };
@@ -86,15 +88,52 @@ export async function saveApiFile(
   const hasExtension = /\.[^./\\]+$/.test(rawName);
   const fileName = !hasExtension && ext ? `${rawName}.${ext}` : rawName;
   const validation = validateExportContent(format, normalizedFile, fileName, destinationPath);
-  const saveResult = await eda.sys_FileSystem.saveFile(normalizedFile, fileName);
+  const directory = destinationPath?.trim();
+  if (directory) {
+    if (!eda.sys_FileSystem.saveFileToFileSystem) {
+      throw apiError(
+        "capability_unavailable",
+        "This EasyEDA Pro version cannot save to destinationPath. Omit it to use the save dialog."
+      );
+    }
+    if (!validation.checks.every((check) => check.check !== "destination_hygiene" || check.passed)) {
+      throw apiError("invalid_params", `destinationPath or file name is not valid: ${directory}`);
+    }
+    const uri = /[\\/]$/.test(directory) ? directory : `${directory}/`;
+    const written = await eda.sys_FileSystem.saveFileToFileSystem(uri, normalizedFile, fileName);
+    return {
+      saved: written === true,
+      fileName,
+      ...(written === true
+        ? { savedPath: `${uri}${fileName}` }
+        : { reason: "EasyEDA Pro refused to write the file. It may already exist, or the folder may not be allowed." }),
+      betaApi,
+      validation: sanitize(validation)
+    };
+  }
+  await eda.sys_FileSystem.saveFile(normalizedFile, fileName);
   return {
-    saved: true,
+    // saveFile returns nothing, and the desktop app shows a save dialog the user can still cancel.
+    saved: "unconfirmed",
     fileName,
-    saveResult: sanitize(saveResult),
+    note: "Handed to EasyEDA Pro for saving. The desktop app may show a save dialog that must be accepted. Pass destinationPath to save without a dialog.",
     betaApi,
     validation: sanitize(validation)
   };
 }
+
+/** Values of EPCB_PdfOutputMethod. */
+const PDF_OUTPUTS: Record<string, string> = {
+  single_file: "paged",
+  zip_per_layer: "separated",
+  zip_per_drawing: "merged"
+};
+
+/** Names EasyEDA Pro 4.1.128 matches on. It exports the assembly and drill drawings whatever is chosen. */
+const PDF_PAGES: Record<string, string[]> = {
+  designators: ["顶面自动位号图", "底面自动位号图"],
+  bom: ["BOM"]
+};
 
 export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcHandler> {
   async function exportBom(params: Record<string, any>): Promise<Record<string, unknown>> {
@@ -116,7 +155,10 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
     const eda = api();
     ensureApi("pcb_ManufactureData", "getGerberFile", eda);
     const fileName = params.fileName ?? `easyeda-gerber-${timestamp()}`;
-    const file = await eda.pcb_ManufactureData.getGerberFile(fileName);
+    const layers = toArray(params.layers).map((layer) => ({ layerId: Number(layer), isMirror: false }));
+    const file = layers.length
+      ? await eda.pcb_ManufactureData.getGerberFile(fileName, undefined, undefined, undefined, undefined, layers)
+      : await eda.pcb_ManufactureData.getGerberFile(fileName);
     return saveApiFile(api, file, `${fileName}.zip`, true, params.destinationPath, "zip");
   }
 
@@ -136,7 +178,7 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
       if (eda.sch_ManufactureData?.getPdfFile) {
         file = await eda.sch_ManufactureData.getPdfFile(fileName);
       } else if (eda.sch_ManufactureData?.getExportDocumentFile) {
-        file = await eda.sch_ManufactureData.getExportDocumentFile(fileName, "pdf");
+        file = await eda.sch_ManufactureData.getExportDocumentFile(fileName, "PDF");
       } else {
         throw apiError(
           "capability_unavailable",
@@ -146,8 +188,26 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
       return saveApiFile(api, file, `${fileName}.pdf`, true, params.destinationPath, "pdf");
     }
     ensureApi("pcb_ManufactureData", "getPdfFile", eda);
-    const file = await eda.pcb_ManufactureData.getPdfFile(fileName);
-    return saveApiFile(api, file, `${fileName}.pdf`, true, params.destinationPath, "pdf");
+    const output = PDF_OUTPUTS[String(params.pcbOutput ?? "")];
+    // EasyEDA Pro exports every page that is not listed as unchecked.
+    const wanted = toArray(params.pcbPages).map(String);
+    const pages = params.pcbPages
+      ? Object.entries(PDF_PAGES).flatMap(([key, names]) =>
+          names.map((name) => ({ checked: wanted.includes(key), name }))
+        )
+      : [];
+    const custom = Boolean(output || pages.length);
+    const file = custom
+      ? await eda.pcb_ManufactureData.getPdfFile(
+          fileName,
+          output ?? PDF_OUTPUTS.single_file,
+          { displayAttributesAsMenu: false, showOutlineOnly: false },
+          undefined,
+          pages.length ? pages : undefined
+        )
+      : await eda.pcb_ManufactureData.getPdfFile(fileName);
+    const extension = output && output !== PDF_OUTPUTS.single_file ? "zip" : "pdf";
+    return saveApiFile(api, file, `${fileName}.${extension}`, true, params.destinationPath, extension);
   }
 
   async function exportCpl(params: Record<string, any>): Promise<Record<string, unknown>> {
@@ -216,7 +276,8 @@ export function createExportHandlers(api: () => EasyEdaApi): Record<string, RpcH
     exportImage: (params: Record<string, any>) =>
       exportImageEnhancement(
         api,
-        (file, name) => saveApiFile(api, file, name, true, params.destinationPath, params.format),
+        (file, name) =>
+          saveApiFile(api, file, name, true, params.destinationPath, name.endsWith(".zip") ? "zip" : params.format),
         params
       ),
     export3dModel: (params: Record<string, any>) =>

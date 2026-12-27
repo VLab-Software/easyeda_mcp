@@ -1,4 +1,4 @@
-import { isRecord, numeric, pickString, sanitize, stringOrUndefined } from "../helpers.js";
+import { paginate, isRecord, numeric, pickString, sanitize, stringOrUndefined } from "../helpers.js";
 
 export interface DrcEvidence {
   actual?: string | number;
@@ -165,8 +165,11 @@ export function extractViolationCoordinates(
       : isRecord(rec.errData) && isRecord(rec.errData.position)
         ? rec.errData.position
         : undefined;
-  const directX = numeric(rec.x ?? rec.coordX ?? rec.x1 ?? posObj?.x);
-  const directY = numeric(rec.y ?? rec.coordY ?? rec.y1 ?? posObj?.y);
+  // The native result gives "pos" in units of 10 mil; every other coordinate is in mil.
+  const posX = numeric(posObj?.x);
+  const posY = numeric(posObj?.y);
+  const directX = numeric(rec.x ?? rec.coordX ?? rec.x1) ?? (posX === undefined ? undefined : posX * 10);
+  const directY = numeric(rec.y ?? rec.coordY ?? rec.y1) ?? (posY === undefined ? undefined : posY * 10);
   const directX2 = numeric(rec.x2);
   const directY2 = numeric(rec.y2);
 
@@ -529,11 +532,12 @@ export function summarizeDrcViolations(violations: NormalizedDrcViolation[]): Dr
  */
 export function filterAndLimitViolations(
   violations: NormalizedDrcViolation[],
-  options: { severity?: string; rule?: string; limit?: number }
+  options: { severity?: string; rule?: string; limit?: number; offset?: number }
 ): {
   filtered: NormalizedDrcViolation[];
   totalMatches: number;
   warnings: string[];
+  nextOffset?: number;
 } {
   const severityFilter = (options.severity ?? "all").toLowerCase();
   const ruleFilter = options.rule?.trim().toLowerCase();
@@ -557,14 +561,15 @@ export function filterAndLimitViolations(
 
   const totalMatches = result.length;
 
-  if (result.length > limit) {
-    warnings.push(`Violations output truncated to ${limit} items (total matching: ${totalMatches}).`);
-    result = result.slice(0, limit);
+  const { page, nextOffset } = paginate(result, limit, options.offset);
+  if (nextOffset !== undefined) {
+    warnings.push(`Violations output truncated to ${page.length} items (total matching: ${totalMatches}).`);
   }
 
   return {
-    filtered: result,
+    filtered: page,
     totalMatches,
-    warnings
+    warnings,
+    nextOffset
   };
 }

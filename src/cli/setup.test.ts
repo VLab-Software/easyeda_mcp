@@ -8,6 +8,7 @@ import {
   buildServerLaunchSpec,
   BUNDLED_EXTENSION_FILENAME,
   PACKAGE_NAME,
+  packageSpec,
   resolveClientTargets,
   runSetup,
   SUPPORTED_CLIENT_IDS,
@@ -42,6 +43,11 @@ describe("CLI setup & auto-installer", () => {
   });
 
   describe("buildServerLaunchSpec", () => {
+    it("points a pre-release at its own npm tag", () => {
+      expect(packageSpec("1.6.0-beta.0")).toBe(`${PACKAGE_NAME}@beta`);
+      expect(packageSpec("1.6.0")).toBe(PACKAGE_NAME);
+    });
+
     it("uses npx directly on macOS and Linux", () => {
       expect(buildServerLaunchSpec({ mode: "npx", platform: "darwin" })).toEqual({
         command: "npx",
@@ -289,7 +295,7 @@ describe("CLI setup & auto-installer", () => {
       const cursorJson = JSON.parse(fs.readFileSync(path.join(homeDir, ".cursor", "mcp.json"), "utf8"));
       expect(cursorJson.mcpServers["easyeda-pro"]).toEqual({
         command: "npx",
-        args: ["-y", PACKAGE_NAME]
+        args: ["-y", packageSpec()]
       });
 
       const codexToml = fs.readFileSync(path.join(homeDir, ".codex", "config.toml"), "utf8");

@@ -1,3 +1,4 @@
+import { milToMm, mmToMil, readPrimitiveBounds } from "../pcbNative.js";
 import { apiError, numeric, optionalCall, toArray } from "../helpers.js";
 import { assertDocumentTargetMatch, extractDocumentIdentity } from "../identity.js";
 import type { EasyEdaApi } from "../types.js";
@@ -321,10 +322,13 @@ export async function inspectPcb3d(
       numeric(getProp(comp, "getState_Length", ["length", "l", "height"])) ??
       (footprint.includes("0805") ? 2.0 : footprint.includes("0603") ? 1.6 : 5.0);
 
-    const minX = Math.round((x - width / 2) * 100) / 100;
-    const maxX = Math.round((x + width / 2) * 100) / 100;
-    const minY = Math.round((y - length / 2) * 100) / 100;
-    const maxY = Math.round((y + length / 2) * 100) / 100;
+    // Canvas coordinates are in mil; the 3D envelope is in mm.
+    const nativeBounds = await readPrimitiveBounds(eda, primitiveId);
+    const toMm = (mil: number) => Math.round(milToMm(mil) * 100) / 100;
+    const minX = nativeBounds ? toMm(nativeBounds.minX) : toMm(x - mmToMil(width) / 2);
+    const maxX = nativeBounds ? toMm(nativeBounds.maxX) : toMm(x + mmToMil(width) / 2);
+    const minY = nativeBounds ? toMm(nativeBounds.minY) : toMm(y - mmToMil(length) / 2);
+    const maxY = nativeBounds ? toMm(nativeBounds.maxY) : toMm(y + mmToMil(length) / 2);
 
     let minZ: number;
     let maxZ: number;

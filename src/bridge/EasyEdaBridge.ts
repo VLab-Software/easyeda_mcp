@@ -30,6 +30,8 @@ export type EasyEdaBridgeOptions = {
   port?: number;
   /** Delay between bind retries when the port is held by something that cannot be relayed through. */
   retryMs?: number;
+  /** Extra origins the editor may connect from, such as a private EasyEDA deployment. */
+  allowedOrigins?: string[];
   logger?: Pick<Console, "error" | "warn" | "info">;
 };
 
@@ -41,6 +43,8 @@ const BRIDGE_RELAY_VERSION = 1;
 /** Extra time a relaying instance waits beyond the owner's own call timeout. */
 const RELAY_TIMEOUT_MARGIN_MS = 2_000;
 const MAX_INFO_BODY_BYTES = 4_096;
+/** The desktop app and the web editor both connect from these sites. */
+const EDITOR_DOMAINS = ["easyeda.com", "lceda.cn"];
 
 type SerializedBridgeError = {
   message: string;
@@ -71,6 +75,7 @@ export class EasyEdaBridge implements EditorClient {
   private readonly host: string;
   private readonly port: number;
   private readonly retryMs: number;
+  private readonly allowedOrigins: Set<string>;
   private readonly logger: Pick<Console, "error" | "warn" | "info">;
   private httpServer?: http.Server;
   private wss?: WebSocketServer;
@@ -94,6 +99,10 @@ export class EasyEdaBridge implements EditorClient {
     this.port = options.port ?? validEnvPort ?? 8765;
     this.retryMs = options.retryMs ?? 5_000;
     this.logger = options.logger ?? console;
+    const extraOrigins = options.allowedOrigins ?? (process.env.EASYEDA_MCP_ALLOWED_ORIGINS ?? "").split(",");
+    this.allowedOrigins = new Set(
+      extraOrigins.map(normalizeOrigin).filter((origin): origin is string => origin !== undefined)
+    );
   }
 
   get endpoint(): string {
@@ -215,7 +224,10 @@ export class EasyEdaBridge implements EditorClient {
       return true;
     }
 
-    const wss = new WebSocketServer({ server: httpServer });
+    const wss = new WebSocketServer({
+      server: httpServer,
+      verifyClient: ({ req }: { req: http.IncomingMessage }) => this.acceptsConnection(req)
+    });
     wss.on("connection", (socket, request) => {
       if (getRequestPathname(request.url) === BRIDGE_PEER_PATH) {
         this.attachPeer(socket);
@@ -230,6 +242,34 @@ export class EasyEdaBridge implements EditorClient {
     this.setStatus(createDisconnectedStatus());
     this.logger.error(`[easyeda-mcp] WebSocket bridge listening at ${this.endpoint}`);
     return true;
+  }
+
+  /**
+   * Browsers always send an Origin header and pages cannot change it. Programs such
+   * as other instances of this server send none, so the peer path accepts only those.
+   */
+  private acceptsConnection(request: http.IncomingMessage): boolean {
+    const header = request.headers.origin;
+    if (header === undefined) {
+      return this.acceptsEditor(request);
+    }
+    const origin = normalizeOrigin(header);
+    const isPeer = getRequestPathname(request.url) === BRIDGE_PEER_PATH;
+    if (!isPeer && origin !== undefined && (isEditorOrigin(origin) || this.allowedOrigins.has(origin))) {
+      return this.acceptsEditor(request);
+    }
+    const message = `Refused a connection from ${origin ?? "an unknown origin"}. If this is the address of your EasyEDA Pro editor, add it to EASYEDA_MCP_ALLOWED_ORIGINS and restart the MCP server.`;
+    this.logger.warn(`[easyeda-mcp] ${message}`);
+    if (!isPeer && !this.status.connected) {
+      this.setStatus(createDisconnectedStatus(message));
+    }
+    return false;
+  }
+
+  /** An editor window that connects by itself never replaces another one. A click on Connect does. */
+  private acceptsEditor(request: http.IncomingMessage): boolean {
+    const isAutomatic = request.url?.endsWith("?automatic=1") ?? false;
+    return !isAutomatic || this.socket?.readyState !== WebSocket.OPEN;
   }
 
   private handleHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -614,6 +654,25 @@ export class EasyEdaBridge implements EditorClient {
       this.pending.delete(requestId);
     }
   }
+}
+
+/** Returns the origin in canonical form, or undefined for "null", malformed and non-web origins. */
+function normalizeOrigin(value: string): string | undefined {
+  try {
+    const { origin } = new URL(value.trim());
+    return origin === "null" ? undefined : origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function isEditorOrigin(origin: string): boolean {
+  const { protocol, hostname, port } = new URL(origin);
+  return (
+    protocol === "https:" &&
+    port === "" &&
+    EDITOR_DOMAINS.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))
+  );
 }
 
 function getRequestPathname(url?: string): string {
